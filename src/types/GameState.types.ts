@@ -42,6 +42,11 @@ export interface GameStatistics {
   deathsByEnemy: Record<string, number>;
 }
 
+export interface OnboardingOptions {
+  /** The first-run how-to card has been read and dismissed. */
+  howToSeen: boolean;
+}
+
 export interface SettingsState {
   volume: number;
   musicVolume: number;
@@ -50,6 +55,7 @@ export interface SettingsState {
   accessibility: AccessibilityOptions;
   graphics: GraphicsOptions;
   controls: ControlsOptions;
+  onboarding: OnboardingOptions;
 }
 
 export interface AccessibilityOptions {

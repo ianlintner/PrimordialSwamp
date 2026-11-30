@@ -3,6 +3,7 @@ import {
   capture,
   clickWhere,
   combatSnapshot,
+  dismissHowTo,
   gameSnapshot,
   waitForScene
 } from './helpers';
@@ -49,7 +50,8 @@ test('core loop: menu -> select -> map -> combat -> resolution -> map/select', a
     c.scene === 'CharacterSelectScene' && c.label === 'START RUN'
   );
 
-  // 3. Map reached by clicking START RUN.
+  // 3. Map reached by clicking START RUN (dismiss first-run field guide).
+  await dismissHowTo(page);
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(700);
   const capturePath = await capture(page, 'ps-play-1-map-after-start-1280.png');

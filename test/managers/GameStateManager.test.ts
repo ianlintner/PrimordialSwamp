@@ -374,6 +374,42 @@ describe('GameStateManager', () => {
       expect(settings.sfxVolume).toBe(0.9);
       expect(settings.masterVolume).toBe(1); // Unchanged
     });
+
+    it('persists the how-to dismissal through settings', () => {
+      const manager = GameStateManager.getInstance();
+      expect(manager.hasSeenHowTo()).toBe(false);
+
+      manager.markHowToSeen();
+      expect(manager.hasSeenHowTo()).toBe(true);
+      expect(manager.getSettings().onboarding.howToSeen).toBe(true);
+
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      const savedJson = calls[calls.length - 1][1];
+      vi.mocked(localStorage.getItem).mockReturnValue(savedJson);
+      resetGameStateManager();
+
+      expect(GameStateManager.getInstance().hasSeenHowTo()).toBe(true);
+    });
+
+    it('treats a save written before onboarding as unseen', () => {
+      const legacy = {
+        currentRun: null,
+        metaProgress: GameStateManager.getInstance().getMetaProgress(),
+        settings: {
+          volume: 1,
+          musicVolume: 0.5,
+          sfxVolume: 0.8,
+          masterVolume: 1,
+          accessibility: {},
+          graphics: {},
+          controls: {}
+        }
+      };
+      vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(legacy));
+      resetGameStateManager();
+
+      expect(GameStateManager.getInstance().hasSeenHowTo()).toBe(false);
+    });
   });
 
   describe('Save/Load', () => {

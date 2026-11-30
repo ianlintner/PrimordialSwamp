@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capture, clickWhere, gameSnapshot, waitForScene } from './helpers';
+import { capture, clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
 
 const SEED = 'ps-play-2';
 const DEPTHS = [0, 1, 2, 3, 4]; // five map columns, column 4 is the boss
@@ -67,6 +67,7 @@ test('full run: five depths -> boss -> VictoryScene -> NEW RUN', async ({ page }
   await clickWhere(page, 'START RUN', (candidate) =>
     candidate.scene === 'CharacterSelectScene' && candidate.label === 'START RUN'
   );
+  await dismissHowTo(page);
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(700);
 

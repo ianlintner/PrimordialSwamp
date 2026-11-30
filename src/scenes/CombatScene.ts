@@ -41,6 +41,9 @@ export class CombatScene extends Phaser.Scene {
   private combatLog: string[] = [];
   private playerDefending: boolean = false;
   private enemyDefending: boolean = false;
+  /** Shared by buttons and hotkeys so neither can act during the enemy turn. */
+  private playerCanAct: boolean = true;
+  private actionCallbacks: Record<string, () => void> = {};
 
   constructor() {
     super({ key: SCENE_KEYS.COMBAT });
@@ -120,6 +123,8 @@ export class CombatScene extends Phaser.Scene {
 
   create(): void {
     const { WIDTH, HEIGHT } = GAME_CONFIG;
+    // Phaser reuses scene instances; never inherit a lock from a prior fight.
+    this.playerCanAct = true;
     
     // Fade in
     this.cameras.main.fadeIn(300);
@@ -149,9 +154,12 @@ export class CombatScene extends Phaser.Scene {
     // VS separator with style
     this.createVsSeparator(WIDTH, HEIGHT);
     
-    // Action buttons
+    // Action buttons (also binds the 1-4 / A-D-S-F hotkeys)
     this.createActionButtons();
-    
+
+    // Always-reachable field guide, including mid-combat
+    this.createHelpButton();
+
     // Combat log
     this.createCombatLog();
     
@@ -407,21 +415,66 @@ export class CombatScene extends Phaser.Scene {
     const buttonY = GAME_CONFIG.HEIGHT - 180;
     const buttonSpacing = 160;
     const startX = 200;
-    
+
+    // One set of handlers for both the mouse buttons and the hotkeys, so the
+    // stamina guards and the turn lock cannot drift between the two.
+    this.actionCallbacks = {
+      attack: () => this.playerAttack(),
+      defend: () => this.playerDefend(),
+      ability: () => this.playerAbility(),
+      flee: () => this.playerFlee()
+    };
+
     // Attack button with stamina cost display (no emoji)
-    this.createActionButton(startX, buttonY, 'ATTACK', '10 STA', 'attack', 0xd94a3d, () => this.playerAttack());
+    this.createActionButton(startX, buttonY, 'ATTACK', '10 STA', 'attack', 0xd94a3d, this.actionCallbacks.attack);
     
     // Defend button with effect display (no emoji)
-    this.createActionButton(startX + buttonSpacing, buttonY, 'DEFEND', '+15 STA', 'defend', 0x4a8bd9, () => this.playerDefend());
+    this.createActionButton(startX + buttonSpacing, buttonY, 'DEFEND', '+15 STA', 'defend', 0x4a8bd9, this.actionCallbacks.defend);
     
     // Ability button with stamina cost display (no emoji)
-    this.createActionButton(startX + buttonSpacing * 2, buttonY, 'ABILITY', '30 STA', 'ability', 0xffd43b, () => this.playerAbility());
+    this.createActionButton(startX + buttonSpacing * 2, buttonY, 'ABILITY', '30 STA', 'ability', 0xffd43b, this.actionCallbacks.ability);
     
     // Flee button (no emoji)
-    this.createActionButton(startX + buttonSpacing * 3, buttonY, 'FLEE', '', 'flee', 0x888888, () => this.playerFlee());
+    this.createActionButton(startX + buttonSpacing * 3, buttonY, 'FLEE', '', 'flee', 0x888888, this.actionCallbacks.flee);
     
     // Add keyboard shortcut hints below buttons
     this.addKeyboardHints(startX, buttonY + 50, buttonSpacing);
+    this.bindActionKeys();
+  }
+
+  private bindActionKeys(): void {
+    const bindings: Array<[string, string]> = [
+      ['keydown-ONE', 'attack'],
+      ['keydown-TWO', 'defend'],
+      ['keydown-THREE', 'ability'],
+      ['keydown-FOUR', 'flee'],
+      // TooltipHelper advertises these letters too; keep them truthful.
+      ['keydown-A', 'attack'],
+      ['keydown-D', 'defend'],
+      ['keydown-S', 'ability'],
+      ['keydown-F', 'flee']
+    ];
+    for (const [event, action] of bindings) {
+      this.input.keyboard?.on(event, () => this.actionCallbacks[action]());
+    }
+  }
+
+  private createHelpButton(): void {
+    const button = this.add.text(GAME_CONFIG.WIDTH - 40, 40, '?', {
+      fontSize: '24px',
+      color: '#4a9d5f',
+      fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold',
+      backgroundColor: '#2a2a2a',
+      padding: { x: 10, y: 5 }
+    }).setOrigin(0.5).setName('howtoButton').setInteractive({ useHandCursor: true });
+
+    button.on('pointerover', () => button.setColor('#ffffff'));
+    button.on('pointerout', () => button.setColor('#4a9d5f'));
+    button.on('pointerdown', () => {
+      this.scene.launch(SCENE_KEYS.HOWTO, { returnScene: SCENE_KEYS.COMBAT });
+      this.scene.pause();
+    });
   }
 
   private createActionButton(
@@ -746,11 +799,13 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private playerAttack(): void {
+    if (!this.playerCanAct) return;
     const staminaCost = 10;
     if (this.player.stamina < staminaCost) {
       this.addLog('Not enough stamina!');
       return;
     }
+    this.playerCanAct = false;
 
     this.playAttackAnimation('player');
     
@@ -803,6 +858,8 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private playerDefend(): void {
+    if (!this.playerCanAct) return;
+    this.playerCanAct = false;
     this.playerDefending = true;
     this.addLog('You brace for impact! (Defense UP)');
     
@@ -816,6 +873,7 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private playerAbility(): void {
+    if (!this.playerCanAct) return;
     if (this.player.abilityCooldown > 0) {
       this.addLog(`Ability on cooldown! (${this.player.abilityCooldown} turns)`);
       return;
@@ -826,7 +884,8 @@ export class CombatScene extends Phaser.Scene {
       this.addLog('Not enough stamina!');
       return;
     }
-    
+    this.playerCanAct = false;
+
     // Ability does 1.5x damage and ignores some defense
     const defense = this.enemyDefending ? this.enemy.defense * 1.5 : this.enemy.defense;
     const damageMultiplier = 100 / (100 + (defense * 0.5)); // Ignores 50% defense
@@ -857,6 +916,13 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private playerFlee(): void {
+    if (!this.playerCanAct) return;
+    if (this.nodeType === NodeType.BOSS) {
+      this.addLog('You cannot flee from the boss!');
+      return;
+    }
+    this.playerCanAct = false;
+
     // Chance based on speed difference
     const speedDiff = this.player.speed - this.enemy.speed;
     const baseChance = 0.5;
@@ -875,6 +941,8 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private startPlayerTurn(): void {
+    // The lock stays on until this method confirms the player may act again.
+    this.playerCanAct = false;
     this.processStatusEffects(this.player);
     
     // Trigger Turn Start Traits
@@ -898,6 +966,7 @@ export class CombatScene extends Phaser.Scene {
       });
     } else {
       // Player can act
+      this.playerCanAct = true;
     }
   }
 

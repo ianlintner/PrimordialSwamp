@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capture, clickWhere, gameSnapshot, waitForScene } from './helpers';
+import { capture, clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
 
 const SEED = 'ps-play-4-resume';
 
@@ -56,6 +56,7 @@ async function startSeededRun(page: Page): Promise<void> {
   await clickWhere(page, 'START RUN', (candidate) =>
     candidate.scene === 'CharacterSelectScene' && candidate.label === 'START RUN'
   );
+  await dismissHowTo(page);
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(700);
 }
