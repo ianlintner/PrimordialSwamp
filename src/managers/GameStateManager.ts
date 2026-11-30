@@ -255,6 +255,41 @@ export class GameStateManager {
     this.saveState();
   }
 
+  /**
+   * Commit a combat / elite / boss node once its fight is actually won.
+   *
+   * MapScene deliberately does NOT call visitNode when it starts a fight:
+   * doing so persisted the node as visited (and unlocked the next column)
+   * before the outcome was known, so reloading mid-fight skipped the fight
+   * entirely — and on the boss node, CONTINUE RUN handed out a free victory.
+   * This method performs the deferred visit and the map unlock together, then
+   * saves once so the two can never disagree after a reload.
+   */
+  public completeCombatNode(nodeId: string): void {
+    const run = this.state.currentRun;
+    if (!run) return;
+
+    this.visitNode(nodeId);
+
+    const nodes = this.getMapNodes();
+    for (const column of nodes) {
+      const node = column.find(candidate => candidate.id === nodeId);
+      if (!node) continue;
+
+      node.visited = true;
+      node.available = false;
+      for (const nextId of node.connections || []) {
+        for (const nextColumn of nodes) {
+          const next = nextColumn.find(candidate => candidate.id === nextId);
+          if (next) next.available = true;
+        }
+      }
+      break;
+    }
+
+    this.saveState();
+  }
+
   // --- Settings ---
 
   public getSettings(): SettingsState {

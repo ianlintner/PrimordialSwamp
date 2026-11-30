@@ -88,7 +88,8 @@ async function clearOneNode(page: Page, column: number): Promise<void> {
 
 /** Click nodes in later columns until a combat encounter opens. */
 async function enterCombat(page: Page): Promise<void> {
-  for (const column of [1, 2, 3]) {
+  // Map node types use unseeded Math.random; the column-4 boss is always a fight.
+  for (const column of [1, 2, 3, 4]) {
     await waitForScene(page, 'MapScene');
     await page.waitForTimeout(400);
     await clickWhere(page, `available node in column ${column}`, (candidate) =>
@@ -152,6 +153,46 @@ test('resume: reload shows CONTINUE RUN and the saved map, depth and HP', async 
   expect(after.depth).toBe(before.depth);
   expect(after.hp).toBe(before.hp);
   expect(after.fossils).toBe(before.fossils);
+
+  const unexpectedErrors = pageErrors.filter(
+    (error) => !error.includes('Unable to decode audio data')
+  );
+  expect(unexpectedErrors, `page errors: ${unexpectedErrors.join(' | ')}`).toEqual([]);
+});
+
+test('reload mid-combat replays the fight instead of skipping it', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+
+  await startSeededRun(page);
+  await clearOneNode(page, 0);
+  await enterCombat(page);
+
+  const mid = await savedRun(page);
+  const visitedBefore = mid.currentRun.nodesVisited.length;
+  const combatNodeIds = mid.currentRun.mapNodes
+    .flat()
+    .filter((node: any) => node.available && !node.visited)
+    .map((node: any) => node.id);
+  expect(combatNodeIds.length).toBeGreaterThan(0);
+
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await clickWhere(page, 'CONTINUE RUN', (candidate) =>
+    candidate.scene === 'MenuScene' && candidate.label === 'CONTINUE RUN'
+  );
+  await waitForScene(page, 'MapScene', 20_000);
+  await page.waitForTimeout(700);
+
+  // The unfinished fight was not consumed: still unvisited and still playable.
+  const after = await savedRun(page);
+  expect(after.currentRun.nodesVisited.length).toBe(visitedBefore);
+  const stillPlayable = after.currentRun.mapNodes
+    .flat()
+    .filter((node: any) => node.available && !node.visited)
+    .map((node: any) => node.id);
+  expect(stillPlayable).toEqual(combatNodeIds);
 
   const unexpectedErrors = pageErrors.filter(
     (error) => !error.includes('Unable to decode audio data')

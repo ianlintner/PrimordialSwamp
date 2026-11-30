@@ -647,57 +647,67 @@ export class MapScene extends Phaser.Scene {
   
   private selectNode(node: MapNodeUI): void {
     console.log('🎯 Selected node:', node.id, node.type);
-    
-    // Mark as visited
-    node.visited = true;
-    node.available = false;
-    
-    // Disable interaction on the current node
-    const currentCircle = node.visual.getAt(0) as Phaser.GameObjects.Arc;
-    currentCircle.disableInteractive();
-    currentCircle.setFillStyle(0x1a1a1a); // Darken visited node
-    
-    // Update GameStateManager
-    GameStateManager.getInstance().visitNode(node.id);
-    
-    // Update current column
-    const [col] = node.id.split('-').map(Number);
-    this.currentColumn = col;
-    
-    // Make next column available
-    if (col + 1 < this.nodes.length) {
-      // Only make connected nodes available
-      for (const connectionId of node.connections) {
-        const [nextCol, nextRow] = connectionId.split('-').map(Number);
-        const nextNode = this.nodes[nextCol][nextRow];
-        nextNode.available = true;
-        nextNode.visual.setAlpha(1);
-        
-        // Make interactive
-        const circle = nextNode.visual.getAt(0) as Phaser.GameObjects.Arc;
-        circle.setInteractive({ useHandCursor: true });
-        
-        circle.on('pointerover', () => {
-          circle.setFillStyle(0x3a3a3a);
-          circle.setScale(1.1);
-          this.showNodeTooltip(nextNode);
-        });
-        
-        circle.on('pointerout', () => {
-          circle.setFillStyle(0x2a2a2a);
-          circle.setScale(1.0);
-          this.hideNodeTooltip();
-        });
-        
-        circle.on('pointerdown', () => {
-          this.selectNode(nextNode);
-        });
-      }
-    }
-    
-    // Persist the map and player stats before any scene change or reload.
-    this.saveMapState();
+
+    // Persist the player's vitals before any scene change or reload.
     GameStateManager.getInstance().updatePlayerStats(this.playerHealth, this.playerStamina);
+
+    // Combat nodes stay UNVISITED until the fight is actually won. The old
+    // order marked the node visited, unlocked the next column and saved the
+    // map BEFORE starting the fight, so reloading mid-fight skipped the
+    // encounter entirely — and on the boss node CONTINUE RUN saw
+    // isRunComplete() and handed out a free victory. Leaving the node
+    // available means a reload sends the player back to replay the fight.
+    const isCombat = node.type === NodeType.COMBAT || node.type === NodeType.ELITE || node.type === NodeType.BOSS;
+    if (!isCombat) {
+      // Mark as visited
+      node.visited = true;
+      node.available = false;
+
+      // Disable interaction on the current node
+      const currentCircle = node.visual.getAt(0) as Phaser.GameObjects.Arc;
+      currentCircle.disableInteractive();
+      currentCircle.setFillStyle(0x1a1a1a); // Darken visited node
+
+      GameStateManager.getInstance().visitNode(node.id);
+
+      // Update current column
+      const [col] = node.id.split('-').map(Number);
+      this.currentColumn = col;
+
+      // Make next column available
+      if (col + 1 < this.nodes.length) {
+        // Only make connected nodes available
+        for (const connectionId of node.connections) {
+          const [nextCol, nextRow] = connectionId.split('-').map(Number);
+          const nextNode = this.nodes[nextCol][nextRow];
+          nextNode.available = true;
+          nextNode.visual.setAlpha(1);
+
+          // Make interactive
+          const circle = nextNode.visual.getAt(0) as Phaser.GameObjects.Arc;
+          circle.setInteractive({ useHandCursor: true });
+
+          circle.on('pointerover', () => {
+            circle.setFillStyle(0x3a3a3a);
+            circle.setScale(1.1);
+            this.showNodeTooltip(nextNode);
+          });
+
+          circle.on('pointerout', () => {
+            circle.setFillStyle(0x2a2a2a);
+            circle.setScale(1.0);
+            this.hideNodeTooltip();
+          });
+
+          circle.on('pointerdown', () => {
+            this.selectNode(nextNode);
+          });
+        }
+      }
+
+      // Persist the map before any scene change or reload.
+      this.saveMapState();
+    }
 
     // Handle node type
     this.handleNodeEncounter(node);
@@ -723,6 +733,7 @@ export class MapScene extends Phaser.Scene {
           dinosaur: this.selectedDinosaur,
           enemy: node.data.enemy,
           nodeType: node.type,
+          nodeId: node.id,
           traits: this.playerTraits
         });
         break;

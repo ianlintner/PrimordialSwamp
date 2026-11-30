@@ -482,5 +482,36 @@ describe('GameStateManager', () => {
       expect(run?.mapNodes[0][0].visited).toBe(true);
       expect(run?.mapNodes[1][0].available).toBe(true);
     });
+
+    it('should leave a combat node unvisited until completeCombatNode commits it', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'combat-commit-seed');
+      manager.setMapNodes([
+        [{ id: '0-0', type: 'combat', visited: false, available: true, connections: ['1-0'] }],
+        [{ id: '1-0', type: 'boss', visited: false, available: false, connections: [] }]
+      ]);
+
+      // Mid-fight reload: nothing about the node was committed.
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      vi.mocked(localStorage.getItem).mockReturnValue(calls[calls.length - 1][1]);
+      resetGameStateManager();
+      let run = GameStateManager.getInstance().getCurrentRun();
+      expect(run?.nodesVisited).not.toContain('0-0');
+      expect(run?.mapNodes[0][0].visited).toBe(false);
+      expect(run?.mapNodes[0][0].available).toBe(true);
+      expect(run?.mapNodes[1][0].available).toBe(false);
+
+      // Fight won: node visited, next column unlocked, persisted together.
+      GameStateManager.getInstance().completeCombatNode('0-0');
+      const after = vi.mocked(localStorage.setItem).mock.calls;
+      vi.mocked(localStorage.getItem).mockReturnValue(after[after.length - 1][1]);
+      resetGameStateManager();
+      run = GameStateManager.getInstance().getCurrentRun();
+      expect(run?.nodesVisited).toContain('0-0');
+      expect(run?.depth).toBe(1);
+      expect(run?.mapNodes[0][0].visited).toBe(true);
+      expect(run?.mapNodes[0][0].available).toBe(false);
+      expect(run?.mapNodes[1][0].available).toBe(true);
+    });
   });
 });
