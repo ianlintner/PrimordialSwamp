@@ -141,6 +141,14 @@ test('onboarding: first-run guide, persistence, legend spacing and combat hotkey
   expect(before.active).toBe(true);
   expect(await combatLog(page)).not.toContain('You attack for');
 
+  // Freeze the scene clock so the enemy's delayed turn cannot re-enable the
+  // action guard between the two real key presses below. On a slow CI runner
+  // the 500 ms enemy turn used to finish first, making a second attack legal.
+  await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    scene.time.paused = true;
+  });
+
   await page.keyboard.press('1');
   await expect
     .poll(async () => await combatLog(page), { timeout: 5_000 })
@@ -153,6 +161,10 @@ test('onboarding: first-run guide, persistence, legend spacing and combat hotkey
   await page.waitForTimeout(150);
   const attackLines = (await combatLog(page)).match(/You attack for/g) ?? [];
   expect(attackLines.length).toBe(1);
+  await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    scene.time.paused = false;
+  });
 
   expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
   expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
