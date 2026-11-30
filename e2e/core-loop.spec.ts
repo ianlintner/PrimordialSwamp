@@ -84,10 +84,20 @@ test('core loop: menu -> select -> map -> combat -> resolution -> map/select', a
 
     const combat = await combatSnapshot(page);
     if (!combat.active) throw new Error('CombatScene active but combatSnapshot is inactive');
-    await clickWhere(page, 'combat action', (c) =>
-      c.scene === 'CombatScene' &&
-      c.parentName === (combat.playerStamina >= 10 ? 'btn_attack' : 'btn_defend')
-    );
+    try {
+      await clickWhere(page, 'combat action', (c) =>
+        c.scene === 'CombatScene' &&
+        c.parentName === (combat.playerStamina >= 10 ? 'btn_attack' : 'btn_defend')
+      );
+    } catch (error) {
+      // The enemy turn can end the fight between the snapshot and the click
+      // (the map still chooses node enemies with unseeded Math.random).
+      const scenesAfter = (await gameSnapshot(page)).scenes;
+      if (scenesAfter.includes('GameOverScene') || scenesAfter.includes('RewardsScene')) {
+        continue;
+      }
+      throw error;
+    }
     await page.waitForTimeout(900); // action tween + 500ms enemy turn
   }
 

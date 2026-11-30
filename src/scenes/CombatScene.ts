@@ -11,6 +11,9 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { COMBAT_TOOLTIPS } from '../utils/TooltipHelper';
 import { buildVictorySummary, depthFromNodeId } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
+import { getRunMaxStats } from '../utils/RunStats';
+import { SeededRandom } from '../utils/SeededRandom';
+import { createCombatRng, pickCombatEnemy, rollDamage } from '../utils/CombatRandom';
 
 interface Combatant {
   id?: string;
@@ -33,6 +36,8 @@ export class CombatScene extends Phaser.Scene {
   private enemyId!: string;
   private nodeType!: NodeType;
   private nodeId?: string;
+  /** Per-fight deterministic stream: `${run.seed}:${nodeId}`. */
+  private rng!: SeededRandom;
   
   private player!: Combatant;
   private enemy!: Combatant;
@@ -60,43 +65,38 @@ export class CombatScene extends Phaser.Scene {
     this.nodeType = data.nodeType || NodeType.COMBAT;
     this.nodeId = data.nodeId;
     this.forceNextEnemyAttack = false;
+
+    const run = GameStateManager.getInstance().getCurrentRun();
+    this.rng = createCombatRng(run?.seed ?? 'offline', this.nodeId ?? 'no-node');
     
     // Initialize player from dinosaur data
     const dinoData = dinosaursData.find(d => d.id === this.playerDinosaur);
     if (dinoData) {
+      const maxStats = run
+        ? getRunMaxStats(run)
+        : { maxHp: dinoData.baseStats.health, maxStamina: dinoData.baseStats.stamina };
       this.player = {
         name: dinoData.name,
-        hp: dinoData.baseStats.health,
-        maxHp: dinoData.baseStats.health,
+        hp: run ? Phaser.Math.Clamp(run.health, 0, maxStats.maxHp) : maxStats.maxHp,
+        maxHp: maxStats.maxHp,
         attack: dinoData.baseStats.attack,
         defense: dinoData.baseStats.defense,
         speed: dinoData.baseStats.speed,
-        stamina: dinoData.baseStats.stamina,
-        maxStamina: dinoData.baseStats.stamina,
+        stamina: run ? Phaser.Math.Clamp(run.stamina, 0, maxStats.maxStamina) : maxStats.maxStamina,
+        maxStamina: maxStats.maxStamina,
         emoji: this.getDinosaurEmoji(this.playerDinosaur),
         statusEffects: [],
         abilityCooldown: 0,
-        traits: data.traits || []
+        traits: data.traits || run?.traits || []
       };
       
-      // Apply passive traits
-      this.applyPassiveTraits(this.player);
+      // Vital maxima already include passive traits via getRunMaxStats; without
+      // a run, fall back to the old full-HP + passive-bonus behaviour.
+      this.applyPassiveTraits(this.player, !run);
     }
     
-    // Initialize enemy from enemies data
-    let enemyData;
-    if (this.enemyId === 'random') {
-      // Select random enemy based on node type
-      const tier = this.nodeType === NodeType.ELITE ? 'elite' : 'basic';
-      const validEnemies = enemiesData.filter(e => e.tier === tier || e.tier === 'advanced');
-      enemyData = validEnemies[Math.floor(Math.random() * validEnemies.length)];
-    } else if (this.enemyId === 'boss') {
-      // Select random boss
-      const bosses = enemiesData.filter(e => e.tier === 'boss');
-      enemyData = bosses[Math.floor(Math.random() * bosses.length)];
-    } else {
-      enemyData = enemiesData.find(e => e.id === this.enemyId);
-    }
+    // Initialize enemy from enemies data, using this fight's seeded stream.
+    const enemyData = pickCombatEnemy(enemiesData, this.enemyId, this.nodeType, this.rng);
     
     if (enemyData) {
       this.enemy = {
@@ -733,13 +733,15 @@ export class CombatScene extends Phaser.Scene {
     this.updateCombatUI();
   }
 
-  private applyPassiveTraits(combatant: Combatant): void {
+  private applyPassiveTraits(combatant: Combatant, applyVitals = true): void {
     for (const traitId of combatant.traits) {
       const trait = (traitsData as unknown as Trait[]).find(t => t.id === traitId);
       if (!trait || trait.type !== TraitType.PASSIVE_STAT) continue;
       
       for (const effect of trait.effects) {
         if ('stat' in effect && 'value' in effect && effect.stat && effect.value) {
+          // getRunMaxStats already applied vital maxima to the current run.
+          if (!applyVitals && (effect.stat === 'maxHp' || effect.stat === 'maxStamina')) continue;
           // Apply flat bonus
           (combatant as any)[effect.stat] += effect.value;
           
@@ -788,7 +790,7 @@ export class CombatScene extends Phaser.Scene {
       
       // Status Effects
       if ('statusEffect' in effect && 'chance' in effect && effect.statusEffect && effect.chance) {
-        if (Math.random() < effect.chance && context.target) {
+        if (this.rng.chance(effect.chance) && context.target) {
           this.applyStatusEffect(context.target, effect.statusEffect as StatusEffectType, 3);
         }
       }
@@ -817,7 +819,6 @@ export class CombatScene extends Phaser.Scene {
     
     // Calculate damage: Attack * (100 / (100 + Defense))
     const defense = this.enemyDefending ? this.enemy.defense * 1.5 : this.enemy.defense;
-    const damageMultiplier = 100 / (100 + defense);
     
     // Apply trait modifiers
     let attackValue = this.player.attack;
@@ -841,7 +842,7 @@ export class CombatScene extends Phaser.Scene {
     }
 
     const baseDamage = attackValue;
-    const damage = Math.max(1, Math.floor(baseDamage * damageMultiplier * Phaser.Math.FloatBetween(0.9, 1.1)));
+    const damage = rollDamage(this.rng, baseDamage, defense);
     
     this.enemy.hp = Math.max(0, this.enemy.hp - damage);
     this.player.stamina -= staminaCost;
@@ -908,7 +909,7 @@ export class CombatScene extends Phaser.Scene {
     this.playHitEffect('enemy');
     
     // Chance to apply Bleed
-    if (Math.random() < 0.5) {
+    if (this.rng.chance(0.5)) {
       this.applyStatusEffect(this.enemy, StatusEffectType.BLEEDING, 3);
     }
     
@@ -934,7 +935,7 @@ export class CombatScene extends Phaser.Scene {
     const baseChance = 0.5;
     const fleeChance = Phaser.Math.Clamp(baseChance + (speedDiff * 0.05), 0.1, 0.9);
     
-    if (Math.random() < fleeChance) {
+    if (this.rng.chance(fleeChance)) {
       this.addLog('You successfully flee from combat!');
       GameStateManager.getInstance().updatePlayerStats(this.player.hp, this.player.stamina);
       this.time.delayedCall(1000, () => {
@@ -999,13 +1000,13 @@ export class CombatScene extends Phaser.Scene {
       // Enemy logic: Attack or Defend (simple AI)
       let action = 'attack';
       
-      // E2E seam: consume the one-shot flag before any unseeded roll, so a
+      // E2E seam: consume the one-shot flag before any seeded DEFEND roll, so a
       // test can rely on the enemy attacking after a real button click.
       if (this.forceNextEnemyAttack) {
         this.forceNextEnemyAttack = false;
       }
       // If low health, higher chance to defend
-      else if (this.enemy.hp < this.enemy.maxHp * 0.3 && Math.random() < 0.5) {
+      else if (this.enemy.hp < this.enemy.maxHp * 0.3 && this.rng.chance(0.5)) {
         action = 'defend';
       }
       // If player is stunned, always attack
@@ -1013,7 +1014,7 @@ export class CombatScene extends Phaser.Scene {
         action = 'attack';
       }
       // Random chance
-      else if (Math.random() < 0.2) {
+      else if (this.rng.chance(0.2)) {
         action = 'defend';
       }
       
@@ -1027,9 +1028,8 @@ export class CombatScene extends Phaser.Scene {
         
         // Calculate damage
         const defense = this.playerDefending ? this.player.defense * 1.5 : this.player.defense;
-        const damageMultiplier = 100 / (100 + defense);
         const baseDamage = this.enemy.attack;
-        const damage = Math.max(1, Math.floor(baseDamage * damageMultiplier * Phaser.Math.FloatBetween(0.9, 1.1)));
+        const damage = rollDamage(this.rng, baseDamage, defense);
         
         this.player.hp = Math.max(0, this.player.hp - damage);
         this.addLog(`${this.enemy.name} attacks for ${damage} damage!`);
@@ -1133,7 +1133,7 @@ export class CombatScene extends Phaser.Scene {
     }
 
     // Calculate rewards
-    const fossilsEarned = 5 + Math.floor(Math.random() * 10);
+    const fossilsEarned = 5 + this.rng.nextInt(0, 9);
     const experienceGained = 10 + (this.nodeType === 'elite' ? 15 : 0) + (this.nodeType === 'boss' ? 30 : 0);
     
     // Add fossils to run

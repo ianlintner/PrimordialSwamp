@@ -100,4 +100,9 @@ export interface CurrentRunState {
   fossilsCollected: number;
   combatsWon: number;
   startTime: number;
+  /** Optional run modifiers; older saves without them default to zero. */
+  maxHpBonus?: number;
+  maxStaminaBonus?: number;
+  /** Lifetime fossils gained by this run; balance = fossilsCollected - fossilsSpent. */
+  fossilsSpent?: number;
 }

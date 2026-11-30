@@ -215,10 +215,10 @@ test('game over reports real depth and combats won after play', async ({ page })
     if (!scene?.scene?.isActive()) throw new Error('CombatScene is not active');
     scene.player.hp = 1;
 
-    // The enemy's defend choice is an unseeded Math.random() roll: a defending
-    // enemy deals no damage, so this test used to survive ~20% of runs. Use the
-    // scene's one-shot seam so the enemy always attacks after the real click
-    // below; damage is still computed and floored by the game itself.
+    // The enemy's defend choice is a seeded roll: a defending enemy deals no
+    // damage, so this test used to survive ~20% of runs. Use the scene's
+    // one-shot seam so the enemy always attacks after the real click below;
+    // damage is still computed and floored by the game itself.
     scene.forceNextEnemyAttack = true;
     scene.updateCombatUI();
   });
@@ -245,6 +245,130 @@ test('game over reports real depth and combats won after play', async ({ page })
 
   const capturePath = await capture(page, 'ps-play-gameover-stats-1280.png');
   console.log(`capture=${capturePath}`);
+
+  // A real TRY AGAIN click must offer a fresh character, not restart the dead run.
+  await clickWhere(page, 'TRY AGAIN', (candidate) =>
+    candidate.scene === 'GameOverScene' && candidate.label.includes('TRY AGAIN')
+  );
+  await waitForScene(page, 'CharacterSelectScene', 20_000);
+
+  const unexpectedErrors = pageErrors.filter(
+    (error) => !error.includes('Unable to decode audio data')
+  );
+  expect(unexpectedErrors, `page errors: ${unexpectedErrors.join(' | ')}`).toEqual([]);
+});
+
+/** Clear non-combat nodes until a combat/elite node is available, then return its id. */
+async function findNextCombatNode(page: Page): Promise<string> {
+  const combatTypes = ['combat', 'elite', 'boss'];
+  for (let attempt = 0; attempt < 12; attempt++) {
+    await waitForScene(page, 'MapScene');
+    await page.waitForTimeout(400);
+    const saved = await savedRun(page);
+    const available = saved?.currentRun?.mapNodes?.flat().filter(
+      (node: any) => node.available && !node.visited
+    ) ?? [];
+    const combatNode = available.find((node: any) => combatTypes.includes(node.type));
+    if (combatNode) return combatNode.id;
+
+    const nextNode = available[0];
+    if (!nextNode) throw new Error('no available nodes left before the next combat');
+    await clickWhere(page, `node ${nextNode.id}`, (candidate) =>
+      candidate.scene === 'MapScene' && candidate.parentName === nextNode.id
+    );
+    await page.waitForTimeout(500);
+    if ((await gameSnapshot(page)).scenes.includes('CombatScene')) {
+      await page.evaluate(() => {
+        const scene = (window as any).__psGame.scene.getScene('CombatScene');
+        if (!scene?.scene?.isActive()) throw new Error('CombatScene is not active');
+        scene.enemy.hp = 1;
+        scene.updateCombatUI();
+      });
+      await clickWhere(page, 'ATTACK', (candidate) =>
+        candidate.scene === 'CombatScene' && candidate.parentName === 'btn_attack'
+      );
+      await finishCombat(page);
+    }
+  }
+  throw new Error('no combat node found on the remaining map');
+}
+
+test('a fight starts from the run HP/stamina instead of full dinosaur stats', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+
+  await startSeededRun(page);
+  await clearOneNode(page, 0);
+  await enterCombat(page);
+
+  // Win the first fight with a deliberately wounded player; the run save must
+  // keep those vitals rather than restoring the dinosaur's base stats.
+  const wounded = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    if (!scene?.scene?.isActive()) throw new Error('CombatScene is not active');
+    const hp = Math.max(1, Math.floor(scene.player.maxHp / 3));
+    const stamina = Math.max(1, Math.floor(scene.player.maxStamina / 3));
+    scene.player.hp = hp;
+    scene.player.stamina = stamina;
+    scene.enemy.hp = 1;
+    scene.updateCombatUI();
+    return { hp, stamina, maxHp: scene.player.maxHp };
+  });
+  expect(wounded.hp).toBeLessThan(wounded.maxHp);
+
+  await clickWhere(page, 'ATTACK', (candidate) =>
+    candidate.scene === 'CombatScene' && candidate.parentName === 'btn_attack'
+  );
+  await finishCombat(page);
+
+  const afterFirstFight = await savedRun(page);
+  expect(afterFirstFight.currentRun.health).toBe(wounded.hp);
+  // The ATTACK click spends stamina, so only HP is expected to be unchanged.
+  expect(afterFirstFight.currentRun.stamina).toBeLessThan(wounded.stamina);
+  expect(afterFirstFight.currentRun.stamina).toBeGreaterThan(0);
+
+  const nextCombatId = await findNextCombatNode(page);
+
+  // Set a distinct, known value on the persisted run and re-enter through the
+  // real CONTINUE RUN path, so the next combat cannot pass on stale full stats.
+  const carriedHp = Math.max(1, Math.floor(wounded.maxHp / 4));
+  const carriedStamina = 7;
+  await page.evaluate(({ hp, stamina }) => {
+    const key = 'primordial_swamp_save_v1';
+    const save = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (!save?.currentRun) throw new Error('no saved run to update');
+    save.currentRun.health = hp;
+    save.currentRun.stamina = stamina;
+    localStorage.setItem(key, JSON.stringify(save));
+  }, { hp: carriedHp, stamina: carriedStamina });
+
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await clickWhere(page, 'CONTINUE RUN', (candidate) =>
+    candidate.scene === 'MenuScene' && candidate.label === 'CONTINUE RUN'
+  );
+  await waitForScene(page, 'MapScene', 20_000);
+  await page.waitForTimeout(700);
+
+  await clickWhere(page, `next combat node ${nextCombatId}`, (candidate) =>
+    candidate.scene === 'MapScene' && candidate.parentName === nextCombatId
+  );
+  await waitForScene(page, 'CombatScene', 20_000);
+
+  const carried = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return {
+      hp: scene.player.hp,
+      maxHp: scene.player.maxHp,
+      stamina: scene.player.stamina,
+      maxStamina: scene.player.maxStamina
+    };
+  });
+  expect(carried.hp).toBe(carriedHp);
+  expect(carried.stamina).toBe(carriedStamina);
+  expect(carried.hp).toBeLessThan(carried.maxHp);
+  expect(carried.stamina).toBeLessThan(carried.maxStamina);
 
   const unexpectedErrors = pageErrors.filter(
     (error) => !error.includes('Unable to decode audio data')

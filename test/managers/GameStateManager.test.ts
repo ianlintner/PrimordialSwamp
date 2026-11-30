@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GameStateManager } from '@/managers/GameStateManager';
 import { DinosaurType } from '@/types/Dinosaur.types';
 import { BiomeType } from '@/types/Encounter.types';
+import dinosaursData from '../../src/data/dinosaurs.json';
 
 // Helper to reset singleton between tests
 function resetGameStateManager() {
@@ -32,12 +33,25 @@ describe('GameStateManager', () => {
       expect(run).not.toBeNull();
       expect(run?.dinosaur).toBe(DinosaurType.DEINONYCHUS);
       expect(run?.seed).toBe('test-seed-123');
-      expect(run?.health).toBe(100);
-      expect(run?.stamina).toBe(100);
+      expect(run?.health).toBe(60); // Deinonychus base HP, not a hardcoded 100
+      expect(run?.stamina).toBe(70);
+      expect(run?.maxHpBonus).toBe(0);
+      expect(run?.maxStaminaBonus).toBe(0);
+      expect(run?.fossilsSpent).toBe(0);
       expect(run?.fossilsCollected).toBe(0);
       expect(run?.combatsWon).toBe(0);
       expect(run?.biome).toBe(BiomeType.COASTAL_WETLANDS);
       expect(run?.depth).toBe(0);
+    });
+
+    it('starts every dinosaur at its own base HP and stamina', () => {
+      const manager = GameStateManager.getInstance();
+      for (const dino of dinosaursData) {
+        manager.startNewRun(dino.id as DinosaurType, `seed-${dino.id}`);
+        const run = manager.getCurrentRun();
+        expect(run?.health, `${dino.id} HP`).toBe(dino.baseStats.health);
+        expect(run?.stamina, `${dino.id} stamina`).toBe(dino.baseStats.stamina);
+      }
     });
 
     it('should increment totalRuns when starting a new run', () => {
