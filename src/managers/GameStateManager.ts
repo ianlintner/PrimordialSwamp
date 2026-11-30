@@ -140,6 +140,12 @@ export class GameStateManager {
     return this.state.currentRun;
   }
 
+  /** True only when a saved run still has a generated map worth resuming. */
+  public canResumeRun(): boolean {
+    const run = this.state.currentRun;
+    return !!run && Array.isArray(run.mapNodes) && run.mapNodes.length > 0;
+  }
+
   // --- Player Stats ---
 
   public updateHealth(amount: number): void {
@@ -232,13 +238,21 @@ export class GameStateManager {
   }
 
   public visitNode(nodeId: string): void {
-    if (this.state.currentRun) {
-      if (!this.state.currentRun.nodesVisited.includes(nodeId)) {
-        this.state.currentRun.nodesVisited.push(nodeId);
-        this.state.currentRun.currentNodeId = nodeId;
-        this.saveState();
-      }
+    const run = this.state.currentRun;
+    if (!run) return;
+
+    // Node ids are "<column>-<row>"; the column is the one-based depth shown
+    // on the HUD, on Game Over and in the victory summary.
+    const column = Number.parseInt(nodeId.split('-')[0], 10);
+    if (Number.isInteger(column) && column >= 0) {
+      run.depth = Math.max(run.depth, column + 1);
     }
+
+    if (!run.nodesVisited.includes(nodeId)) {
+      run.nodesVisited.push(nodeId);
+    }
+    run.currentNodeId = nodeId;
+    this.saveState();
   }
 
   // --- Settings ---

@@ -95,6 +95,9 @@ export class MapScene extends Phaser.Scene {
     } else {
       this.generateMap();
     }
+    // The HUD is built before the map is loaded, so refresh it with the
+    // restored column/HP/stamina/fossils (otherwise a resumed run shows depth 1).
+    this.updateStatsPanel();
 
     // Boss defeated with no playable node left: finish the run instead of idling.
     if (isRunComplete(this.nodes)) {
@@ -692,9 +695,10 @@ export class MapScene extends Phaser.Scene {
       }
     }
     
-    // Save updated map state to GameStateManager
+    // Persist the map and player stats before any scene change or reload.
     this.saveMapState();
-    
+    GameStateManager.getInstance().updatePlayerStats(this.playerHealth, this.playerStamina);
+
     // Handle node type
     this.handleNodeEncounter(node);
   }

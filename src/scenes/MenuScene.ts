@@ -1,8 +1,10 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
+import { GameStateManager } from '../managers/GameStateManager';
 
 export class MenuScene extends Phaser.Scene {
   private titleText!: Phaser.GameObjects.Text;
+  private continueButton?: Phaser.GameObjects.Container;
   private startButton!: Phaser.GameObjects.Container;
   private codexButton!: Phaser.GameObjects.Container;
   private settingsButton!: Phaser.GameObjects.Container;
@@ -27,36 +29,60 @@ export class MenuScene extends Phaser.Scene {
     // Decorative dinosaur silhouettes
     this.createDinoSilhouettes(WIDTH);
     
-    // Menu buttons with polish
-    const buttonY = 400;
+    // Menu buttons with polish. A saved run adds CONTINUE RUN above START and
+    // shifts the stack up so everything still fits above the fact bar.
+    const canResume = GameStateManager.getInstance().canResumeRun();
+    const buttonY = canResume ? 345 : 400;
     const buttonSpacing = 75;
-    
+    const buttons: Phaser.GameObjects.Container[] = [];
+    const startY = buttonY + (canResume ? buttonSpacing : 0);
+
+    if (canResume) {
+      this.continueButton = this.createPolishedButton(
+        WIDTH / 2,
+        buttonY,
+        'CONTINUE RUN',
+        0xd9a441,
+        () => this.continueRun()
+      );
+      buttons.push(this.continueButton);
+
+      this.add.text(WIDTH / 2, buttonY - 42, 'Starting a new run overwrites the saved expedition.', {
+        fontSize: '14px',
+        color: '#c9a24a',
+        fontFamily: 'Courier New, monospace'
+      }).setOrigin(0.5);
+    }
+
     this.startButton = this.createPolishedButton(
       WIDTH / 2,
-      buttonY,
+      startY,
       'START NEW RUN',
       0x4a9d5f,
       () => this.startGame()
     );
-    
+    buttons.push(this.startButton);
+
     this.codexButton = this.createPolishedButton(
       WIDTH / 2,
-      buttonY + buttonSpacing,
+      startY + buttonSpacing,
       'CODEX',
       0x4a8bd9,
       () => this.openCodex()
     );
-    
+    buttons.push(this.codexButton);
+
     this.settingsButton = this.createPolishedButton(
       WIDTH / 2,
-      buttonY + buttonSpacing * 2,
+      startY + buttonSpacing * 2,
       'SETTINGS',
       0x888888,
       () => this.openSettings()
     );
-    
+    buttons.push(this.settingsButton);
+
     // Stagger button entrance animation
-    this.animateButtonEntrance([this.startButton, this.codexButton, this.settingsButton]);
+    this.animateButtonEntrance(buttons);
     
     // Version info with subtle styling
     this.add.text(WIDTH - 20, HEIGHT - 20, 'v0.1.0', {
@@ -290,6 +316,17 @@ export class MenuScene extends Phaser.Scene {
     this.cameras.main.fadeOut(300, 0, 0, 0);
     this.cameras.main.once('camerafadeoutcomplete', () => {
       this.scene.start(SCENE_KEYS.CHARACTER_SELECT);
+    });
+  }
+
+  private continueRun(): void {
+    const run = GameStateManager.getInstance().getCurrentRun();
+    if (!run) return;
+
+    this.cameras.main.fadeOut(300, 0, 0, 0);
+    this.cameras.main.once('camerafadeoutcomplete', () => {
+      // MapScene.init() reads the persisted run from GameStateManager.
+      this.scene.start(SCENE_KEYS.MAP, { dinosaur: run.dinosaur });
     });
   }
 

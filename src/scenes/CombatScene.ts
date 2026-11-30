@@ -862,6 +862,7 @@ export class CombatScene extends Phaser.Scene {
     
     if (Math.random() < fleeChance) {
       this.addLog('You successfully flee from combat!');
+      GameStateManager.getInstance().updatePlayerStats(this.player.hp, this.player.stamina);
       this.time.delayedCall(1000, () => {
         this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.playerDinosaur });
       });
