@@ -30,8 +30,5 @@ export function pickCombatEnemy<T extends CombatEnemyCandidate>(
   return enemies.find((e) => e.id === requestedId);
 }
 
-/** Same damage formula as the game, with the ±10% variance drawn from the fight RNG. */
-export function rollDamage(rng: SeededRandom, baseDamage: number, defense: number): number {
-  const damageMultiplier = 100 / (100 + defense);
-  return Math.max(1, Math.floor(baseDamage * damageMultiplier * rng.nextFloat(0.9, 1.1)));
-}
+/** Damage rolls live in CombatRules; re-exported for existing callers. */
+export { rollDamage } from '../systems/CombatRules';

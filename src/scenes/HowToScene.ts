@@ -80,9 +80,10 @@ export class HowToScene extends Phaser.Scene {
     line(395, 'defense 50% against the next hit. ABILITY costs 30 stamina.');
     line(420, 'FLEE is not allowed against a boss. HP 0 ends the run.');
     line(445, 'Keys 1-4 (or A/D/S/F) do the same actions as the buttons.', '#8fae8f');
+    line(470, "Watch the enemy's INTENT: DEFEND blocks HEAVY hits.", '#ffb453');
 
-    section(490, 'LOSING');
-    line(515, 'If your HP reaches 0, the expedition ends. Try a new run!');
+    section(505, 'LOSING');
+    line(530, 'If your HP reaches 0, the expedition ends. Try a new run!');
 
     this.add.text(WIDTH / 2, 605, 'Click anywhere or press ENTER to continue', {
       fontSize: '14px',
