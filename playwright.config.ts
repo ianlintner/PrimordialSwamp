@@ -1,8 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// Allow a dedicated port for local runs where another project's preview server
-// may already own 4173. CI keeps the historical default.
-const port = Number(process.env.PS_E2E_PORT || 4173);
+// Local runs must never adopt a foreign preview server: another project owns
+// 4173 on this machine, and reusing it silently tests the wrong build. CI keeps
+// the historical 4173 default; local runs use a less contended port.
+// PS_E2E_PORT overrides the port in either environment.
+const port = Number(process.env.PS_E2E_PORT || (process.env.CI ? 4173 : 4391));
 const origin = `http://127.0.0.1:${port}`;
 const basePath = '/primordial-swamp/';
 
@@ -23,7 +25,9 @@ export default defineConfig({
     command:
       `npm run build -- --base=${basePath} && npx vite preview --base=${basePath} --port ${port} --strictPort --host 127.0.0.1`,
     url: `${origin}${basePath}`,
-    reuseExistingServer: !process.env.CI && !process.env.PS_E2E_PORT,
+    // Never adopt a server we did not start, locally or in CI. A foreign vite
+    // preview serving a different build makes the whole suite pass vacuously.
+    reuseExistingServer: false,
     timeout: 180_000
   }
 });

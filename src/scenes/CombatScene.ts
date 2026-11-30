@@ -43,6 +43,11 @@ export class CombatScene extends Phaser.Scene {
   private enemyDefending: boolean = false;
   /** Shared by buttons and hotkeys so neither can act during the enemy turn. */
   private playerCanAct: boolean = true;
+  /**
+   * One-shot E2E seam: makes the next enemy turn attack instead of rolling the
+   * unseeded DEFEND chance. Defaults to false, so gameplay is unchanged.
+   */
+  public forceNextEnemyAttack: boolean = false;
   private actionCallbacks: Record<string, () => void> = {};
 
   constructor() {
@@ -54,6 +59,7 @@ export class CombatScene extends Phaser.Scene {
     this.enemyId = data.enemy || 'allosaurus';
     this.nodeType = data.nodeType || NodeType.COMBAT;
     this.nodeId = data.nodeId;
+    this.forceNextEnemyAttack = false;
     
     // Initialize player from dinosaur data
     const dinoData = dinosaursData.find(d => d.id === this.playerDinosaur);
@@ -993,8 +999,13 @@ export class CombatScene extends Phaser.Scene {
       // Enemy logic: Attack or Defend (simple AI)
       let action = 'attack';
       
+      // E2E seam: consume the one-shot flag before any unseeded roll, so a
+      // test can rely on the enemy attacking after a real button click.
+      if (this.forceNextEnemyAttack) {
+        this.forceNextEnemyAttack = false;
+      }
       // If low health, higher chance to defend
-      if (this.enemy.hp < this.enemy.maxHp * 0.3 && Math.random() < 0.5) {
+      else if (this.enemy.hp < this.enemy.maxHp * 0.3 && Math.random() < 0.5) {
         action = 'defend';
       }
       // If player is stunned, always attack

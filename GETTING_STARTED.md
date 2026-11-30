@@ -54,6 +54,12 @@ npm run test:ui      # Run tests with UI
 npm run test:e2e     # Run end-to-end tests
 ```
 
+End-to-end tests always start their own `vite preview` and never reuse a server
+already listening on the port. Locally that port is `4391` (CI keeps the
+historical `4173`), so another project's preview on `4173` cannot make the suite
+pass against the wrong build. Override the port with `PS_E2E_PORT`, e.g.
+`PS_E2E_PORT=4391 npm run test:e2e` (works locally and in CI).
+
 ---
 
 ## Project Structure Overview

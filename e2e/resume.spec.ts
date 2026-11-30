@@ -214,6 +214,12 @@ test('game over reports real depth and combats won after play', async ({ page })
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
     if (!scene?.scene?.isActive()) throw new Error('CombatScene is not active');
     scene.player.hp = 1;
+
+    // The enemy's defend choice is an unseeded Math.random() roll: a defending
+    // enemy deals no damage, so this test used to survive ~20% of runs. Use the
+    // scene's one-shot seam so the enemy always attacks after the real click
+    // below; damage is still computed and floored by the game itself.
+    scene.forceNextEnemyAttack = true;
     scene.updateCombatUI();
   });
   await clickWhere(page, 'DEFEND', (candidate) =>
