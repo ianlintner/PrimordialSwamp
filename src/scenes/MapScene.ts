@@ -107,6 +107,41 @@ export class MapScene extends Phaser.Scene {
 
     // Back button
     this.createBackButton();
+    this.createHelpButton();
+
+    // First-run field guide: the map is paused until the player dismisses it.
+    this.maybeShowHowTo();
+  }
+
+  private createHelpButton(): void {
+    const button = this.add.text(GAME_CONFIG.WIDTH - 40, 40, '?', {
+      fontSize: '24px',
+      color: '#4a9d5f',
+      fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold',
+      backgroundColor: '#2a2a2a',
+      padding: { x: 10, y: 5 }
+    }).setOrigin(0.5).setName('howtoButton').setInteractive({ useHandCursor: true });
+
+    button.on('pointerover', () => {
+      button.setColor('#ffffff');
+      button.setBackgroundColor('#4a9d5f');
+    });
+    button.on('pointerout', () => {
+      button.setColor('#4a9d5f');
+      button.setBackgroundColor('#2a2a2a');
+    });
+    button.on('pointerdown', () => this.openHowTo());
+  }
+
+  private openHowTo(): void {
+    this.scene.launch(SCENE_KEYS.HOWTO, { returnScene: SCENE_KEYS.MAP });
+    this.scene.pause();
+  }
+
+  private maybeShowHowTo(): void {
+    if (GameStateManager.getInstance().hasSeenHowTo()) return;
+    this.openHowTo();
   }
 
   private goToVictory(): void {
@@ -218,24 +253,27 @@ export class MapScene extends Phaser.Scene {
     ];
     
     legendItems.forEach((item, index) => {
-      const itemY = y + 85 + (index * 20);
+      // Tighter rows leave a clear gap above the hint at 1280x720; the old
+      // 20px spacing put the Boss row on top of "Click a node / to continue".
+      const itemY = y + 82 + (index * 16);
       // Colored dot
       this.add.circle(x - 65, itemY, 5, item.color);
       // Label
-      this.add.text(x - 55, itemY, item.label, {
+      const labelText = this.add.text(x - 55, itemY, item.label, {
         fontSize: '11px',
         color: `#${item.color.toString(16).padStart(6, '0')}`,
         fontFamily: 'Courier New, monospace'
       }).setOrigin(0, 0.5);
+      if (item.label === 'Boss') labelText.setName('legendBossText');
     });
     
     // Next action hint at bottom
-    this.add.text(x, y + 200, 'Click a node\nto continue', {
+    this.add.text(x, y + 195, 'Click a node\nto continue', {
       fontSize: '10px',
       color: hexToColorString(GAME_CONFIG.COLORS.TEXT_DISABLED),
       fontFamily: 'Courier New, monospace',
       align: 'center'
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setName('mapHintText');
   }
 
   private createMiniHealthBar(x: number, y: number, current: number, max: number, label: string): void {

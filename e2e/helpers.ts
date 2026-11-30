@@ -84,6 +84,23 @@ export async function waitForScene(page: Page, key: string, timeout = 15_000): P
     .toContain(key);
 }
 
+/**
+ * A first-run HowToScene pauses the map. Dismiss it before driving the map;
+ * later runs in the same browser context keep the persisted flag, so this is
+ * a no-op when the card is not showing.
+ */
+export async function dismissHowTo(page: Page): Promise<void> {
+  await page.waitForTimeout(500);
+  if (!(await gameSnapshot(page)).scenes.includes('HowToScene')) return;
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes, {
+      timeout: 10_000,
+      message: 'how-to overlay should dismiss on Enter'
+    })
+    .toContain('MapScene');
+}
+
 /** Compute a Phaser object's game-space centre and click it with the real mouse. */
 export async function clickWhere(
   page: Page,

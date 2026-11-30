@@ -49,6 +49,9 @@ const DEFAULT_SETTINGS: SettingsState = {
     keyBindings: {},
     gamepadEnabled: true,
     touchControls: false
+  },
+  onboarding: {
+    howToSeen: false
   }
 };
 
@@ -298,6 +301,19 @@ export class GameStateManager {
 
   public updateSettings(settings: Partial<SettingsState>): void {
     this.state.settings = { ...this.state.settings, ...settings };
+    this.saveState();
+  }
+
+  /** First-run onboarding is a persisted setting, not a per-scene flag. */
+  public hasSeenHowTo(): boolean {
+    // Optional chaining keeps saves written before onboarding existed readable.
+    return this.state.settings.onboarding?.howToSeen === true;
+  }
+
+  public markHowToSeen(): void {
+    this.state.settings.onboarding = {
+      howToSeen: true
+    };
     this.saveState();
   }
 

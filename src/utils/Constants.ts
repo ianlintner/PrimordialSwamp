@@ -252,5 +252,6 @@ export const SCENE_KEYS = {
   CODEX: 'CodexScene',
   GAME_OVER: 'GameOverScene',
   VICTORY: 'VictoryScene',
-  SETTINGS: 'SettingsScene'
+  SETTINGS: 'SettingsScene',
+  HOWTO: 'HowToScene'
 } as const;
