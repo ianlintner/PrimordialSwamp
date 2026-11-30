@@ -9,7 +9,7 @@ import enemiesData from '../data/enemies.json';
 import traitsData from '../data/traits.json';
 import { GameStateManager } from '../managers/GameStateManager';
 import { COMBAT_TOOLTIPS } from '../utils/TooltipHelper';
-import { buildVictorySummary } from '../utils/RunCompletion';
+import { buildVictorySummary, depthFromNodeId } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
 
 interface Combatant {
@@ -32,6 +32,7 @@ export class CombatScene extends Phaser.Scene {
   private playerDinosaur!: DinosaurType;
   private enemyId!: string;
   private nodeType!: NodeType;
+  private nodeId?: string;
   
   private player!: Combatant;
   private enemy!: Combatant;
@@ -45,10 +46,11 @@ export class CombatScene extends Phaser.Scene {
     super({ key: SCENE_KEYS.COMBAT });
   }
 
-  init(data: { dinosaur: DinosaurType; enemy: string; nodeType?: NodeType; traits?: string[] }): void {
+  init(data: { dinosaur: DinosaurType; enemy: string; nodeType?: NodeType; nodeId?: string; traits?: string[] }): void {
     this.playerDinosaur = data.dinosaur;
     this.enemyId = data.enemy || 'allosaurus';
     this.nodeType = data.nodeType || NodeType.COMBAT;
+    this.nodeId = data.nodeId;
     
     // Initialize player from dinosaur data
     const dinoData = dinosaursData.find(d => d.id === this.playerDinosaur);
@@ -862,6 +864,7 @@ export class CombatScene extends Phaser.Scene {
     
     if (Math.random() < fleeChance) {
       this.addLog('You successfully flee from combat!');
+      GameStateManager.getInstance().updatePlayerStats(this.player.hp, this.player.stamina);
       this.time.delayedCall(1000, () => {
         this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.playerDinosaur });
       });
@@ -1021,6 +1024,11 @@ export class CombatScene extends Phaser.Scene {
       const effects = this.enemy.statusEffects.map(e => `${e.name}(${e.remainingDuration})`).join(' ');
       enemyStatusText.setText(effects);
     }
+
+    // Keep the saved run truthful after every combat action. A reload mid-fight
+    // cannot resume the exact turn, but the map must not silently roll back the
+    // HP/stamina the player actually spent getting here.
+    GameStateManager.getInstance().updatePlayerStats(this.player.hp, this.player.stamina);
   }
 
   private victory(): void {
@@ -1037,6 +1045,13 @@ export class CombatScene extends Phaser.Scene {
     // Count the win so the run summary is truthful.
     GameStateManager.getInstance().recordCombatWin();
 
+    // Commit the node now that the fight is won: marks it visited, unlocks the
+    // next column and saves once. Deferred from MapScene.selectNode so a reload
+    // mid-fight replays the fight instead of skipping it.
+    if (this.nodeId) {
+      GameStateManager.getInstance().completeCombatNode(this.nodeId);
+    }
+
     // Calculate rewards
     const fossilsEarned = 5 + Math.floor(Math.random() * 10);
     const experienceGained = 10 + (this.nodeType === 'elite' ? 15 : 0) + (this.nodeType === 'boss' ? 30 : 0);
@@ -1051,7 +1066,7 @@ export class CombatScene extends Phaser.Scene {
       ? buildVictorySummary(activeRun)
       : {
           dinosaur: this.playerDinosaur,
-          depth: isBossVictory ? 5 : 1,
+          depth: this.nodeId ? depthFromNodeId(this.nodeId) : 1,
           combatsWon: 1,
           fossilsCollected: fossilsEarned,
           runDurationMs: 0,

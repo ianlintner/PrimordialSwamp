@@ -224,6 +224,62 @@ describe('GameStateManager', () => {
 
       expect(manager.getCurrentRun()?.nodesVisited.filter(n => n === '1-0').length).toBe(1);
     });
+
+    it('should set depth to the visited column plus one', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'test-seed');
+
+      manager.visitNode('0-0');
+      expect(manager.getCurrentRun()?.depth).toBe(1);
+
+      manager.visitNode('2-1');
+      expect(manager.getCurrentRun()?.depth).toBe(3);
+
+      manager.visitNode('4-0');
+      expect(manager.getCurrentRun()?.depth).toBe(5);
+    });
+
+    it('should keep the deepest depth when revisiting an earlier column', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'test-seed');
+
+      manager.visitNode('3-0');
+      manager.visitNode('1-0');
+
+      expect(manager.getCurrentRun()?.depth).toBe(4);
+    });
+  });
+
+  describe('Combat Progress', () => {
+    it('should increment combatsWon for each combat victory', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'test-seed');
+
+      manager.recordCombatWin();
+      manager.recordCombatWin();
+
+      expect(manager.getCurrentRun()?.combatsWon).toBe(2);
+    });
+  });
+
+  describe('Resume Eligibility', () => {
+    it('should not offer a resume without an active run', () => {
+      const manager = GameStateManager.getInstance();
+      expect(manager.canResumeRun()).toBe(false);
+    });
+
+    it('should not offer a resume before the map has been generated', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'test-seed');
+      expect(manager.canResumeRun()).toBe(false);
+    });
+
+    it('should offer a resume once a saved map exists', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'test-seed');
+      manager.setMapNodes([[{ id: '0-0' }]]);
+      expect(manager.canResumeRun()).toBe(true);
+    });
   });
 
   describe('Meta Progress', () => {
@@ -389,6 +445,73 @@ describe('GameStateManager', () => {
       expect(metaProgress.totalRuns).toBe(5);
       expect(metaProgress.victories).toBe(2);
       expect(manager.getSettings().accessibility.highContrast).toBe(true);
+    });
+
+    it('should round-trip an active run through a save and reload', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'round-trip-seed');
+      manager.setMapNodes([
+        [{ id: '0-0', visited: true, available: false }],
+        [{ id: '1-0', visited: false, available: true }]
+      ]);
+      manager.visitNode('0-0');
+      manager.updatePlayerStats(42, 27);
+      manager.addFossils(35);
+      manager.recordCombatWin();
+
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      const savedJson = calls[calls.length - 1][1];
+      expect(savedJson).toBeTruthy();
+
+      vi.mocked(localStorage.getItem).mockReturnValue(savedJson);
+      resetGameStateManager();
+
+      const reloaded = GameStateManager.getInstance();
+      const run = reloaded.getCurrentRun();
+      expect(reloaded.canResumeRun()).toBe(true);
+      expect(run?.seed).toBe('round-trip-seed');
+      expect(run?.dinosaur).toBe(DinosaurType.DEINONYCHUS);
+      expect(run?.nodesVisited).toContain('0-0');
+      expect(run?.currentNodeId).toBe('0-0');
+      expect(run?.depth).toBe(1);
+      expect(run?.health).toBe(42);
+      expect(run?.stamina).toBe(27);
+      expect(run?.fossilsCollected).toBe(35);
+      expect(run?.combatsWon).toBe(1);
+      expect(run?.mapNodes).toHaveLength(2);
+      expect(run?.mapNodes[0][0].visited).toBe(true);
+      expect(run?.mapNodes[1][0].available).toBe(true);
+    });
+
+    it('should leave a combat node unvisited until completeCombatNode commits it', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'combat-commit-seed');
+      manager.setMapNodes([
+        [{ id: '0-0', type: 'combat', visited: false, available: true, connections: ['1-0'] }],
+        [{ id: '1-0', type: 'boss', visited: false, available: false, connections: [] }]
+      ]);
+
+      // Mid-fight reload: nothing about the node was committed.
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      vi.mocked(localStorage.getItem).mockReturnValue(calls[calls.length - 1][1]);
+      resetGameStateManager();
+      let run = GameStateManager.getInstance().getCurrentRun();
+      expect(run?.nodesVisited).not.toContain('0-0');
+      expect(run?.mapNodes[0][0].visited).toBe(false);
+      expect(run?.mapNodes[0][0].available).toBe(true);
+      expect(run?.mapNodes[1][0].available).toBe(false);
+
+      // Fight won: node visited, next column unlocked, persisted together.
+      GameStateManager.getInstance().completeCombatNode('0-0');
+      const after = vi.mocked(localStorage.setItem).mock.calls;
+      vi.mocked(localStorage.getItem).mockReturnValue(after[after.length - 1][1]);
+      resetGameStateManager();
+      run = GameStateManager.getInstance().getCurrentRun();
+      expect(run?.nodesVisited).toContain('0-0');
+      expect(run?.depth).toBe(1);
+      expect(run?.mapNodes[0][0].visited).toBe(true);
+      expect(run?.mapNodes[0][0].available).toBe(false);
+      expect(run?.mapNodes[1][0].available).toBe(true);
     });
   });
 });
