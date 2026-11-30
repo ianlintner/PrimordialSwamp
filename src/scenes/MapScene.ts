@@ -5,7 +5,7 @@ import { NodeType } from '../types/Encounter.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { buildVictorySummary, isRunComplete } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
-import dinosaursData from '../data/dinosaurs.json';
+import { getRunMaxStats } from '../utils/RunStats';
 
 interface MapNodeUI {
   id: string;
@@ -48,15 +48,10 @@ export class MapScene extends Phaser.Scene {
       this.fossils = run.fossilsCollected;
       this.playerTraits = run.traits;
       
-      // Load max stats from dino data
-      const dinoData = dinosaursData.find(d => d.id === this.selectedDinosaur);
-      if (dinoData) {
-        this.playerMaxHealth = dinoData.baseStats.health;
-        this.playerMaxStamina = dinoData.baseStats.stamina;
-      } else {
-        this.playerMaxHealth = 100;
-        this.playerMaxStamina = 70;
-      }
+      // Max vitals come from the single run-stat helper (base + traits + bonuses).
+      const maxStats = getRunMaxStats(run);
+      this.playerMaxHealth = maxStats.maxHp;
+      this.playerMaxStamina = maxStats.maxStamina;
     } else if (data.dinosaur) {
       // Fallback if starting fresh (should have been created in CharSelect)
       this.selectedDinosaur = data.dinosaur;
@@ -867,6 +862,13 @@ export class MapScene extends Phaser.Scene {
   }
   
   private updateStatsPanel(): void {
+    // Keep HUD and clamps on the run's current maxima, not stale base stats.
+    const run = GameStateManager.getInstance().getCurrentRun();
+    if (run) {
+      const maxStats = getRunMaxStats(run);
+      this.playerMaxHealth = maxStats.maxHp;
+      this.playerMaxStamina = maxStats.maxStamina;
+    }
     const x = GAME_CONFIG.WIDTH - 200;
     const barWidth = 140;
     

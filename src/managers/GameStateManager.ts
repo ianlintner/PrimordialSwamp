@@ -1,6 +1,7 @@
 import { GameState, MetaProgressState, SettingsState, GameStatistics } from '../types/GameState.types';
 import { CurrentRunState, BiomeType } from '../types/Encounter.types';
 import { DinosaurType } from '../types/Dinosaur.types';
+import dinosaursData from '../data/dinosaurs.json';
 
 const STORAGE_KEY = 'primordial_swamp_save_v1';
 
@@ -98,21 +99,25 @@ export class GameStateManager {
   // --- Run Management ---
 
   public startNewRun(dinosaur: DinosaurType, seed: string): void {
+    const dino = dinosaursData.find((d) => d.id === dinosaur);
     this.state.currentRun = {
       seed,
       dinosaur,
       currentNodeId: '0-0',
       nodesVisited: [],
       mapNodes: [], // Will be populated by MapScene
-      health: 100, // Should be loaded from dino stats
-      stamina: 100, // Should be loaded from dino stats
+      health: dino?.baseStats.health ?? 100,
+      stamina: dino?.baseStats.stamina ?? 100,
       traits: [], // Starter traits?
       inventory: [],
       biome: BiomeType.COASTAL_WETLANDS,
       depth: 0,
       fossilsCollected: 0,
       combatsWon: 0,
-      startTime: Date.now()
+      startTime: Date.now(),
+      maxHpBonus: 0,
+      maxStaminaBonus: 0,
+      fossilsSpent: 0
     };
     
     this.state.metaProgress.totalRuns++;
