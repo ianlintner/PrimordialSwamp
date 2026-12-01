@@ -19,7 +19,8 @@
  *
  * Offenders are reported by scene, type, name and text with per-edge pixels.
  *
- * CodexScene was added by PS-LOOK 3/5; CombatScene -> PS-LOOK 4/5.
+ * CodexScene was added by PS-LOOK 3/5; CombatScene by PS-LOOK 4/5 (pairwise
+ * widget non-overlap, log containment/trimming, elite and boss art).
  * MapScene was added by PS-LOOK 2/5 (fresh run, mid-run traits, edge depths).
  */
 import { expect, test, type Page } from '@playwright/test';
@@ -387,4 +388,217 @@ test('layout: CodexScene unlocked selection shows stats inside its panel', async
   expect(details.name).toContain('COMPSOGNATHUS');
   expect(details.fact.length).toBeGreaterThan(20);
   await capture(page, 'codex-unlocked-selection.png');
+});
+
+// ---------------------------------------------------------------------------
+// CombatScene (PS-LOOK 4/5)
+// ---------------------------------------------------------------------------
+
+/** Widgets that must never overlap one another (pairwise rectangle test). */
+const COMBAT_WIDGETS = [
+  'playerSprite', 'enemySprite', 'enemyIntentText', 'vsSeparator',
+  'combatLogPanel', 'playerHealthPanel', 'enemyHealthPanel', 'playerStaminaPanel',
+  'btn_attack', 'btn_defend', 'btn_ability', 'btn_flee', 'turnText'
+] as const;
+
+interface NamedBox { left: number; top: number; right: number; bottom: number; how: string }
+
+/**
+ * World bounds for each named CombatScene object, via getBounds(). A species
+ * art container measures through its children; if nothing in it reports
+ * bounds (a bare Graphics, which has no getBounds in Phaser) the declared
+ * container size is used, and a bare Graphics falls back to the 140 px art
+ * box centred on its position so the old silhouette is still measurable.
+ */
+async function combatBounds(page: Page, names: readonly string[]): Promise<Record<string, NamedBox | null>> {
+  return page.evaluate((wanted) => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const found: Record<string, any> = {};
+    const walk = (list: any[]): void => {
+      for (const o of list ?? []) {
+        if (typeof o?.name === 'string' && wanted.includes(o.name) && !found[o.name]) found[o.name] = o;
+        if (Array.isArray(o?.list)) walk(o.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    const out: Record<string, any> = {};
+    for (const name of wanted) {
+      const o = found[name];
+      if (!o) { out[name] = null; continue; }
+      const b = typeof o.getBounds === 'function' ? o.getBounds() : null;
+      if (b && b.width > 0 && b.height > 0) {
+        out[name] = { left: b.left, top: b.top, right: b.right, bottom: b.bottom, how: 'getBounds' };
+        continue;
+      }
+      const w = Math.abs((o.width || 140) * (o.scaleX ?? 1));
+      const h = Math.abs((o.height || 140) * (o.scaleY ?? 1));
+      out[name] = {
+        left: o.x - w / 2, top: o.y - h / 2, right: o.x + w / 2, bottom: o.y + h / 2,
+        how: o.width ? 'declared size' : 'nominal 140px art box'
+      };
+    }
+    return out;
+  }, names as string[]);
+}
+
+const fmt = (b: NamedBox): string =>
+  `[${Math.round(b.left)},${Math.round(b.top)} -> ${Math.round(b.right)},${Math.round(b.bottom)}] (${b.how})`;
+
+function intersects(a: NamedBox, b: NamedBox): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+/** The single geometry assertion that failed on main: log text over the player art. */
+async function expectLogClearOfPlayer(page: Page): Promise<void> {
+  const b = await combatBounds(page, ['combatLogText', 'playerSprite']);
+  expect(b.combatLogText, 'combatLogText exists').not.toBeNull();
+  expect(b.playerSprite, 'playerSprite exists').not.toBeNull();
+  expect(
+    intersects(b.combatLogText!, b.playerSprite!),
+    `combatLogText ${fmt(b.combatLogText!)} overlaps playerSprite ${fmt(b.playerSprite!)}`
+  ).toBe(false);
+}
+
+async function expectCombatLayoutClean(page: Page): Promise<void> {
+  await expectLogClearOfPlayer(page);
+  await expectNoOffenders(page, ['CombatScene']);
+
+  const b = await combatBounds(page, [...COMBAT_WIDGETS, 'combatLogText']);
+  const missing = [...COMBAT_WIDGETS, 'combatLogText'].filter((n) => !b[n]);
+  expect(missing, 'named combat widgets exist').toEqual([]);
+
+  const overlaps: string[] = [];
+  for (let i = 0; i < COMBAT_WIDGETS.length; i++) {
+    for (let j = i + 1; j < COMBAT_WIDGETS.length; j++) {
+      const [na, nb] = [COMBAT_WIDGETS[i], COMBAT_WIDGETS[j]];
+      if (intersects(b[na]!, b[nb]!)) overlaps.push(`${na} ${fmt(b[na]!)} x ${nb} ${fmt(b[nb]!)}`);
+    }
+  }
+  expect(overlaps.join('\n'), `${overlaps.length} overlapping combat widget pair(s)`).toBe('');
+
+  const log = b.combatLogText!;
+  const panel = b.combatLogPanel!;
+  expect(
+    log.left >= panel.left && log.top >= panel.top && log.right <= panel.right && log.bottom <= panel.bottom,
+    `combatLogText ${fmt(log)} is contained in combatLogPanel ${fmt(panel)}`
+  ).toBe(true);
+}
+
+async function openCombat(page: Page): Promise<void> {
+  await openMap(page);
+  await clickWhere(page, 'first available map node', (c) =>
+    c.scene === 'MapScene' && /^0-/.test(c.parentName)
+  );
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(800); // fade-in and first log line
+}
+
+async function art(page: Page): Promise<{ player: number; enemy: number }> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return {
+      player: scene.children.getByName('playerSprite')?.alpha ?? -1,
+      enemy: scene.children.getByName('enemySprite')?.alpha ?? -1
+    };
+  });
+}
+
+test('layout: CombatScene turn 1 keeps art, log, bars and buttons apart', async ({ page }) => {
+  await openCombat(page);
+  await capture(page, 'combat-turn1-1280.png');
+  await expectCombatLayoutClean(page);
+  expect(await art(page), 'combat art is fully opaque at rest').toEqual({ player: 1, enemy: 1 });
+});
+
+test('layout: CombatScene trims a full combat log inside its panel', async ({ page }) => {
+  await openCombat(page);
+  await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const long =
+      'The enemy lunges out of the reeds, snapping at your flank with a mouthful of serrated teeth!';
+    for (let i = 0; i < 14; i++) {
+      scene.addLog(i % 2 === 0 ? `${long} (#${i})` : `Short entry ${i}`);
+    }
+  });
+  await page.waitForTimeout(200);
+  await capture(page, 'combat-full-log-1280.png');
+  await expectCombatLayoutClean(page);
+  const text = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return scene.children.getByName('combatLogText')?.text ?? '';
+  });
+  expect(text.trim().length, 'at least one log line remains').toBeGreaterThan(0);
+  expect(text, 'the newest entry is kept').toContain('Short entry 13');
+});
+
+for (const [nodeType, enemy] of [['elite', 'allosaurus'], ['boss', 'tyrannosaurus_boss']] as const) {
+  test(`layout: CombatScene ${nodeType} combat (${enemy}) keeps widgets apart`, async ({ page }) => {
+    await openCombat(page);
+    // Layout-only seam: restart the live scene on an elite/boss encounter.
+    await page.evaluate(({ enemy, nodeType }) => {
+      const scene = (window as any).__psGame.scene.getScene('CombatScene');
+      scene.scene.restart({ dinosaur: 'deinonychus', enemy, nodeType, nodeId: '4-0', traits: [] });
+    }, { enemy, nodeType });
+    await page.waitForTimeout(900);
+    const id = await page.evaluate(() => (window as any).__psGame.scene.getScene('CombatScene').enemy?.id);
+    expect(id).toBe(enemy);
+    await capture(page, `combat-${nodeType}-1280.png`);
+    await expectCombatLayoutClean(page);
+    expect(await art(page)).toEqual({ player: 1, enemy: 1 });
+  });
+}
+
+test('layout: CombatScene art stays put and opaque under reducedMotion', async ({ page }) => {
+  await openCombat(page);
+  const tweensOf = (): Promise<{ player: number; enemy: number }> =>
+    page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('CombatScene');
+      const count = (name: string): number =>
+        scene.tweens.getTweensOf(scene.children.getByName(name)).length;
+      return { player: count('playerSprite'), enemy: count('enemySprite') };
+    });
+  const idle = await tweensOf();
+  expect(idle.player, 'idle breathing tween with motion allowed').toBeGreaterThan(0);
+  expect(idle.enemy, 'idle breathing tween with motion allowed').toBeGreaterThan(0);
+
+  // Persist reducedMotion, reload, and replay the same (uncommitted) fight.
+  await page.evaluate(() => {
+    const key = 'primordial_swamp_save_v1';
+    const save = JSON.parse(localStorage.getItem(key) ?? '{}');
+    save.settings.accessibility.reducedMotion = true;
+    localStorage.setItem(key, JSON.stringify(save));
+  });
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await clickWhere(page, 'CONTINUE RUN', (c) => c.scene === 'MenuScene' && c.label === 'CONTINUE RUN');
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(700);
+  await clickWhere(page, 'first available map node', (c) =>
+    c.scene === 'MapScene' && /^0-/.test(c.parentName)
+  );
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(800);
+  expect(await tweensOf(), 'no movement tweens under reducedMotion').toEqual({ player: 0, enemy: 0 });
+
+  await page.keyboard.press('1');
+  const samples = await page.evaluate(async () => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const out: { px: number; ex: number; pa: number; ea: number; shake: boolean; turn: number }[] = [];
+    for (let i = 0; i < 30; i++) {
+      const p = scene.children.getByName('playerSprite');
+      const e = scene.children.getByName('enemySprite');
+      out.push({
+        px: p.x, ex: e.x, pa: p.alpha, ea: e.alpha,
+        shake: scene.cameras.main.shakeEffect.isRunning, turn: scene.turn
+      });
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    return out;
+  });
+  expect(samples.every((s) => s.px === 250 && s.ex === 1030), 'art never moves').toBe(true);
+  expect(samples.every((s) => s.pa === 1 && s.ea === 1), 'art never fades').toBe(true);
+  expect(samples.some((s) => s.shake), 'no camera shake').toBe(false);
+  expect(samples[samples.length - 1].turn, 'turn still resolves').toBeGreaterThan(1);
+  await expectCombatLayoutClean(page);
 });
