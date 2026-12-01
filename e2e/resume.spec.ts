@@ -31,11 +31,26 @@ async function mapHud(page: Page): Promise<MapHud> {
   });
 }
 
+/**
+ * Read the persisted save, waiting until a current run has been committed.
+ * Node commits and vitals are written around scene transitions, so callers
+ * that assert on currentRun must not race the write.
+ */
 async function savedRun(page: Page): Promise<any> {
-  return page.evaluate(() => {
-    const raw = localStorage.getItem('primordial_swamp_save_v1');
-    return raw ? JSON.parse(raw) : null;
-  });
+  let save: any = null;
+  await expect
+    .poll(
+      async () => {
+        save = await page.evaluate(() => {
+          const raw = localStorage.getItem('primordial_swamp_save_v1');
+          return raw ? JSON.parse(raw) : null;
+        });
+        return Boolean(save?.currentRun);
+      },
+      { timeout: 15_000, message: 'a current run should be persisted in localStorage' }
+    )
+    .toBe(true);
+  return save;
 }
 
 async function startSeededRun(page: Page): Promise<void> {
@@ -63,10 +78,20 @@ async function startSeededRun(page: Page): Promise<void> {
 
 /** Rest sites need a choice; these traversal tests take the free rest. */
 async function resolveRest(page: Page): Promise<void> {
-  if (!(await gameSnapshot(page)).scenes.includes('RestScene')) return;
-  await page.waitForTimeout(300);
-  await clickWhere(page, 'REST', (c) => c.scene === 'RestScene' && c.name === 'rest_rest');
-  await waitForScene(page, 'MapScene', 20_000);
+  // A node click starts RestScene on the next Phaser frame, so one immediate
+  // snapshot can miss it. Poll and take the free rest whenever it appears.
+  await expect
+    .poll(
+      async () => {
+        const scenes = (await gameSnapshot(page)).scenes;
+        if (!scenes.includes('RestScene')) return true;
+        await clickWhere(page, 'REST', (c) => c.scene === 'RestScene' && c.name === 'rest_rest');
+        await waitForScene(page, 'MapScene', 20_000);
+        return true;
+      },
+      { timeout: 20_000, message: 'a rest site should resolve back to MapScene' }
+    )
+    .toBe(true);
 }
 
 /** Clear one node through real canvas clicks (only enemy HP is shortened). */
@@ -96,20 +121,44 @@ async function clearOneNode(page: Page, column: number): Promise<void> {
   await finishCombat(page);
 }
 
-/** Click nodes in later columns until a combat encounter opens. */
-async function enterCombat(page: Page): Promise<void> {
-  // Map node types use unseeded Math.random; the column-4 boss is always a fight.
-  for (const column of [1, 2, 3, 4]) {
+/**
+ * Walk available map nodes until one of `types` is available, leaving the game
+ * on MapScene. Node ids/types are read from the persisted map rather than the
+ * canvas render order, so unseeded map generation cannot route the test into
+ * the boss or strand it on a rest screen.
+ */
+async function findAvailableNode(page: Page, types: string[]): Promise<string> {
+  for (let attempt = 0; attempt < 12; attempt++) {
     await waitForScene(page, 'MapScene');
-    await page.waitForTimeout(400);
-    await clickWhere(page, `available node in column ${column}`, (candidate) =>
-      candidate.scene === 'MapScene' && candidate.parentName.startsWith(`${column}-`)
+    const run = await savedRun(page);
+    const available: any[] = (run.currentRun.mapNodes ?? []).flat().filter(
+      (node: any) => node.available && !node.visited
     );
+    const match = available.find((node: any) => types.includes(node.type));
+    if (match) return match.id;
+
+    // No wanted node is reachable yet: take a non-boss node to advance the map.
+    const next = available.find((node: any) => node.type !== 'boss');
+    if (!next) throw new Error(`no available non-boss node before ${types.join('/')}`);
+    await clickWhere(page, `node ${next.id}`, (candidate) =>
+      candidate.scene === 'MapScene' && candidate.parentName === next.id
+    );
+    // Let Phaser start the destination scene before checking for RestScene.
     await page.waitForTimeout(500);
+    // Rest nodes open RestScene and need a choice before the map returns.
     await resolveRest(page);
-    if ((await gameSnapshot(page)).scenes.includes('CombatScene')) return;
+    await waitForScene(page, 'MapScene', 20_000);
   }
-  throw new Error('could not reach a combat encounter');
+  throw new Error(`no ${types.join('/')} node found on the remaining map`);
+}
+
+/** Click nodes in later columns until a non-boss combat encounter opens. */
+async function enterCombat(page: Page): Promise<void> {
+  const nodeId = await findAvailableNode(page, ['combat', 'elite']);
+  await clickWhere(page, `combat node ${nodeId}`, (candidate) =>
+    candidate.scene === 'MapScene' && candidate.parentName === nodeId
+  );
+  await waitForScene(page, 'CombatScene', 20_000);
 }
 
 async function finishCombat(page: Page): Promise<void> {
@@ -268,39 +317,9 @@ test('game over reports real depth and combats won after play', async ({ page })
   expect(unexpectedErrors, `page errors: ${unexpectedErrors.join(' | ')}`).toEqual([]);
 });
 
-/** Clear non-combat nodes until a combat/elite node is available, then return its id. */
+/** Clear non-combat nodes until a combat/elite/boss node is available. */
 async function findNextCombatNode(page: Page): Promise<string> {
-  const combatTypes = ['combat', 'elite', 'boss'];
-  for (let attempt = 0; attempt < 12; attempt++) {
-    await waitForScene(page, 'MapScene');
-    await page.waitForTimeout(400);
-    const saved = await savedRun(page);
-    const available = saved?.currentRun?.mapNodes?.flat().filter(
-      (node: any) => node.available && !node.visited
-    ) ?? [];
-    const combatNode = available.find((node: any) => combatTypes.includes(node.type));
-    if (combatNode) return combatNode.id;
-
-    const nextNode = available[0];
-    if (!nextNode) throw new Error('no available nodes left before the next combat');
-    await clickWhere(page, `node ${nextNode.id}`, (candidate) =>
-      candidate.scene === 'MapScene' && candidate.parentName === nextNode.id
-    );
-    await page.waitForTimeout(500);
-    if ((await gameSnapshot(page)).scenes.includes('CombatScene')) {
-      await page.evaluate(() => {
-        const scene = (window as any).__psGame.scene.getScene('CombatScene');
-        if (!scene?.scene?.isActive()) throw new Error('CombatScene is not active');
-        scene.enemy.hp = 1;
-        scene.updateCombatUI();
-      });
-      await clickWhere(page, 'ATTACK', (candidate) =>
-        candidate.scene === 'CombatScene' && candidate.parentName === 'btn_attack'
-      );
-      await finishCombat(page);
-    }
-  }
-  throw new Error('no combat node found on the remaining map');
+  return findAvailableNode(page, ['combat', 'elite', 'boss']);
 }
 
 test('a fight starts from the run HP/stamina instead of full dinosaur stats', async ({ page }) => {
@@ -308,8 +327,12 @@ test('a fight starts from the run HP/stamina instead of full dinosaur stats', as
   page.on('pageerror', (error) => pageErrors.push(String(error)));
 
   await startSeededRun(page);
-  await clearOneNode(page, 0);
-  await enterCombat(page);
+  // Column 0 is always a combat node. Starting there keeps the first fight
+  // deterministic even when later columns roll no reachable non-boss fight.
+  await clickWhere(page, 'first combat node 0-0', (candidate) =>
+    candidate.scene === 'MapScene' && candidate.parentName === '0-0'
+  );
+  await waitForScene(page, 'CombatScene', 20_000);
 
   // Win the first fight with a deliberately wounded player; the run save must
   // keep those vitals rather than restoring the dinosaur's base stats.
