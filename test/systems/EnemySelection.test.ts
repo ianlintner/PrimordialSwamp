@@ -89,7 +89,7 @@ describe('depth-tiered enemy selection', () => {
 
 describe('depth scaling for the selected enemy', () => {
   it('raises hp and attack at depth 4 above depth 1 for the same enemy', () => {
-    const enemy = byId('kaprosuchus');
+    const enemy = byId('megalodon'); // enough base attack that floor-rounded scaling still rises
     const shallow = scaleEnemy(enemy, makeRun(1), 1);
     const deep = scaleEnemy(enemy, makeRun(4), 4);
     expect(deep.stats.hp).toBeGreaterThan(shallow.stats.hp);

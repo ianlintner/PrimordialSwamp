@@ -2,6 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { getRunMaxStats } from '@/utils/RunStats';
 import { CurrentRunState, BiomeType } from '@/types/Encounter.types';
 import { DinosaurType } from '@/types/Dinosaur.types';
+import dinosaursData from '../../src/data/dinosaurs.json';
+
+const DEINO = dinosaursData.find((d) => d.id === DinosaurType.DEINONYCHUS)!.baseStats;
+const ANKY = dinosaursData.find((d) => d.id === DinosaurType.ANKYLOSAURUS)!.baseStats;
+const VITALITY_HP = 20;
+const ENDURANCE_STAMINA = 20;
 
 function run(overrides: Partial<CurrentRunState> = {}): CurrentRunState {
   return {
@@ -10,8 +16,8 @@ function run(overrides: Partial<CurrentRunState> = {}): CurrentRunState {
     currentNodeId: '0-0',
     nodesVisited: [],
     mapNodes: [],
-    health: 60,
-    stamina: 70,
+    health: DEINO.health,
+    stamina: DEINO.stamina,
     traits: [],
     inventory: [],
     biome: BiomeType.COASTAL_WETLANDS,
@@ -25,37 +31,49 @@ function run(overrides: Partial<CurrentRunState> = {}): CurrentRunState {
 
 describe('getRunMaxStats', () => {
   it('uses the dinosaur base stats when there are no traits or bonuses', () => {
-    expect(getRunMaxStats(run())).toEqual({ maxHp: 60, maxStamina: 70 });
+    expect(getRunMaxStats(run())).toEqual({ maxHp: DEINO.health, maxStamina: DEINO.stamina });
     expect(getRunMaxStats(run({ dinosaur: DinosaurType.ANKYLOSAURUS }))).toEqual({
-      maxHp: 120,
-      maxStamina: 90
+      maxHp: ANKY.health,
+      maxStamina: ANKY.stamina
     });
   });
 
   it('adds vitality and endurance passive-stat effects', () => {
-    expect(getRunMaxStats(run({ traits: ['vitality'] }))).toEqual({ maxHp: 80, maxStamina: 70 });
-    expect(getRunMaxStats(run({ traits: ['endurance'] }))).toEqual({ maxHp: 60, maxStamina: 90 });
+    expect(getRunMaxStats(run({ traits: ['vitality'] }))).toEqual({
+      maxHp: DEINO.health + VITALITY_HP,
+      maxStamina: DEINO.stamina
+    });
+    expect(getRunMaxStats(run({ traits: ['endurance'] }))).toEqual({
+      maxHp: DEINO.health,
+      maxStamina: DEINO.stamina + ENDURANCE_STAMINA
+    });
     expect(getRunMaxStats(run({ traits: ['vitality', 'endurance'] }))).toEqual({
-      maxHp: 80,
-      maxStamina: 90
+      maxHp: DEINO.health + VITALITY_HP,
+      maxStamina: DEINO.stamina + ENDURANCE_STAMINA
     });
   });
 
   it('ignores traits whose effects are not run vitals', () => {
     expect(getRunMaxStats(run({ traits: ['sharp_claws', 'ambush_predator'] }))).toEqual({
-      maxHp: 60,
-      maxStamina: 70
+      maxHp: DEINO.health,
+      maxStamina: DEINO.stamina
     });
   });
 
   it('adds explicit run bonuses', () => {
     expect(
       getRunMaxStats(run({ maxHpBonus: 8, maxStaminaBonus: 15, traits: ['vitality'] }))
-    ).toEqual({ maxHp: 88, maxStamina: 85 });
+    ).toEqual({
+      maxHp: DEINO.health + VITALITY_HP + 8,
+      maxStamina: DEINO.stamina + 15
+    });
   });
 
   it('defaults missing fields on old saves to zero bonuses', () => {
     const oldSave = run() as Omit<CurrentRunState, 'maxHpBonus' | 'maxStaminaBonus' | 'fossilsSpent'>;
-    expect(getRunMaxStats(oldSave as CurrentRunState)).toEqual({ maxHp: 60, maxStamina: 70 });
+    expect(getRunMaxStats(oldSave as CurrentRunState)).toEqual({
+      maxHp: DEINO.health,
+      maxStamina: DEINO.stamina
+    });
   });
 });
