@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="description" content="Primordial Swamp - A scientifically accurate dinosaur roguelite">
   <title>Primordial Swamp</title>
   <style>
@@ -11,26 +11,136 @@
       padding: 0;
       box-sizing: border-box;
     }
-    
-    body {
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
       background: #1a1a1a;
       font-family: 'Courier New', monospace;
-      overflow: hidden;
     }
-    
+
+    /*
+     * Phaser's FIT scale mode measures #game-container. Keep the parent free of
+     * padding/border (Phaser does not account for either) and apply safe-area
+     * insets as margins plus calc() on its size instead. 100dvh wins where
+     * supported; 100vh is the fallback for older mobile browsers.
+     */
     #game-container {
       display: flex;
       justify-content: center;
       align-items: center;
-      min-height: 100vh;
+      width: 100vw;
+      height: 100vh;
+      width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+      height: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+      height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+      margin-left: env(safe-area-inset-left, 0px);
+      margin-top: env(safe-area-inset-top, 0px);
+      overflow: hidden;
     }
-    
+
     canvas {
+      display: block;
+      touch-action: none;
       image-rendering: pixelated;
       image-rendering: -moz-crisp-edges;
       image-rendering: crisp-edges;
     }
-    
+
+    /* Rotate-to-landscape prompt. DOM/CSS so it stays crisp at phone DPR. */
+    #rotate-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 800;
+      align-items: center;
+      justify-content: center;
+      padding: calc(16px + env(safe-area-inset-top, 0px)) 16px
+               calc(16px + env(safe-area-inset-bottom, 0px));
+      background: #0d170f;
+      color: #e8f2e8;
+      text-align: center;
+    }
+
+    #rotate-overlay.dismissed {
+      display: none !important;
+      pointer-events: none;
+    }
+
+    @media (orientation: portrait) and (max-width: 600px) {
+      #rotate-overlay:not(.dismissed) {
+        display: flex;
+      }
+    }
+
+    .rotate-card {
+      width: min(100%, 420px);
+      border: 2px solid #4a9d5f;
+      border-radius: 12px;
+      background: #18301c;
+      padding: 28px 22px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+    }
+
+    .rotate-icon {
+      font-size: 44px;
+      line-height: 1;
+      color: #ffd43b;
+      transform: rotate(90deg);
+      margin-bottom: 12px;
+    }
+
+    .rotate-card h1 {
+      font-size: 24px;
+      line-height: 1.25;
+      color: #4a9d5f;
+      letter-spacing: 1px;
+      margin-bottom: 12px;
+    }
+
+    .rotate-card p {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #cfdccf;
+      margin-bottom: 20px;
+    }
+
+    .rotate-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .rotate-actions button {
+      min-height: 48px;
+      padding: 12px 18px;
+      border: 2px solid #4a9d5f;
+      border-radius: 8px;
+      background: #4a9d5f;
+      color: #0d170f;
+      font: bold 15px 'Courier New', monospace;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .rotate-actions button.secondary {
+      background: transparent;
+      color: #4a9d5f;
+    }
+
+    .rotate-actions button:active {
+      transform: translateY(1px);
+    }
+
+    .rotate-hint {
+      margin: 16px 0 0 !important;
+      font-size: 12px !important;
+      color: #8fae8f !important;
+    }
+
     #loading-screen {
       position: fixed;
       top: 0;
@@ -46,18 +156,18 @@
       z-index: 1000;
       transition: opacity 0.5s;
     }
-    
+
     #loading-screen.hidden {
       opacity: 0;
       pointer-events: none;
     }
-    
+
     .loading-text {
       font-size: 24px;
       margin-bottom: 20px;
       animation: pulse 2s infinite;
     }
-    
+
     .loading-bar {
       width: 300px;
       height: 20px;
@@ -65,25 +175,25 @@
       border-radius: 4px;
       overflow: hidden;
     }
-    
+
     .loading-bar-fill {
       height: 100%;
       background: #4a9d5f;
       width: 0%;
       transition: width 0.3s;
     }
-    
+
     @keyframes pulse {
       0%, 100% { opacity: 1; }
       50% { opacity: 0.5; }
     }
-    
+
     .fossil {
       font-size: 48px;
       margin-bottom: 20px;
       animation: rotate 4s linear infinite;
     }
-    
+
     @keyframes rotate {
       from { transform: rotate(0deg); }
       to { transform: rotate(360deg); }
@@ -99,9 +209,22 @@
       <div class="loading-bar-fill" id="loading-progress"></div>
     </div>
   </div>
-  
+
   <div id="game-container"></div>
-  
+
+  <div id="rotate-overlay" role="dialog" aria-modal="true" aria-label="Rotate your device to landscape">
+    <div class="rotate-card">
+      <div class="rotate-icon" aria-hidden="true">▭</div>
+      <h1>ROTATE YOUR DEVICE</h1>
+      <p>Primordial Swamp is a wide expedition. Turn your phone sideways for a full-screen dig.</p>
+      <div class="rotate-actions">
+        <button id="ps-fullscreen-button" type="button">GO FULLSCREEN</button>
+        <button id="ps-continue-portrait" class="secondary" type="button">CONTINUE IN PORTRAIT</button>
+      </div>
+      <p class="rotate-hint">Your choice lasts for this browser session.</p>
+    </div>
+  </div>
+
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

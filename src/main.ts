@@ -11,6 +11,52 @@ import { VictoryScene } from './scenes/VictoryScene';
 import { SettingsScene } from './scenes/SettingsScene';
 import { HowToScene } from './scenes/HowToScene';
 import { RestScene } from './scenes/RestScene';
+import { enablePhoneTouchTargets } from './input/touchTargets';
+
+const PORTRAIT_DISMISS_KEY = 'ps-portrait-continue-dismissed';
+
+/**
+ * The rotate prompt is plain DOM so it stays crisp at phone DPR. Its choice is
+ * session-scoped (not persisted to localStorage): a new browser session sees
+ * the recommendation again, while reloads and scene changes respect it.
+ */
+function initPhoneShell(): void {
+  const overlay = document.getElementById('rotate-overlay');
+  if (!overlay) return;
+
+  const readDismissed = (): boolean => {
+    try {
+      return sessionStorage.getItem(PORTRAIT_DISMISS_KEY) === '1';
+    } catch {
+      return false;
+    }
+  };
+
+  const dismiss = (): void => {
+    overlay.classList.add('dismissed');
+    try {
+      sessionStorage.setItem(PORTRAIT_DISMISS_KEY, '1');
+    } catch {
+      // Private browsing: the in-memory dismissal still works this session.
+    }
+  };
+
+  document.getElementById('ps-continue-portrait')?.addEventListener('click', dismiss);
+
+  const fullscreen = document.getElementById('ps-fullscreen-button') as HTMLButtonElement | null;
+  if (fullscreen) {
+    if (!document.fullscreenEnabled || !document.documentElement.requestFullscreen) {
+      fullscreen.style.display = 'none';
+    } else {
+      fullscreen.addEventListener('click', () => {
+        void document.documentElement.requestFullscreen().catch(() => undefined);
+        dismiss();
+      });
+    }
+  }
+
+  if (readDismissed()) overlay.classList.add('dismissed');
+}
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -20,7 +66,10 @@ const config: Phaser.Types.Core.GameConfig = {
   backgroundColor: '#1a1a1a',
   scale: {
     mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH
+    // #game-container already centres the canvas with CSS flex so safe-area
+    // insets and 100dvh are respected. CENTER_BOTH would add canvas margins on
+    // top of that and shift it off-centre (double centring).
+    autoCenter: Phaser.Scale.NO_CENTER
   },
   pixelArt: true,
   physics: {
@@ -47,6 +96,8 @@ const config: Phaser.Types.Core.GameConfig = {
 };
 
 window.addEventListener('load', () => {
+  initPhoneShell();
   const game = new Phaser.Game(config);
   (window as Window & { __psGame?: Phaser.Game }).__psGame = game;
+  enablePhoneTouchTargets(game);
 });

@@ -130,6 +130,34 @@ export async function clickWhere(
   return target;
 }
 
+/**
+ * Touch analogue of `clickWhere`. The phone project runs with `hasTouch`, so
+ * proving that the phone flow is playable by tap requires real touch events,
+ * not synthetic mouse clicks.
+ */
+export async function tapWhere(
+  page: Page,
+  description: string,
+  predicate: (candidate: Clickable) => boolean
+): Promise<Clickable> {
+  const snapshot = await gameSnapshot(page);
+  const target = snapshot.clickables.find(predicate);
+  if (!target) {
+    throw new Error(
+      `No clickable ${description}. scenes=${snapshot.scenes.join(',')} ` +
+        `clickables=${JSON.stringify(snapshot.clickables)}`
+    );
+  }
+
+  const box = await page.locator('canvas').first().boundingBox();
+  if (!box) throw new Error('Canvas bounding box unavailable');
+  const x = box.x + (target.x / GAME_WIDTH) * box.width;
+  const y = box.y + (target.y / GAME_HEIGHT) * box.height;
+
+  await page.touchscreen.tap(x, y);
+  return target;
+}
+
 export async function combatSnapshot(page: Page): Promise<CombatSnapshot> {
   return page.evaluate(() => {
     const game = (window as any).__psGame;
@@ -256,9 +284,9 @@ export async function assertTextInsidePanel(
   }
 }
 
-export async function capture(page: Page, filename: string): Promise<string> {
-  mkdirSync(CAPTURE_DIR, { recursive: true });
-  const path = `${CAPTURE_DIR}/${filename}`;
+export async function capture(page: Page, filename: string, dir: string = CAPTURE_DIR): Promise<string> {
+  mkdirSync(dir, { recursive: true });
+  const path = `${dir}/${filename}`;
   await page.screenshot({ path });
   return path;
 }
