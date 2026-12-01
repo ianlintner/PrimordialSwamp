@@ -3,10 +3,8 @@ import { SCENE_KEYS, GAME_CONFIG, hexToColorString } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { NodeType } from '../types/Encounter.types';
 import { StatusEffect, StatusEffectType } from '../types/Combat.types';
-import { Trait, TraitType } from '../types/Trait.types';
 import dinosaursData from '../data/dinosaurs.json';
 import enemiesData from '../data/enemies.json';
-import traitsData from '../data/traits.json';
 import { GameStateManager } from '../managers/GameStateManager';
 import { COMBAT_TOOLTIPS } from '../utils/TooltipHelper';
 import { buildVictorySummary, depthFromNodeId } from '../utils/RunCompletion';
@@ -24,6 +22,14 @@ import {
   rollDamage,
   type EnemyIntent,
 } from '../systems/CombatRules';
+import {
+  passiveStatBonuses,
+  resolveAttackValue,
+  resolveOnAttack,
+  resolveOnHit,
+  resolveOnKillHeal,
+  resolveTurnStartHeal,
+} from '../systems/TraitEffects';
 
 interface Combatant {
   id?: string;
@@ -206,10 +212,6 @@ export class CombatScene extends Phaser.Scene {
     
     // Add initial log entry
     this.addLog(`Combat begins! ${this.player.name} vs ${this.enemy.name}`);
-    
-    // Trigger Combat Start Traits
-    this.checkTraitTrigger(this.player, TraitType.COMBAT_START);
-    this.checkTraitTrigger(this.enemy, TraitType.COMBAT_START);
   }
 
   private createCombatBackground(width: number, height: number): void {
@@ -798,76 +800,32 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private applyPassiveTraits(combatant: Combatant, applyVitals = true): void {
-    for (const traitId of combatant.traits) {
-      const trait = (traitsData as unknown as Trait[]).find(t => t.id === traitId);
-      if (!trait || trait.type !== TraitType.PASSIVE_STAT) continue;
-      
-      for (const effect of trait.effects) {
-        if ('stat' in effect && 'value' in effect && effect.stat && effect.value) {
-          // getRunMaxStats already applied vital maxima to the current run.
-          if (!applyVitals && (effect.stat === 'maxHp' || effect.stat === 'maxStamina')) continue;
-          // Apply flat bonus
-          (combatant as any)[effect.stat] += effect.value;
-          
-          // If max HP/Stamina increased, also increase current
-          if (effect.stat === 'maxHp') combatant.hp += effect.value;
-          if (effect.stat === 'maxStamina') combatant.stamina += effect.value;
-        }
-      }
+    // Conditional passives (adrenaline, apex_predator) are resolved per attack.
+    const bonus = passiveStatBonuses(combatant.traits);
+    combatant.attack += bonus.attack;
+    combatant.defense += bonus.defense;
+    combatant.speed += bonus.speed;
+    // getRunMaxStats already applied vital maxima to the current run.
+    if (applyVitals) {
+      combatant.maxHp += bonus.maxHp;
+      combatant.hp += bonus.maxHp;
+      combatant.maxStamina += bonus.maxStamina;
+      combatant.stamina += bonus.maxStamina;
     }
   }
 
-  private checkTraitTrigger(combatant: Combatant, type: TraitType, context: any = {}): void {
-    for (const traitId of combatant.traits) {
-      const trait = (traitsData as unknown as Trait[]).find(t => t.id === traitId);
-      if (!trait || trait.type !== type) continue;
-      
-      // Check conditions
-      let conditionMet = true;
-      // TODO: Implement complex conditions
-      
-      if (conditionMet) {
-        this.applyTraitEffect(combatant, trait, context);
-      }
+  /** Apply the pure ON_ATTACK result (lifesteal, status procs) after a player hit. */
+  private applyOnAttackTraits(damageDealt: number): void {
+    const result = resolveOnAttack(this.player.traits, damageDealt, this.rng);
+    if (result.heal > 0) {
+      const healed = Math.min(result.heal, this.player.maxHp - this.player.hp);
+      this.player.hp += healed;
+      if (healed > 0) this.addLog(`You heal ${healed} HP!`);
     }
-  }
-
-  private applyTraitEffect(source: Combatant, trait: Trait, context: any): void {
-    this.addLog(`${source.name}'s ${trait.name} triggered!`);
-    
-    for (const effect of trait.effects) {
-      // Stat modification (temporary or permanent)
-      if ('stat' in effect && 'value' in effect && effect.stat && effect.value) {
-        if (effect.condition === 'first_turn' && this.turn === 1) {
-           // Handled in specific logic or apply temporary buff
-           // For simplicity, we might just modify the value in the calculation context
-           if (context.modifiers) context.modifiers[effect.stat] = (context.modifiers[effect.stat] || 0) + effect.value;
-        }
-      }
-      
-      // Healing
-      if ('stat' in effect && effect.stat === 'hp' && 'multiplier' in effect && effect.multiplier && context.damageDealt) {
-        const healAmount = Math.floor(context.damageDealt * effect.multiplier);
-        source.hp = Math.min(source.maxHp, source.hp + healAmount);
-        this.addLog(`${source.name} healed for ${healAmount}!`);
-      }
-      
-      // Status Effects
-      if ('statusEffect' in effect && 'chance' in effect && effect.statusEffect && effect.chance) {
-        if (this.rng.chance(effect.chance) && context.target) {
-          this.applyStatusEffect(context.target, effect.statusEffect as StatusEffectType, 3);
-        }
-      }
-      
-      // Reflect Damage
-      if ('stat' in effect && effect.stat === 'hp' && 'value' in effect && effect.value && effect.value < 0 && effect.condition === 'attacker' && context.attacker) {
-        const reflectDamage = Math.abs(effect.value);
-        context.attacker.hp = Math.max(0, context.attacker.hp - reflectDamage);
-        this.addLog(`${context.attacker.name} took ${reflectDamage} reflected damage!`);
-      }
+    for (const status of result.statuses) {
+      this.addLog(`${status.trait} triggered!`);
+      this.applyStatusEffect(this.enemy, status.type as StatusEffectType, status.duration);
     }
-    
-    this.updateCombatUI();
   }
 
   private playerAttack(): void {
@@ -884,28 +842,17 @@ export class CombatScene extends Phaser.Scene {
     // Calculate damage through the shared rules (no inline formula here).
     const defense = this.enemyDefending ? defendedDefense(this.enemy.defense) : this.enemy.defense;
     
-    // Apply trait modifiers
-    let attackValue = this.player.attack;
-    
-    // Check for Ambush Predator (First Turn)
-    if (this.turn === 1 && this.player.traits.includes('ambush_predator')) {
-        attackValue += 10;
-        this.addLog('Ambush Predator active!');
-    }
-    
-    // Check for Adrenaline (Low HP)
-    if (this.player.hp < this.player.maxHp * 0.3 && this.player.traits.includes('adrenaline')) {
-        attackValue += 10;
-        this.addLog('Adrenaline active!');
-    }
-    
-    // Check for Apex Predator
-    if ((this.nodeType === NodeType.ELITE || this.nodeType === NodeType.BOSS) && this.player.traits.includes('apex_predator')) {
-        attackValue = Math.floor(attackValue * 1.2);
-        this.addLog('Apex Predator active!');
-    }
+    // Conditional attack traits (ambush, adrenaline, apex) via the pure resolver.
+    const resolved = resolveAttackValue(this.player.traits, {
+      baseAttack: this.player.attack,
+      turn: this.turn,
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      nodeType: this.nodeType
+    });
+    for (const name of resolved.active) this.addLog(`${name} active!`);
 
-    const baseDamage = attackValue;
+    const baseDamage = resolved.attack;
     const damage = rollDamage(this.rng, baseDamage, defense);
     
     this.enemy.hp = Math.max(0, this.enemy.hp - damage);
@@ -914,14 +861,12 @@ export class CombatScene extends Phaser.Scene {
     this.addLog(`You attack for ${damage} damage!`);
     this.playHitEffect('enemy');
     
-    // Trigger On Hit Traits
-    this.checkTraitTrigger(this.enemy, TraitType.ON_HIT, { attacker: this.player, damageTaken: damage });
+    // ON_ATTACK traits (lifesteal, bleed, stun) with the damage just dealt.
+    this.applyOnAttackTraits(damage);
     
     this.updateCombatUI();
     
     if (this.enemy.hp <= 0) {
-      // Trigger On Kill Traits
-      this.checkTraitTrigger(this.player, TraitType.ON_KILL);
       this.victory();
     } else {
       this.enemyTurn();
@@ -933,9 +878,6 @@ export class CombatScene extends Phaser.Scene {
     this.playerCanAct = false;
     this.playerDefending = true;
     this.addLog('You brace for impact! (Defense UP)');
-    
-    // Trigger On Defend Traits
-    this.checkTraitTrigger(this.player, TraitType.ON_DEFEND);
     
     // Recover some stamina
     this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 15);
@@ -959,7 +901,15 @@ export class CombatScene extends Phaser.Scene {
 
     // Ability: 1.5x attack through half defense, via the shared pure rules.
     const defense = this.enemyDefending ? defendedDefense(this.enemy.defense) : this.enemy.defense;
-    const damage = abilityDamage(this.player.attack, defense);
+    const resolved = resolveAttackValue(this.player.traits, {
+      baseAttack: this.player.attack,
+      turn: this.turn,
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      nodeType: this.nodeType
+    });
+    for (const name of resolved.active) this.addLog(`${name} active!`);
+    const damage = abilityDamage(resolved.attack, defense);
     
     this.playAttackAnimation('player');
     
@@ -974,6 +924,7 @@ export class CombatScene extends Phaser.Scene {
     if (this.rng.chance(0.5)) {
       this.applyStatusEffect(this.enemy, StatusEffectType.BLEEDING, 3);
     }
+    this.applyOnAttackTraits(damage);
     
     this.updateCombatUI();
     
@@ -1014,9 +965,6 @@ export class CombatScene extends Phaser.Scene {
     this.playerCanAct = false;
     this.processStatusEffects(this.player);
     
-    // Trigger Turn Start Traits
-    this.checkTraitTrigger(this.player, TraitType.TURN_START);
-    
     // Decrement cooldowns
     if (this.player.abilityCooldown > 0) {
       this.player.abilityCooldown--;
@@ -1025,6 +973,14 @@ export class CombatScene extends Phaser.Scene {
     if (this.player.hp <= 0) {
       this.defeat();
       return;
+    }
+
+    // TURN_START traits (regeneration) only help a combatant who is still alive.
+    const regen = resolveTurnStartHeal(this.player.traits, this.player.hp, this.player.maxHp);
+    if (regen > 0) {
+      this.player.hp += regen;
+      this.addLog(`You regenerate ${regen} HP.`);
+      this.updateCombatUI();
     }
     
     const isStunned = this.player.statusEffects.some(e => e.type === StatusEffectType.STUNNED);
@@ -1080,11 +1036,20 @@ export class CombatScene extends Phaser.Scene {
           const baseDamage = executedIntent === 'heavy'
             ? this.enemy.attack * HEAVY_MULTIPLIER
             : this.enemy.attack;
-          const damage = rollDamage(this.rng, baseDamage, defense);
+          const rolled = rollDamage(this.rng, baseDamage, defense);
+
+          // ON_HIT traits: damage reduction (iron scales) and reflect (thorned skin).
+          const onHit = resolveOnHit(this.player.traits, rolled);
+          const damage = onHit.damageTaken;
 
           this.player.hp = Math.max(0, this.player.hp - damage);
           const verb = executedIntent === 'heavy' ? 'unleashes a heavy attack' : 'attacks';
           this.addLog(`${this.enemy.name} ${verb} for ${damage} damage!`);
+          if (onHit.reduced > 0) this.addLog(`Your armor absorbs ${onHit.reduced}!`);
+          if (onHit.reflected > 0) {
+            this.enemy.hp = Math.max(0, this.enemy.hp - onHit.reflected);
+            this.addLog(`${this.enemy.name} takes ${onHit.reflected} reflected damage!`);
+          }
           this.playHitEffect('player');
         }
       }
@@ -1096,6 +1061,8 @@ export class CombatScene extends Phaser.Scene {
       
       if (this.player.hp <= 0) {
         this.defeat();
+      } else if (this.enemy.hp <= 0) {
+        this.victory();
       } else {
         // Immediately telegraph the next move from the action just executed.
         this.intent = chooseIntent(
@@ -1172,6 +1139,14 @@ export class CombatScene extends Phaser.Scene {
 
   private victory(): void {
     this.addLog('Enemy defeated! VICTORY!');
+
+    // ON_KILL traits (scavenger) heal before the vitals are saved.
+    const killHeal = resolveOnKillHeal(this.player.traits, this.player.hp, this.player.maxHp);
+    if (killHeal > 0) {
+      this.player.hp += killHeal;
+      this.addLog(`You feast and heal ${killHeal} HP!`);
+      this.updateCombatUI();
+    }
     
     // Update GameStateManager with current health/stamina
     GameStateManager.getInstance().updatePlayerStats(this.player.hp, this.player.stamina);
@@ -1221,6 +1196,7 @@ export class CombatScene extends Phaser.Scene {
 
       this.scene.start(SCENE_KEYS.REWARDS, {
         dinosaur: this.playerDinosaur,
+        nodeId: this.nodeId,
         enemyName: this.enemy.name,
         fossilsEarned: fossilsEarned,
         experienceGained: experienceGained,
