@@ -4,14 +4,14 @@ import { DinosaurType } from '../types/Dinosaur.types';
 import { NodeType } from '../types/Encounter.types';
 import { StatusEffect, StatusEffectType } from '../types/Combat.types';
 import dinosaursData from '../data/dinosaurs.json';
-import enemiesData from '../data/enemies.json';
 import { GameStateManager } from '../managers/GameStateManager';
 import { COMBAT_TOOLTIPS } from '../utils/TooltipHelper';
 import { buildVictorySummary, depthFromNodeId } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
 import { getRunMaxStats } from '../utils/RunStats';
 import { SeededRandom } from '../utils/SeededRandom';
-import { createCombatRng, pickCombatEnemy } from '../utils/CombatRandom';
+import { createCombatRng } from '../utils/CombatRandom';
+import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
 import {
   abilityDamage,
   chooseIntent,
@@ -33,6 +33,8 @@ import {
 
 interface Combatant {
   id?: string;
+  /** Enemy tier from enemies.json (basic/advanced/elite/boss). */
+  tier?: string;
   name: string;
   hp: number;
   maxHp: number;
@@ -52,6 +54,13 @@ export class CombatScene extends Phaser.Scene {
   private enemyId!: string;
   private nodeType!: NodeType;
   private nodeId?: string;
+  /** One-based encounter depth from the node id, used for pools and scaling. */
+  private depth: number = 1;
+  /** Deterministic fossil payout from the selected enemy's rewards.fossils. */
+  private enemyFossilReward: number = 0;
+  private difficultyLabel: string = '';
+  private difficultyColor: number = 0x4a9d5f;
+  private difficultyText?: Phaser.GameObjects.Text;
   /** Per-fight deterministic stream: `${run.seed}:${nodeId}`. */
   private rng!: SeededRandom;
   
@@ -99,6 +108,8 @@ export class CombatScene extends Phaser.Scene {
 
     const run = GameStateManager.getInstance().getCurrentRun();
     this.rng = createCombatRng(run?.seed ?? 'offline', this.nodeId ?? 'no-node');
+    this.depth = this.nodeId ? depthFromNodeId(this.nodeId) : (run?.depth ?? 1);
+    this.difficultyText = undefined;
     
     // Initialize player from dinosaur data
     const dinoData = dinosaursData.find(d => d.id === this.playerDinosaur);
@@ -126,26 +137,31 @@ export class CombatScene extends Phaser.Scene {
       this.applyPassiveTraits(this.player, !run);
     }
     
-    // Initialize enemy from enemies data, using this fight's seeded stream.
-    const enemyData = pickCombatEnemy(enemiesData, this.enemyId, this.nodeType, this.rng);
-    
-    if (enemyData) {
-      this.enemy = {
-        id: enemyData.id,
-        name: enemyData.name,
-        hp: enemyData.stats.hp,
-        maxHp: enemyData.stats.hp,
-        attack: enemyData.stats.attack,
-        defense: enemyData.stats.defense,
-        speed: enemyData.stats.speed,
-        stamina: 50, // Enemies have fixed stamina for now
-        maxStamina: 50,
-        emoji: enemyData.emoji,
-        statusEffects: [],
-        abilityCooldown: 0,
-        traits: []
-      };
-    }
+    // Depth-tiered pick + depth-only scaling. The old random-tier branch and
+    // flat 5..14 fossil roll both lived here; selection and rewards now share
+    // the fight's seeded stream and the enemy's own rewards.fossils.
+    const enemyData = selectEnemy(this.depth, this.nodeType, this.rng, this.enemyId);
+    const scaled = scaleEnemy(enemyData, run, this.depth);
+    this.enemyFossilReward = scaled.fossilReward;
+    this.difficultyLabel = scaled.description;
+    this.difficultyColor = scaled.color;
+
+    this.enemy = {
+      id: enemyData.id,
+      tier: enemyData.tier,
+      name: enemyData.name,
+      hp: scaled.stats.hp,
+      maxHp: scaled.stats.hp,
+      attack: scaled.stats.attack,
+      defense: scaled.stats.defense,
+      speed: scaled.stats.speed,
+      stamina: 50, // Enemies have fixed stamina for now
+      maxStamina: 50,
+      emoji: enemyData.emoji,
+      statusEffects: [],
+      abilityCooldown: 0,
+      traits: []
+    };
   }
   
   private getDinosaurEmoji(id: DinosaurType): string {
@@ -171,6 +187,7 @@ export class CombatScene extends Phaser.Scene {
     
     // Combat title with polish
     this.createCombatTitle(WIDTH);
+    this.createDifficultyText(WIDTH);
     
     // Player side (left)
     this.createCombatant(
@@ -258,6 +275,19 @@ export class CombatScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
     }).setOrigin(0.5);
+  }
+
+  /** Depth-only difficulty readout, kept next to the combat title. */
+  private createDifficultyText(width: number): void {
+    const color = `#${this.difficultyColor.toString(16).padStart(6, '0')}`;
+    this.difficultyText = this.add.text(width / 2, 72, this.difficultyLabel, {
+      fontSize: '16px',
+      color,
+      fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold',
+      backgroundColor: '#111811',
+      padding: { x: 8, y: 3 }
+    }).setOrigin(0.5).setName('difficultyText').setDepth(8);
   }
 
   /** Fixed above the enemy silhouette: the exact move it will use next. */
@@ -1166,8 +1196,8 @@ export class CombatScene extends Phaser.Scene {
       GameStateManager.getInstance().completeCombatNode(this.nodeId);
     }
 
-    // Calculate rewards
-    const fossilsEarned = 5 + this.rng.nextInt(0, 9);
+    // Calculate rewards: deterministic payout from the chosen enemy's own data.
+    const fossilsEarned = this.enemyFossilReward;
     const experienceGained = 10 + (this.nodeType === 'elite' ? 15 : 0) + (this.nodeType === 'boss' ? 30 : 0);
     
     // Add fossils to run
