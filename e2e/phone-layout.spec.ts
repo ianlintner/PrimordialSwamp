@@ -1,0 +1,221 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  capture,
+  clickWhere,
+  combatSnapshot,
+  dismissHowTo,
+  formatOffenders,
+  gameSnapshot,
+  layoutOffenders,
+  tapWhere,
+  waitForScene
+} from './helpers';
+
+/**
+ * PS-LOOK 5/5: the game keeps a fixed 1280x720 design canvas under Phaser's
+ * FIT scale mode. A phone must therefore be tested at both phone extremes:
+ * 390x844 (portrait strip + rotate prompt) and 844x390 (landscape play).
+ *
+ * Titles carry [phone] so the config's phone project owns them and the desktop
+ * project (which must stay at 1280x720) ignores them.
+ */
+
+const SEED = 'ps-look-phone';
+const PORTRAIT = { width: 390, height: 844 };
+const LANDSCAPE = { width: 844, height: 390 };
+const ROTATE_OVERLAY = '#rotate-overlay';
+const MIN_TOUCH_CSS_PX = 44;
+
+interface TouchTarget {
+  scene: string;
+  name: string;
+  parentName: string;
+  label: string;
+  cssWidth: number;
+  cssHeight: number;
+}
+
+async function openGame(page: Page, viewport: { width: number; height: number }): Promise<void> {
+  await page.setViewportSize(viewport);
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(1300); // entrance tweens settle; alpha >= 0.9
+}
+
+/** Effective tap size in CSS pixels of every interactive object in active scenes. */
+async function touchTargets(page: Page): Promise<TouchTarget[]> {
+  return page.evaluate(() => {
+    const game = (window as any).__psGame;
+    const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+    if (!game || !canvas) throw new Error('game/canvas unavailable');
+    const rect = canvas.getBoundingClientRect();
+    const scale = Math.min(
+      rect.width / game.scale.gameSize.width,
+      rect.height / game.scale.gameSize.height
+    );
+
+    const out: TouchTarget[] = [];
+    const walk = (objects: any[], sceneKey: string, inheritedParent: string): void => {
+      for (const obj of objects ?? []) {
+        if (!obj) continue;
+        if (Array.isArray(obj.list) && obj.list.length) {
+          walk(obj.list, sceneKey, obj.name || inheritedParent);
+        }
+        if (!obj.input?.enabled || obj.visible === false) continue;
+        const hit = obj.input.hitArea;
+        if (!hit) continue;
+        const width = hit.width ?? (typeof hit.radius === 'number' ? hit.radius * 2 : 0);
+        const height = hit.height ?? (typeof hit.radius === 'number' ? hit.radius * 2 : 0);
+        if (!(width > 0) || !(height > 0)) continue;
+        let label = typeof obj.text === 'string' ? obj.text : '';
+        if (!label && Array.isArray(obj.parentContainer?.list)) {
+          label =
+            obj.parentContainer.list.find(
+              (child: any) => typeof child?.text === 'string' && child.text.trim()
+            )?.text ?? '';
+        }
+        out.push({
+          scene: sceneKey,
+          name: typeof obj.name === 'string' ? obj.name : '',
+          parentName: obj.parentContainer?.name || inheritedParent || '',
+          label: String(label).replace(/\s+/g, ' ').trim(),
+          cssWidth: Math.round(width * scale * 10) / 10,
+          cssHeight: Math.round(height * scale * 10) / 10
+        });
+      }
+    };
+    for (const scene of game.scene.getScenes(true) as any[]) {
+      walk(scene.children?.list ?? [], scene.scene.key, '');
+    }
+    return out;
+  });
+}
+
+/** Primary actions only: decorative hit areas (e.g. the how-to backdrop) are not touch targets. */
+const PRIMARY = /START|CODEX|SETTINGS|BACK|ATTACK|DEFEND|ABILITY|FLEE|CONTINUE|REMOVE|TRAIN|STUDY|REST|node|^0-|^1-/i;
+
+async function expectPrimaryTouchTargets(page: Page, where: string): Promise<number> {
+  const all = await touchTargets(page);
+  const primary = all.filter((t) =>
+    PRIMARY.test(`${t.label} ${t.name} ${t.parentName}`)
+  );
+  expect(primary.length, `${where}: primary touch targets found`).toBeGreaterThan(0);
+  for (const target of primary) {
+    expect(
+      Math.min(target.cssWidth, target.cssHeight),
+      `${where}: ${target.scene}/${target.label || target.name || target.parentName} tap size`
+    ).toBeGreaterThanOrEqual(MIN_TOUCH_CSS_PX);
+  }
+  return primary.length;
+}
+
+test('portrait prompt is crisp, dismissible, remembered and never blocks taps [phone]', async ({
+  page
+}) => {
+  await openGame(page, PORTRAIT);
+
+  const overlay = page.locator(ROTATE_OVERLAY);
+  await expect(overlay, 'portrait shows the rotate prompt').toBeVisible();
+  await expect(overlay, 'prompt names the problem').toContainText(/ROTATE|LANDSCAPE/i);
+  await expect(
+    overlay.locator('#ps-fullscreen-button'),
+    'fullscreen control is offered where supported'
+  ).toBeVisible();
+  const overlayBox = await overlay.boundingBox();
+  expect(overlayBox, 'prompt covers the viewport').not.toBeNull();
+  expect(overlayBox!.width).toBeGreaterThanOrEqual(PORTRAIT.width - 1);
+  expect(overlayBox!.height).toBeGreaterThanOrEqual(PORTRAIT.height - 1);
+  await capture(page, 'portrait-prompt-390x844.png');
+
+  // The prompt must not be a decorative trap: both controls work.
+  await overlay.locator('#ps-continue-portrait').click();
+  await expect(overlay, 'dismiss hides the prompt').toBeHidden();
+  const hitTest = await page.evaluate((selector) => {
+    const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+    const rect = canvas.getBoundingClientRect();
+    const el = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return { tag: el?.tagName ?? '', overlayVisible: getComputedStyle(document.querySelector(selector)!).display };
+  }, ROTATE_OVERLAY);
+  expect(hitTest.tag, 'dismissed overlay does not intercept the canvas').toBe('CANVAS');
+  expect(hitTest.overlayVisible).toBe('none');
+
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await expect(overlay, 'dismissal survives a reload in the same session').toBeHidden();
+
+  // Portrait play is by real touch events, not mouse clicks.
+  await tapWhere(page, 'START NEW RUN', (c) => c.scene === 'MenuScene' && /START NEW RUN/.test(c.label));
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(900); // entrance tweens raise alpha above 0.9
+  await tapWhere(page, 'a dinosaur card', (c) => c.scene === 'CharacterSelectScene' && /^panel:card-/.test(c.name));
+  await tapWhere(page, 'START RUN', (c) => c.scene === 'CharacterSelectScene' && /START RUN/.test(c.label));
+  await expect
+    .poll(async () => {
+      const scenes = (await gameSnapshot(page)).scenes;
+      return scenes.includes('MapScene') || scenes.includes('HowToScene');
+    }, { timeout: 15_000 })
+    .toBe(true);
+  await dismissHowTo(page);
+  await tapWhere(page, 'first map node', (c) => c.scene === 'MapScene' && /^0-/.test(c.parentName));
+  await waitForScene(page, 'CombatScene');
+  expect((await combatSnapshot(page)).active, 'portrait tap started combat').toBe(true);
+});
+
+test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', async ({ page }) => {
+  await openGame(page, LANDSCAPE);
+  await expect(page.locator(ROTATE_OVERLAY), 'landscape hides the rotate prompt').toBeHidden();
+
+  const geometry = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      canvasWidth: rect.width,
+      canvasHeight: rect.height,
+      left: rect.left,
+      top: rect.top,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      scrollWidth: document.documentElement.scrollWidth,
+      scrollHeight: document.documentElement.scrollHeight
+    };
+  });
+  const fill = Math.max(
+    geometry.canvasWidth / geometry.viewportWidth,
+    geometry.canvasHeight / geometry.viewportHeight
+  );
+  expect(fill, `landscape canvas fills >= 90% of a viewport axis (got ${fill.toFixed(3)})`).toBeGreaterThanOrEqual(0.9);
+  expect(geometry.left, 'canvas is not cut off on the left').toBeGreaterThanOrEqual(-1);
+  expect(geometry.top, 'canvas is not cut off on the top').toBeGreaterThanOrEqual(-1);
+  expect(geometry.left + geometry.canvasWidth, 'canvas is not cut off on the right').toBeLessThanOrEqual(geometry.viewportWidth + 1);
+  expect(geometry.top + geometry.canvasHeight, 'canvas is not cut off on the bottom').toBeLessThanOrEqual(geometry.viewportHeight + 1);
+  expect(geometry.scrollWidth, 'no horizontal page scroll').toBeLessThanOrEqual(geometry.viewportWidth + 1);
+  expect(geometry.scrollHeight, 'no vertical page scroll').toBeLessThanOrEqual(geometry.viewportHeight + 1);
+
+  expect(await expectPrimaryTouchTargets(page, 'landscape Menu')).toBeGreaterThan(0);
+  expect(formatOffenders(await layoutOffenders(page, ['MenuScene'])), 'Menu buttons inside canvas').toBe('');
+
+  await clickWhere(page, 'START NEW RUN', (c) => c.scene === 'MenuScene' && /START NEW RUN/.test(c.label));
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(900); // entrance tweens raise alpha above 0.9
+  await expect(await expectPrimaryTouchTargets(page, 'landscape CharacterSelect')).toBeGreaterThan(0);
+  expect(formatOffenders(await layoutOffenders(page, ['CharacterSelectScene'])), 'CharacterSelect buttons inside canvas').toBe('');
+
+  await clickWhere(page, 'a dinosaur card', (c) => c.scene === 'CharacterSelectScene' && /^panel:card-/.test(c.name));
+  await clickWhere(page, 'START RUN', (c) => c.scene === 'CharacterSelectScene' && /START RUN/.test(c.label));
+  await expect
+    .poll(async () => {
+      const scenes = (await gameSnapshot(page)).scenes;
+      return scenes.includes('MapScene') || scenes.includes('HowToScene');
+    }, { timeout: 15_000 })
+    .toBe(true);
+  await dismissHowTo(page);
+  await page.waitForTimeout(900);
+  await expect(await expectPrimaryTouchTargets(page, 'landscape Map')).toBeGreaterThan(0);
+  expect(formatOffenders(await layoutOffenders(page, ['MapScene'])), 'Map nodes inside canvas').toBe('');
+
+  await tapWhere(page, 'first map node', (c) => c.scene === 'MapScene' && /^0-/.test(c.parentName));
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(900);
+  await expect(await expectPrimaryTouchTargets(page, 'landscape Combat')).toBeGreaterThan(0);
+  expect(formatOffenders(await layoutOffenders(page, ['CombatScene'])), 'Combat buttons inside canvas').toBe('');
+});
