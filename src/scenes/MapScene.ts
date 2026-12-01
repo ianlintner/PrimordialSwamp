@@ -6,6 +6,7 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { buildVictorySummary, isRunComplete } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
 import { getRunMaxStats } from '../utils/RunStats';
+import { getTrait } from '../systems/TraitEffects';
 
 interface MapNodeUI {
   id: string;
@@ -82,6 +83,7 @@ export class MapScene extends Phaser.Scene {
     
     // Stats panel
     this.createStatsPanel();
+    this.createTraitsPanel();
     
     // Load or Generate map
     const run = GameStateManager.getInstance().getCurrentRun();
@@ -269,6 +271,31 @@ export class MapScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace',
       align: 'center'
     }).setOrigin(0.5).setName('mapHintText');
+  }
+
+  /** Compact, names-only list of the traits the run owns so the build is visible. */
+  private createTraitsPanel(): void {
+    const x = GAME_CONFIG.WIDTH - 200;
+    const owned = this.playerTraits
+      .map((id) => getTrait(id)?.name ?? id);
+    const lineHeight = 17;
+    const top = 372;
+    const height = 36 + Math.max(1, owned.length) * lineHeight;
+
+    const panel = this.add.rectangle(x, top + height / 2, 180, height, 0x1a1a1a, 1);
+    panel.setStrokeStyle(2, 0x4a9d5f);
+    this.add.text(x, top + 14, `TRAITS (${owned.length})`, {
+      fontSize: '13px',
+      color: '#4a9d5f',
+      fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold'
+    }).setOrigin(0.5);
+    this.add.text(x - 78, top + 30, owned.length ? owned.join('\n') : 'None yet', {
+      fontSize: '12px',
+      color: owned.length ? '#ffffff' : '#666666',
+      fontFamily: 'Courier New, monospace',
+      lineSpacing: 3
+    }).setName('traitsHudText');
   }
 
   private createMiniHealthBar(x: number, y: number, current: number, max: number, label: string): void {
