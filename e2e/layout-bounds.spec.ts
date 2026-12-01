@@ -19,8 +19,7 @@
  *
  * Offenders are reported by scene, type, name and text with per-edge pixels.
  *
- * Scenes still to be added by their owning tickets:
- *   CodexScene -> PS-LOOK 3/5, CombatScene -> PS-LOOK 4/5.
+ * CodexScene was added by PS-LOOK 3/5; CombatScene -> PS-LOOK 4/5.
  * MapScene was added by PS-LOOK 2/5 (fresh run, mid-run traits, edge depths).
  */
 import { expect, test, type Page } from '@playwright/test';
@@ -98,6 +97,26 @@ async function openMapWithTraits(page: Page, traitIds: string[]): Promise<void> 
   );
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(700);
+}
+
+/** Seed codex unlocks before the game boots, then open the Codex from the menu. */
+async function openCodex(page: Page, unlockedIds: string[] = []): Promise<void> {
+  await page.goto(`/?seed=${SEED}`);
+  await page.evaluate((ids) => {
+    const key = 'primordial_swamp_save_v1';
+    const raw = localStorage.getItem(key);
+    const save = raw ? JSON.parse(raw) : { currentRun: null, settings: {} };
+    save.metaProgress = { ...(save.metaProgress ?? {}), codexEntries: ids };
+    localStorage.setItem(key, JSON.stringify(save));
+  }, unlockedIds);
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(600);
+  await clickWhere(page, 'CODEX', (c) =>
+    c.scene === 'MenuScene' && c.label.includes('CODEX')
+  );
+  await waitForScene(page, 'CodexScene');
+  await page.waitForTimeout(500);
 }
 
 test('layout: MapScene keeps the sidebar, nodes and hint inside the canvas', async ({ page }) => {
@@ -206,6 +225,7 @@ test('layout: CharacterSelectScene cards keep every stat inside their card', asy
   );
   expect(cards.length, 'every dinosaur card is on screen and clickable').toBeGreaterThanOrEqual(3);
   await expectNoOffenders(page, ['CharacterSelectScene']);
+  await capture(page, 'after-character-select-dinoart.png');
 });
 
 test('layout: CharacterSelectScene leaves a gap between stat rows and the description', async ({ page }) => {
@@ -279,4 +299,92 @@ test('layout: HowToScene overlay panel contains its copy', async ({ page }) => {
   await page.waitForTimeout(600);
   await expectNoOffenders(page, ['HowToScene']);
   await dismissHowTo(page);
+});
+
+test('layout: CodexScene first page keeps locked rows and art inside panels', async ({ page }) => {
+  await openCodex(page);
+  await expectNoOffenders(page, ['CodexScene']);
+  await assertTextInsidePanel(page, 'CodexScene', 'codex-list', [
+    'codexPrev', 'codexPageLabel', 'codexNext'
+  ]);
+  await assertTextInsidePanel(page, 'CodexScene', 'codex-details', [
+    'codexNameText', 'codexLockedText', 'codexLockedHintText', 'codexHintText'
+  ]);
+  const label = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CodexScene');
+    return scene.children.getByName('codexPageLabel')?.text ?? '';
+  });
+  expect(label).toBe('PAGE 1/5');
+  const codexView = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CodexScene');
+    const panelBounds = (name: string) => {
+      const b = scene.children.getByName(name)?.getBounds?.();
+      return b ? { top: b.top, bottom: b.bottom } : null;
+    };
+    const rows: string[] = [];
+    const walk = (objects: any[]): void => {
+      for (const obj of objects ?? []) {
+        if (obj?.getData?.('panel') === 'codex-list' && typeof obj?.text === 'string' && obj.text.trim()) {
+          rows.push(obj.text.trim());
+        }
+        if (Array.isArray(obj?.list)) walk(obj.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    return {
+      listPanel: panelBounds('panel:codex-list'),
+      detailsPanel: panelBounds('panel:codex-details'),
+      rows,
+      detailsName: scene.children.getByName('codexNameText')?.text ?? ''
+    };
+  });
+  for (const [name, panel] of Object.entries({ list: codexView.listPanel, details: codexView.detailsPanel })) {
+    expect(panel, `${name} panel bounds`).not.toBeNull();
+    expect(panel!.top, `${name} panel top >= 130`).toBeGreaterThanOrEqual(130);
+    expect(panel!.bottom, `${name} panel bottom <= 630`).toBeLessThanOrEqual(630);
+  }
+  const lockedRows = codexView.rows.filter((text) => text.includes('[LOCKED]'));
+  expect(lockedRows.length, 'locked rows exist').toBeGreaterThan(0);
+  expect(lockedRows.every((text) => text === '??? [LOCKED]'), `locked rows hide names: ${lockedRows.join('|')}`).toBe(true);
+  expect(codexView.detailsName).toBe('UNKNOWN SPECIES');
+  await capture(page, 'codex-first-page-locked.png');
+});
+
+test('layout: CodexScene last page stays inside panels', async ({ page }) => {
+  await openCodex(page);
+  for (let i = 0; i < 4; i++) {
+    await clickWhere(page, 'next codex page', (c) =>
+      c.scene === 'CodexScene' && c.name === 'codexNext'
+    );
+    await page.waitForTimeout(120);
+  }
+  const label = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CodexScene');
+    return scene.children.getByName('codexPageLabel')?.text ?? '';
+  });
+  expect(label).toBe('PAGE 5/5');
+  await expectNoOffenders(page, ['CodexScene']);
+  await assertTextInsidePanel(page, 'CodexScene', 'codex-list', [
+    'codexPrev', 'codexPageLabel', 'codexNext'
+  ]);
+  await capture(page, 'codex-last-page.png');
+});
+
+test('layout: CodexScene unlocked selection shows stats inside its panel', async ({ page }) => {
+  await openCodex(page, ['compsognathus_pack']);
+  await expectNoOffenders(page, ['CodexScene']);
+  await assertTextInsidePanel(page, 'CodexScene', 'codex-details', [
+    'codexNameText', 'codexNotesHeaderText', 'codexFactText',
+    'codexStat0', 'codexStat1', 'codexStat2', 'codexStat3'
+  ]);
+  const details = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CodexScene');
+    return {
+      name: scene.children.getByName('codexNameText')?.text ?? '',
+      fact: scene.children.getByName('codexFactText')?.text ?? ''
+    };
+  });
+  expect(details.name).toContain('COMPSOGNATHUS');
+  expect(details.fact.length).toBeGreaterThan(20);
+  await capture(page, 'codex-unlocked-selection.png');
 });

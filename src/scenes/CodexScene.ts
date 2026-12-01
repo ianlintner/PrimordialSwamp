@@ -1,251 +1,315 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
+import { CODEX_PANEL_BG, drawSpecies } from '../art/DinoArt';
+import { getCodexPage } from '../utils/CodexPagination';
 import enemiesData from '../data/enemies.json';
 
+// The ticket reserves y = 130..630 for Codex panels; 500px height lands the
+// bottom edge exactly on 630 while rows and controls stay well clear of it.
+const LIST_PANEL = { x: 40, y: 130, width: 420, height: 500 };
+const DETAILS_PANEL = { x: 480, y: 130, width: 760, height: 500 };
+const PAGE_SIZE = 8;
+const ROW_START_Y = 158;
+const ROW_HEIGHT = 54;
+const ROW_WIDTH = 380;
+const MONO = 'Courier New, monospace';
+
+interface CodexEntry {
+  id: string;
+  name: string;
+  tier?: string;
+  biome?: string;
+  stats: { hp: number; attack: number; defense: number; speed: number };
+  scientificInfo: {
+    period: string;
+    mya: number | string;
+    size: string;
+    weight: string;
+    fact: string;
+  };
+}
+
+interface RowView {
+  id: string;
+  bg: Phaser.GameObjects.Rectangle;
+  text: Phaser.GameObjects.Text;
+  unlocked: boolean;
+}
+
+/**
+ * The Codex shows eight species per page inside fixed panels. Art is the same
+ * procedural DinoArt used by character select; locked entries get a darkened
+ * silhouette instead of an emoji.
+ */
 export class CodexScene extends Phaser.Scene {
-  private enemies: any[];
-  private selectedEnemyId: string | null = null;
+  private entries: CodexEntry[] = enemiesData as unknown as CodexEntry[];
+  private unlocked: string[] = [];
+  private page = 0;
+  private selectedIndex = 0;
+  private rows: RowView[] = [];
+  private detailObjects: Phaser.GameObjects.GameObject[] = [];
+  private pageLabel?: Phaser.GameObjects.Text;
 
   constructor() {
     super({ key: SCENE_KEYS.CODEX });
-    this.enemies = enemiesData;
   }
 
   create(): void {
+    this.unlocked = GameStateManager.getInstance().getMetaProgress().codexEntries;
+    this.page = 0;
+    this.selectedIndex = 0;
+    this.rows = [];
+    this.detailObjects = [];
+
     this.createBackground();
     this.createHeader();
-    this.createEnemyList();
+    this.createListPanel();
     this.createDetailsPanel();
     this.createBackButton();
+    this.showPage(0);
+    this.selectEntry(0);
   }
 
   private createBackground(): void {
     this.add.rectangle(0, 0, GAME_CONFIG.WIDTH, GAME_CONFIG.HEIGHT, 0x1a1a1a).setOrigin(0);
-    
-    // Grid pattern
+
     const graphics = this.add.graphics();
     graphics.lineStyle(1, 0x333333, 0.3);
-    
     for (let x = 0; x < GAME_CONFIG.WIDTH; x += 40) {
       graphics.moveTo(x, 0);
       graphics.lineTo(x, GAME_CONFIG.HEIGHT);
     }
-    
     for (let y = 0; y < GAME_CONFIG.HEIGHT; y += 40) {
       graphics.moveTo(0, y);
       graphics.lineTo(GAME_CONFIG.WIDTH, y);
     }
-    
     graphics.strokePath();
   }
 
   private createHeader(): void {
-    this.add.text(GAME_CONFIG.WIDTH / 2, 50, 'PALEONTOLOGICAL CODEX', {
-      fontSize: '32px',
-      color: '#4a9d5f',
-      fontFamily: 'Courier New, monospace',
+    this.add.text(GAME_CONFIG.WIDTH / 2, 34, 'PALEONTOLOGICAL CODEX', {
+      fontSize: '30px',
+      color: '#6fd98a',
+      fontFamily: MONO,
       fontStyle: 'bold'
     }).setOrigin(0.5);
-    
-    const unlockedCount = GameStateManager.getInstance().getMetaProgress().codexEntries.length;
-    const totalCount = this.enemies.length;
-    
-    this.add.text(GAME_CONFIG.WIDTH / 2, 90, `Discovered: ${unlockedCount}/${totalCount}`, {
+
+    this.add.text(GAME_CONFIG.WIDTH / 2, 74, `Discovered: ${this.unlocked.length}/${this.entries.length}`, {
       fontSize: '18px',
-      color: '#888888',
-      fontFamily: 'Courier New, monospace'
+      color: '#bcbcbc',
+      fontFamily: MONO
     }).setOrigin(0.5);
   }
 
-  private createEnemyList(): void {
-    const startX = 100;
-    const startY = 150;
-    const itemHeight = 50;
-    const unlockedEntries = GameStateManager.getInstance().getMetaProgress().codexEntries;
+  private createListPanel(): void {
+    const { x, y, width, height } = LIST_PANEL;
+    this.add.rectangle(x, y, width, height, CODEX_PANEL_BG)
+      .setOrigin(0)
+      .setStrokeStyle(2, 0x4a9d5f)
+      .setName('panel:codex-list')
+      .setData('panel', 'codex-list');
 
-    this.enemies.forEach((enemy, index) => {
-      const isUnlocked = unlockedEntries.includes(enemy.id);
-      const y = startY + (index * itemHeight);
-      
-      const container = this.add.container(startX, y);
-      
-      // Background
-      const bg = this.add.rectangle(0, 0, 300, 40, 0x2a2a2a)
+    for (let index = 0; index < PAGE_SIZE; index++) {
+      const rowY = ROW_START_Y + index * ROW_HEIGHT;
+      const container = this.add.container(x + 20, rowY).setData('panel', 'codex-list');
+      const bg = this.add.rectangle(0, 0, ROW_WIDTH, 44, 0x2a2a2a)
         .setOrigin(0, 0.5)
-        .setInteractive({ useHandCursor: true });
-        
-      // Text
-      const text = this.add.text(20, 0, isUnlocked ? enemy.name : '???', {
-        fontSize: '20px',
-        color: isUnlocked ? '#ffffff' : '#666666',
-        fontFamily: 'Courier New, monospace'
-      }).setOrigin(0, 0.5);
-      
+        .setInteractive({ useHandCursor: true })
+        .setData('panel', 'codex-list');
+      const text = this.add.text(16, 0, '', {
+        fontSize: '18px',
+        color: '#e8e8e8',
+        fontFamily: MONO
+      }).setOrigin(0, 0.5).setData('panel', 'codex-list');
       container.add([bg, text]);
-      
+      this.rows.push({ id: '', bg, text, unlocked: false });
+
       bg.on('pointerover', () => {
-        bg.setFillStyle(0x3a3a3a);
-        text.setColor('#4a9d5f');
-      });
-      
-      bg.on('pointerout', () => {
-        if (this.selectedEnemyId !== enemy.id) {
-          bg.setFillStyle(0x2a2a2a);
-          text.setColor(isUnlocked ? '#ffffff' : '#666666');
+        if (!this.rows[index] || this.rows[index].id === '') return;
+        const row = this.rows[index];
+        if (row.id !== this.entries[this.selectedIndex]?.id) {
+          bg.setFillStyle(0x3a3a3a);
+          text.setColor('#ffffff');
         }
       });
-      
-      bg.on('pointerdown', () => {
-        this.selectedEnemyId = enemy.id;
-        this.updateDetailsPanel(enemy, isUnlocked);
-        
-        // Reset all other backgrounds
-        this.children.each((child) => {
-          if (child instanceof Phaser.GameObjects.Container && child.x === startX) {
-            const childBg = child.getAt(0) as Phaser.GameObjects.Rectangle;
-            const childText = child.getAt(1) as Phaser.GameObjects.Text;
-            childBg.setFillStyle(0x2a2a2a);
-            // Check if this child corresponds to an unlocked enemy
-            // This is a bit hacky, better to store reference
-          }
-        });
-        
-        bg.setFillStyle(0x4a9d5f);
-        text.setColor('#ffffff');
-      });
-    });
+      bg.on('pointerout', () => this.refreshRow(index));
+      bg.on('pointerdown', () => this.selectEntry(index));
+    }
+
+    const prev = this.add.text(x + 18, y + height - 32, '◀ PREV', {
+      fontSize: '18px', color: '#9fe0b0', fontFamily: MONO
+    }).setOrigin(0, 0.5).setName('codexPrev').setData('panel', 'codex-list')
+      .setInteractive({ useHandCursor: true });
+    prev.on('pointerdown', () => this.showPage(this.page - 1));
+
+    this.pageLabel = this.add.text(x + width / 2, y + height - 32, '', {
+      fontSize: '18px', color: '#f0f0f0', fontFamily: MONO
+    }).setOrigin(0.5).setName('codexPageLabel').setData('panel', 'codex-list');
+
+    const next = this.add.text(x + width - 18, y + height - 32, 'NEXT ▶', {
+      fontSize: '18px', color: '#9fe0b0', fontFamily: MONO
+    }).setOrigin(1, 0.5).setName('codexNext').setData('panel', 'codex-list')
+      .setInteractive({ useHandCursor: true });
+    next.on('pointerdown', () => this.showPage(this.page + 1));
   }
 
   private createDetailsPanel(): void {
-    const panelX = 500;
-    const panelY = 130;
-    const width = 700;
-    const height = 500;
-    
-    const bg = this.add.rectangle(panelX, panelY, width, height, 0x222222).setOrigin(0);
-    bg.setStrokeStyle(2, 0x4a9d5f);
-    
-    this.add.text(panelX + width / 2, panelY + height / 2, 'Select an entry to view details', {
-      fontSize: '24px',
-      color: '#666666',
-      fontFamily: 'Courier New, monospace'
-    }).setOrigin(0.5).setName('placeholder');
-  }
-
-  private updateDetailsPanel(enemy: any, isUnlocked: boolean): void {
-    // Clear previous details
-    const panelX = 500;
-    const panelY = 130;
-    
-    // Remove placeholder
-    const placeholder = this.children.getByName('placeholder');
-    if (placeholder) placeholder.destroy();
-    
-    // Remove previous details
-    this.children.each((child) => {
-      if (child.getData('isDetail')) child.destroy();
-    });
-    
-    if (!isUnlocked) {
-      this.add.text(panelX + 350, panelY + 250, 'DATA ENCRYPTED\nEncounter this species to unlock.', {
-        fontSize: '24px',
-        color: '#ff4444',
-        fontFamily: 'Courier New, monospace',
-        align: 'center'
-      }).setOrigin(0.5).setData('isDetail', true);
-      return;
-    }
-    
-    // Name
-    this.add.text(panelX + 40, panelY + 40, enemy.name, {
-      fontSize: '36px',
-      color: '#4a9d5f',
-      fontFamily: 'Courier New, monospace',
-      fontStyle: 'bold'
-    }).setData('isDetail', true);
-    
-    // Scientific Info
-    const infoY = panelY + 100;
-    this.add.text(panelX + 40, infoY, `Period: ${enemy.scientificInfo.period} (${enemy.scientificInfo.mya} MYA)`, {
-      fontSize: '18px',
-      color: '#aaaaaa',
-      fontFamily: 'Courier New, monospace'
-    }).setData('isDetail', true);
-    
-    this.add.text(panelX + 40, infoY + 30, `Size: ${enemy.scientificInfo.size} | Weight: ${enemy.scientificInfo.weight}`, {
-      fontSize: '18px',
-      color: '#aaaaaa',
-      fontFamily: 'Courier New, monospace'
-    }).setData('isDetail', true);
-    
-    // Stats
-    const statsY = infoY + 80;
-    this.add.text(panelX + 40, statsY, 'COMBAT STATISTICS', {
-      fontSize: '20px',
-      color: '#ffffff',
-      fontFamily: 'Courier New, monospace',
-      fontStyle: 'bold'
-    }).setData('isDetail', true);
-    
-    const stats = [
-      `HP: ${enemy.stats.hp}`,
-      `Attack: ${enemy.stats.attack}`,
-      `Defense: ${enemy.stats.defense}`,
-      `Speed: ${enemy.stats.speed}`
-    ];
-    
-    stats.forEach((stat, i) => {
-      this.add.text(panelX + 40, statsY + 40 + (i * 30), stat, {
-        fontSize: '18px',
-        color: '#dddddd',
-        fontFamily: 'Courier New, monospace'
-      }).setData('isDetail', true);
-    });
-    
-    // Fun Fact
-    const factY = statsY + 200;
-    this.add.text(panelX + 40, factY, 'PALEONTOLOGIST NOTES:', {
-      fontSize: '20px',
-      color: '#ffffff',
-      fontFamily: 'Courier New, monospace',
-      fontStyle: 'bold'
-    }).setData('isDetail', true);
-    
-    this.add.text(panelX + 40, factY + 40, enemy.scientificInfo.fact, {
-      fontSize: '18px',
-      color: '#dddddd',
-      fontFamily: 'Courier New, monospace',
-      wordWrap: { width: 600 }
-    }).setData('isDetail', true);
-    
-    // Emoji/Image
-    this.add.text(panelX + 550, panelY + 80, enemy.emoji, {
-      fontSize: '120px'
-    }).setOrigin(0.5).setData('isDetail', true);
+    const { x, y, width, height } = DETAILS_PANEL;
+    this.add.rectangle(x, y, width, height, CODEX_PANEL_BG)
+      .setOrigin(0)
+      .setStrokeStyle(2, 0x4a9d5f)
+      .setName('panel:codex-details')
+      .setData('panel', 'codex-details');
   }
 
   private createBackButton(): void {
-    const button = this.add.text(40, GAME_CONFIG.HEIGHT - 40, '← BACK TO MENU', {
+    const button = this.add.text(40, GAME_CONFIG.HEIGHT - 42, '← BACK TO MENU', {
       fontSize: '20px',
-      color: '#4a9d5f',
-      fontFamily: 'Courier New, monospace',
+      color: '#9fe0b0',
+      fontFamily: MONO,
       backgroundColor: '#2a2a2a',
       padding: { x: 15, y: 8 }
-    }).setInteractive({ useHandCursor: true });
-    
+    }).setOrigin(0, 0.5).setInteractive({ useHandCursor: true });
+
     button.on('pointerover', () => {
       button.setColor('#ffffff');
       button.setBackgroundColor('#4a9d5f');
     });
-    
     button.on('pointerout', () => {
-      button.setColor('#4a9d5f');
+      button.setColor('#9fe0b0');
       button.setBackgroundColor('#2a2a2a');
     });
-    
-    button.on('pointerdown', () => {
-      this.scene.start(SCENE_KEYS.MENU);
+    button.on('pointerdown', () => this.scene.start(SCENE_KEYS.MENU));
+  }
+
+  private showPage(page: number): void {
+    const result = getCodexPage(this.entries.length, page, PAGE_SIZE);
+    this.page = result.page;
+    const visible = this.entries.slice(result.start, result.end);
+
+    this.rows.forEach((row, index) => {
+      const entry = visible[index];
+      row.id = entry?.id ?? '';
+      row.unlocked = entry ? this.unlocked.includes(entry.id) : false;
+      // Locked rows must not reveal the species name the details panel hides.
+      row.text.setText(entry ? (row.unlocked ? entry.name : '??? [LOCKED]') : '—');
+      row.bg.input!.enabled = Boolean(entry);
+      this.refreshRow(index);
     });
+
+    this.pageLabel?.setText(`PAGE ${result.page + 1}/${result.pageCount}`);
+    // Visual disabled state at the ends; clicks at the boundary are harmless
+    // no-ops (showPage clamps), so controls stay clickable for e2e.
+    const activeInk = '#9fe0b0';
+    const dimInk = '#63806b';
+    (this.children.getByName('codexPrev') as Phaser.GameObjects.Text | undefined)
+      ?.setColor(result.page > 0 ? activeInk : dimInk);
+    (this.children.getByName('codexNext') as Phaser.GameObjects.Text | undefined)
+      ?.setColor(result.page < result.pageCount - 1 ? activeInk : dimInk);
+    if (this.selectedIndex < result.start || this.selectedIndex >= result.end) {
+      this.selectEntry(0);
+    } else {
+      this.renderDetails();
+    }
+  }
+
+  private refreshRow(index: number): void {
+    const row = this.rows[index];
+    if (!row || !row.id) {
+      row?.bg.setFillStyle(0x242424);
+      row?.text.setColor('#9a9a9a').setAlpha(0.9);
+      return;
+    }
+    const selected = this.entries[this.selectedIndex]?.id === row.id;
+    const bgColor = selected ? 0x2f5f3c : row.unlocked ? 0x2a2a2a : 0x242424;
+    const textColor = selected ? '#ffffff' : row.unlocked ? '#e8e8e8' : '#d0d0d0';
+    row.bg.setFillStyle(bgColor);
+    row.text.setColor(textColor).setAlpha(1);
+  }
+
+  private selectEntry(rowIndex: number): void {
+    const result = getCodexPage(this.entries.length, this.page, PAGE_SIZE);
+    const entry = this.entries[result.start + rowIndex];
+    if (!entry) return;
+    this.selectedIndex = result.start + rowIndex;
+    this.rows.forEach((_, index) => this.refreshRow(index));
+    this.renderDetails();
+  }
+
+  private clearDetails(): void {
+    for (const object of this.detailObjects) object.destroy();
+    this.detailObjects = [];
+  }
+
+  private track<T extends Phaser.GameObjects.GameObject>(object: T, panel = 'codex-details'): T {
+    object.setData('panel', panel);
+    this.detailObjects.push(object);
+    return object;
+  }
+
+  private renderDetails(): void {
+    this.clearDetails();
+    const entry = this.entries[this.selectedIndex];
+    if (!entry) return;
+    const unlocked = this.unlocked.includes(entry.id);
+    const px = DETAILS_PANEL.x;
+    const py = DETAILS_PANEL.y;
+
+    const art = drawSpecies(this, entry.id, {
+      size: 210,
+      facing: 'right',
+      silhouette: !unlocked
+    });
+    art.setPosition(px + 150, py + 175);
+    this.track(art);
+
+    this.track(this.add.text(px + 300, py + 34, unlocked ? entry.name.toUpperCase() : 'UNKNOWN SPECIES', {
+      fontSize: '26px',
+      color: unlocked ? '#6fd98a' : '#f0c674',
+      fontFamily: MONO,
+      fontStyle: 'bold'
+    })).setName('codexNameText');
+
+    if (!unlocked) {
+      this.track(this.add.text(px + 300, py + 90, 'ENTRY LOCKED', {
+        fontSize: '21px', color: '#ff9a8a', fontFamily: MONO
+      })).setName('codexLockedText');
+      this.track(this.add.text(px + 300, py + 126, 'Encounter this species in combat\nto decrypt its record.', {
+        fontSize: '18px', color: '#e8e8e8', fontFamily: MONO, lineSpacing: 8
+      })).setName('codexLockedHintText');
+      this.track(this.add.text(px + 150, py + 355, '◀ ▶ browse species   ·   click a row to inspect', {
+        fontSize: '16px', color: '#d0d0d0', fontFamily: MONO
+      })).setName('codexHintText');
+      return;
+    }
+
+    this.track(this.add.text(px + 300, py + 84, `${entry.tier ?? 'species'} · ${entry.biome ?? 'unknown habitat'}`, {
+      fontSize: '17px', color: '#d8d8d8', fontFamily: MONO
+    }));
+
+    const stats = [
+      `HP      ${entry.stats.hp}`,
+      `ATTACK  ${entry.stats.attack}`,
+      `DEFENSE ${entry.stats.defense}`,
+      `SPEED   ${entry.stats.speed}`
+    ];
+    stats.forEach((line, index) => {
+      this.track(this.add.text(px + 300, py + 126 + index * 28, line, {
+        fontSize: '18px', color: '#e8e8e8', fontFamily: MONO
+      })).setName(`codexStat${index}`);
+    });
+
+    this.track(this.add.text(px + 300, py + 264, 'PALEONTOLOGIST NOTES', {
+      fontSize: '18px', color: '#6fd98a', fontFamily: MONO, fontStyle: 'bold'
+    })).setName('codexNotesHeaderText');
+    this.track(this.add.text(px + 300, py + 298, entry.scientificInfo.fact, {
+      fontSize: '17px', color: '#e0e0e0', fontFamily: MONO,
+      wordWrap: { width: 420 }, lineSpacing: 6
+    })).setName('codexFactText');
+    this.track(this.add.text(px + 44, py + 440,
+      `${entry.scientificInfo.period} · ${entry.scientificInfo.mya} MYA · ${entry.scientificInfo.size} · ${entry.scientificInfo.weight}`, {
+        fontSize: '16px', color: '#d0d0d0', fontFamily: MONO, wordWrap: { width: 660 }
+      }));
   }
 }

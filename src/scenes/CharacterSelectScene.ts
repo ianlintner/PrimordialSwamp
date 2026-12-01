@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
+import { drawSpecies } from '../art/DinoArt';
 import dinosaursData from '../data/dinosaurs.json';
 
 /** Inner padding between a dinosaur card's edge and its content. */
@@ -151,9 +152,10 @@ export class CharacterSelectScene extends Phaser.Scene {
     // Top accent bar
     const accent = this.add.rectangle(0, -cardHeight/2 + 15, cardWidth - 4, 26, 0x4a9d5f, 0.2);
     
-    // Dinosaur silhouette/icon area
+    // Dinosaur silhouette/icon area. The shared art fits inside the 120x100
+    // ellipse and stays well within the card panel.
     const iconBg = this.add.ellipse(0, -120, 120, 100, 0x2a3a2a, 1);
-    const dinoGraphics = this.createDinoGraphic(dinoData.id);
+    const dinoGraphics = drawSpecies(this, dinoData.id, { size: 100, facing: 'right' });
     dinoGraphics.setPosition(0, -120);
     
     // Name
@@ -234,69 +236,6 @@ export class CharacterSelectScene extends Phaser.Scene {
     });
     
     return container;
-  }
-
-  private createDinoGraphic(id: string): Phaser.GameObjects.Graphics {
-    const graphics = this.add.graphics();
-    const colors: Record<string, number> = {
-      deinonychus: 0x4a9d5f,
-      ankylosaurus: 0x6b8e23,
-      pteranodon: 0x4a8bd9,
-      tyrannosaurus: 0x8b4513
-    };
-    const color = colors[id] || 0x4a9d5f;
-    
-    graphics.fillStyle(color, 1);
-    
-    // Simple dinosaur silhouette based on type
-    if (id === 'deinonychus') {
-      // Raptor shape
-      graphics.beginPath();
-      graphics.moveTo(-30, 20);
-      graphics.lineTo(-20, -10);
-      graphics.lineTo(0, -25);
-      graphics.lineTo(20, -15);
-      graphics.lineTo(30, 0);
-      graphics.lineTo(40, 5);
-      graphics.lineTo(30, 15);
-      graphics.lineTo(10, 20);
-      graphics.lineTo(-10, 25);
-      graphics.lineTo(-30, 20);
-      graphics.closePath();
-      graphics.fill();
-    } else if (id === 'ankylosaurus') {
-      // Armored tank shape
-      graphics.fillEllipse(0, 0, 60, 35);
-      graphics.fillCircle(-25, -5, 12);
-      graphics.fillCircle(30, 5, 15);
-    } else if (id === 'pteranodon') {
-      // Flying shape
-      graphics.beginPath();
-      graphics.moveTo(-40, 0);
-      graphics.lineTo(-20, -20);
-      graphics.lineTo(0, -5);
-      graphics.lineTo(20, -20);
-      graphics.lineTo(40, 0);
-      graphics.lineTo(20, 10);
-      graphics.lineTo(-20, 10);
-      graphics.closePath();
-      graphics.fill();
-    } else {
-      // Generic T-Rex shape
-      graphics.beginPath();
-      graphics.moveTo(-25, 25);
-      graphics.lineTo(-20, 0);
-      graphics.lineTo(-10, -20);
-      graphics.lineTo(10, -25);
-      graphics.lineTo(25, -15);
-      graphics.lineTo(30, 0);
-      graphics.lineTo(25, 20);
-      graphics.lineTo(0, 25);
-      graphics.closePath();
-      graphics.fill();
-    }
-    
-    return graphics;
   }
 
   /**
