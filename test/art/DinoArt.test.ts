@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import dinosaursData from '@/data/dinosaurs.json';
 import enemiesData from '@/data/enemies.json';
-import { CLADE_FEATURES, getSpeciesArtSpec } from '@/art/DinoArt';
+import { CLADE_FEATURES, CODEX_PANEL_BG, SILHOUETTE_PALETTE, contrastRatio, getSpeciesArtSpec } from '@/art/DinoArt';
 
 describe('DinoArt species specs', () => {
   it('has an explicit spec for every playable dinosaur', () => {
@@ -55,5 +55,13 @@ describe('DinoArt species specs', () => {
     expect(raptorIds.length).toBeGreaterThan(2);
     const bodies = new Set(raptorIds.map((id) => getSpeciesArtSpec(id).palette.body));
     expect(bodies.size).toBeGreaterThan(1);
+  });
+
+  it('keeps locked silhouettes visible against the Codex panel', () => {
+    for (const [channel, color] of Object.entries(SILHOUETTE_PALETTE)) {
+      expect(contrastRatio(color, CODEX_PANEL_BG), `silhouette ${channel} vs panel`).toBeGreaterThanOrEqual(3);
+    }
+    // The body is the bulk of the shape, so hold it to text-level contrast.
+    expect(contrastRatio(SILHOUETTE_PALETTE.body, CODEX_PANEL_BG)).toBeGreaterThanOrEqual(4.5);
   });
 });

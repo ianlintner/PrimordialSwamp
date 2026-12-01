@@ -1,12 +1,14 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
-import { drawSpecies } from '../art/DinoArt';
+import { CODEX_PANEL_BG, drawSpecies } from '../art/DinoArt';
 import { getCodexPage } from '../utils/CodexPagination';
 import enemiesData from '../data/enemies.json';
 
-const LIST_PANEL = { x: 40, y: 120, width: 420, height: 510 };
-const DETAILS_PANEL = { x: 480, y: 120, width: 760, height: 510 };
+// The ticket reserves y = 130..630 for Codex panels; 500px height lands the
+// bottom edge exactly on 630 while rows and controls stay well clear of it.
+const LIST_PANEL = { x: 40, y: 130, width: 420, height: 500 };
+const DETAILS_PANEL = { x: 480, y: 130, width: 760, height: 500 };
 const PAGE_SIZE = 8;
 const ROW_START_Y = 158;
 const ROW_HEIGHT = 54;
@@ -102,7 +104,7 @@ export class CodexScene extends Phaser.Scene {
 
   private createListPanel(): void {
     const { x, y, width, height } = LIST_PANEL;
-    this.add.rectangle(x, y, width, height, 0x222222)
+    this.add.rectangle(x, y, width, height, CODEX_PANEL_BG)
       .setOrigin(0)
       .setStrokeStyle(2, 0x4a9d5f)
       .setName('panel:codex-list')
@@ -154,7 +156,7 @@ export class CodexScene extends Phaser.Scene {
 
   private createDetailsPanel(): void {
     const { x, y, width, height } = DETAILS_PANEL;
-    this.add.rectangle(x, y, width, height, 0x222222)
+    this.add.rectangle(x, y, width, height, CODEX_PANEL_BG)
       .setOrigin(0)
       .setStrokeStyle(2, 0x4a9d5f)
       .setName('panel:codex-details')
@@ -190,12 +192,21 @@ export class CodexScene extends Phaser.Scene {
       const entry = visible[index];
       row.id = entry?.id ?? '';
       row.unlocked = entry ? this.unlocked.includes(entry.id) : false;
-      row.text.setText(entry ? (row.unlocked ? entry.name : `${entry.name} [LOCKED]`) : '—');
+      // Locked rows must not reveal the species name the details panel hides.
+      row.text.setText(entry ? (row.unlocked ? entry.name : '??? [LOCKED]') : '—');
       row.bg.input!.enabled = Boolean(entry);
       this.refreshRow(index);
     });
 
     this.pageLabel?.setText(`PAGE ${result.page + 1}/${result.pageCount}`);
+    // Visual disabled state at the ends; clicks at the boundary are harmless
+    // no-ops (showPage clamps), so controls stay clickable for e2e.
+    const activeInk = '#9fe0b0';
+    const dimInk = '#63806b';
+    (this.children.getByName('codexPrev') as Phaser.GameObjects.Text | undefined)
+      ?.setColor(result.page > 0 ? activeInk : dimInk);
+    (this.children.getByName('codexNext') as Phaser.GameObjects.Text | undefined)
+      ?.setColor(result.page < result.pageCount - 1 ? activeInk : dimInk);
     if (this.selectedIndex < result.start || this.selectedIndex >= result.end) {
       this.selectEntry(0);
     } else {

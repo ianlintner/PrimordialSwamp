@@ -141,6 +141,39 @@ export function getSpeciesArtSpec(id: string): SpeciesArtSpec {
 }
 
 // ---------------------------------------------------------------------------
+// Locked-entry silhouette ink
+// ---------------------------------------------------------------------------
+
+/** Fill used by the Codex panels; the silhouette inks are tuned against it. */
+export const CODEX_PANEL_BG = 0x222222;
+
+/**
+ * Muted monochrome ink for undisclosed species. Every channel clears 3:1
+ * against CODEX_PANEL_BG and the body clears 4.5:1 (asserted in Vitest), so a
+ * locked silhouette is visible rather than a near-black patch on dark grey.
+ */
+export const SILHOUETTE_PALETTE: SpeciesPalette = {
+  body: 0x6f9379,
+  belly: 0x86a892,
+  accent: 0xa8c4b1,
+  marking: 0x547760
+};
+
+/** WCAG relative-luminance contrast ratio between two 0xRRGGBB colours. */
+export function contrastRatio(a: number, b: number): number {
+  const luminance = (color: number): number => {
+    const channels = [(color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff];
+    const linear = channels.map((channel) => {
+      const value = channel / 255;
+      return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  const [lighter, darker] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+// ---------------------------------------------------------------------------
 // Drawing (base coordinate space: 100 x 100, origin at the creature's centre)
 // ---------------------------------------------------------------------------
 
@@ -156,9 +189,7 @@ const pt = (x: number, y: number): Point => ({ x, y });
 
 function colorOf(i: Ink, kind: ColorKey): number {
   if (!i.silhouette) return i.palette[kind];
-  if (kind === 'accent') return 0x3b6446;
-  if (kind === 'marking') return 0x25472f;
-  return 0x17291d;
+  return SILHOUETTE_PALETTE[kind];
 }
 
 function poly(i: Ink, points: Point[], kind: ColorKey, alpha = 1): void {

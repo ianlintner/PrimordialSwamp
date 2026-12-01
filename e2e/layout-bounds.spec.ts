@@ -315,6 +315,38 @@ test('layout: CodexScene first page keeps locked rows and art inside panels', as
     return scene.children.getByName('codexPageLabel')?.text ?? '';
   });
   expect(label).toBe('PAGE 1/5');
+  const codexView = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CodexScene');
+    const panelBounds = (name: string) => {
+      const b = scene.children.getByName(name)?.getBounds?.();
+      return b ? { top: b.top, bottom: b.bottom } : null;
+    };
+    const rows: string[] = [];
+    const walk = (objects: any[]): void => {
+      for (const obj of objects ?? []) {
+        if (obj?.getData?.('panel') === 'codex-list' && typeof obj?.text === 'string' && obj.text.trim()) {
+          rows.push(obj.text.trim());
+        }
+        if (Array.isArray(obj?.list)) walk(obj.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    return {
+      listPanel: panelBounds('panel:codex-list'),
+      detailsPanel: panelBounds('panel:codex-details'),
+      rows,
+      detailsName: scene.children.getByName('codexNameText')?.text ?? ''
+    };
+  });
+  for (const [name, panel] of Object.entries({ list: codexView.listPanel, details: codexView.detailsPanel })) {
+    expect(panel, `${name} panel bounds`).not.toBeNull();
+    expect(panel!.top, `${name} panel top >= 130`).toBeGreaterThanOrEqual(130);
+    expect(panel!.bottom, `${name} panel bottom <= 630`).toBeLessThanOrEqual(630);
+  }
+  const lockedRows = codexView.rows.filter((text) => text.includes('[LOCKED]'));
+  expect(lockedRows.length, 'locked rows exist').toBeGreaterThan(0);
+  expect(lockedRows.every((text) => text === '??? [LOCKED]'), `locked rows hide names: ${lockedRows.join('|')}`).toBe(true);
+  expect(codexView.detailsName).toBe('UNKNOWN SPECIES');
   await capture(page, 'codex-first-page-locked.png');
 });
 
