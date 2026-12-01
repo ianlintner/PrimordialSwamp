@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import dinosaursData from '@/data/dinosaurs.json';
+import enemiesData from '@/data/enemies.json';
+import { CLADE_FEATURES, getSpeciesArtSpec } from '@/art/DinoArt';
+
+describe('DinoArt species specs', () => {
+  it('has an explicit spec for every playable dinosaur', () => {
+    for (const dino of dinosaursData) {
+      expect(() => getSpeciesArtSpec(dino.id), `missing art spec for ${dino.id}`).not.toThrow();
+    }
+  });
+
+  it('has an explicit spec for every enemy', () => {
+    for (const enemy of enemiesData) {
+      expect(() => getSpeciesArtSpec(enemy.id), `missing art spec for ${enemy.id}`).not.toThrow();
+    }
+  });
+
+  it('throws on an unknown id instead of silently defaulting', () => {
+    expect(() => getSpeciesArtSpec('not-a-species')).toThrow(/not-a-species/);
+  });
+
+  it('assigns the expected clades to named species', () => {
+    expect(getSpeciesArtSpec('ankylosaurus').clade).toBe('ankylosaur');
+    expect(getSpeciesArtSpec('megalodon').clade).toBe('shark');
+    expect(getSpeciesArtSpec('meganeuropsis').clade).toBe('arthropod');
+    expect(getSpeciesArtSpec('spinosaurus').clade).toBe('spinosaurid');
+    expect(getSpeciesArtSpec('tyrannosaurus_boss').clade).toBe('giantTheropod');
+    expect(getSpeciesArtSpec('archelon').clade).toBe('turtle');
+    expect(getSpeciesArtSpec('terror_bird').clade).toBe('terrorBird');
+  });
+
+  it('gives distinct clades distinct feature sets', () => {
+    const sets = Object.values(CLADE_FEATURES).map((features) => [...features].sort().join('|'));
+    expect(new Set(sets).size).toBe(sets.length);
+  });
+
+  it('gives every species a non-empty feature set with a palette', () => {
+    for (const id of [...dinosaursData, ...enemiesData].map((entry) => entry.id)) {
+      const spec = getSpeciesArtSpec(id);
+      expect(spec.features.length, `${id} features`).toBeGreaterThan(0);
+      expect(new Set(spec.features).size, `${id} unique features`).toBe(spec.features.length);
+      for (const channel of Object.values(spec.palette)) {
+        expect(channel, `${id} palette channel`).toBeGreaterThanOrEqual(0);
+        expect(channel, `${id} palette channel`).toBeLessThanOrEqual(0xffffff);
+      }
+    }
+  });
+
+  it('varies palette within a clade so species are not identical', () => {
+    const raptorIds = dinosaursData
+      .concat(enemiesData)
+      .filter((entry) => getSpeciesArtSpec(entry.id).clade === 'raptor')
+      .map((entry) => entry.id);
+    expect(raptorIds.length).toBeGreaterThan(2);
+    const bodies = new Set(raptorIds.map((id) => getSpeciesArtSpec(id).palette.body));
+    expect(bodies.size).toBeGreaterThan(1);
+  });
+});
