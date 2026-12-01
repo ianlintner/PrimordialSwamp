@@ -91,6 +91,39 @@ async function touchTargets(page: Page): Promise<TouchTarget[]> {
   });
 }
 
+/** Gaps between the FIT canvas and each viewport edge, in CSS px. */
+async function canvasGaps(
+  page: Page
+): Promise<{ left: number; right: number; top: number; bottom: number }> {
+  return page.evaluate(() => {
+    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
+    if (!canvas) throw new Error('canvas unavailable');
+    const rect = canvas.getBoundingClientRect();
+    return {
+      left: rect.left,
+      right: window.innerWidth - rect.right,
+      top: rect.top,
+      bottom: window.innerHeight - rect.bottom
+    };
+  });
+}
+
+/**
+ * The canvas must be centred in exactly one place. Centring in both CSS (flex)
+ * and Phaser (CENTER_BOTH margins) offsets it and leaves asymmetric gaps.
+ */
+async function expectCanvasCentred(page: Page, where: string): Promise<void> {
+  const g = await canvasGaps(page);
+  expect(
+    Math.abs(g.left - g.right),
+    `${where}: canvas horizontally centred (left=${g.left.toFixed(1)}, right=${g.right.toFixed(1)})`
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(g.top - g.bottom),
+    `${where}: canvas vertically centred (top=${g.top.toFixed(1)}, bottom=${g.bottom.toFixed(1)})`
+  ).toBeLessThanOrEqual(1);
+}
+
 /** Primary actions only: decorative hit areas (e.g. the how-to backdrop) are not touch targets. */
 const PRIMARY = /START|CODEX|SETTINGS|BACK|ATTACK|DEFEND|ABILITY|FLEE|CONTINUE|REMOVE|TRAIN|STUDY|REST|node|^0-|^1-/i;
 
@@ -138,6 +171,7 @@ test('portrait prompt is crisp, dismissible, remembered and never blocks taps [p
   }, ROTATE_OVERLAY);
   expect(hitTest.tag, 'dismissed overlay does not intercept the canvas').toBe('CANVAS');
   expect(hitTest.overlayVisible).toBe('none');
+  await expectCanvasCentred(page, 'portrait');
 
   await page.reload();
   await waitForScene(page, 'MenuScene');
@@ -190,6 +224,7 @@ test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', asyn
   expect(geometry.top + geometry.canvasHeight, 'canvas is not cut off on the bottom').toBeLessThanOrEqual(geometry.viewportHeight + 1);
   expect(geometry.scrollWidth, 'no horizontal page scroll').toBeLessThanOrEqual(geometry.viewportWidth + 1);
   expect(geometry.scrollHeight, 'no vertical page scroll').toBeLessThanOrEqual(geometry.viewportHeight + 1);
+  await expectCanvasCentred(page, 'landscape');
 
   expect(await expectPrimaryTouchTargets(page, 'landscape Menu')).toBeGreaterThan(0);
   expect(formatOffenders(await layoutOffenders(page, ['MenuScene'])), 'Menu buttons inside canvas').toBe('');

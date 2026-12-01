@@ -66,7 +66,10 @@ const config: Phaser.Types.Core.GameConfig = {
   backgroundColor: '#1a1a1a',
   scale: {
     mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH
+    // #game-container already centres the canvas with CSS flex so safe-area
+    // insets and 100dvh are respected. CENTER_BOTH would add canvas margins on
+    // top of that and shift it off-centre (double centring).
+    autoCenter: Phaser.Scale.NO_CENTER
   },
   pixelArt: true,
   physics: {
