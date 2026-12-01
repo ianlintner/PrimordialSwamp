@@ -20,10 +20,13 @@
  * Offenders are reported by scene, type, name and text with per-edge pixels.
  *
  * Scenes still to be added by their owning tickets:
- *   MapScene -> PS-LOOK 2/5, CodexScene -> PS-LOOK 3/5, CombatScene -> PS-LOOK 4/5.
+ *   CodexScene -> PS-LOOK 3/5, CombatScene -> PS-LOOK 4/5.
+ * MapScene was added by PS-LOOK 2/5 (fresh run, mid-run traits, edge depths).
  */
 import { expect, test, type Page } from '@playwright/test';
 import {
+  assertTextInsidePanel,
+  capture,
   clickWhere,
   dismissHowTo,
   formatOffenders,
@@ -54,6 +57,142 @@ async function openCharacterSelect(page: Page): Promise<void> {
   await waitForScene(page, 'CharacterSelectScene');
   await page.waitForTimeout(1500);
 }
+
+async function openMap(page: Page): Promise<void> {
+  await openCharacterSelect(page);
+  await clickWhere(page, 'a dinosaur card', (c) =>
+    c.scene === 'CharacterSelectScene' && c.name.startsWith('panel:card-')
+  );
+  await clickWhere(page, 'START RUN', (c) =>
+    c.scene === 'CharacterSelectScene' && c.label === 'START RUN'
+  );
+  await dismissHowTo(page);
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(700);
+}
+
+/** Load a saved run with a long trait list without playing eight fights. */
+async function openMapWithTraits(page: Page, traitIds: string[]): Promise<void> {
+  await openMap(page);
+  await page.evaluate((ids) => {
+    const key = 'primordial_swamp_save_v1';
+    const raw = localStorage.getItem(key);
+    if (!raw) throw new Error('no saved run to extend');
+    const save = JSON.parse(raw);
+    const run = save.currentRun;
+    run.traits = ids;
+    run.depth = 3;
+    run.fossilsCollected = 27;
+    const first = run.mapNodes[0]?.[0];
+    if (first) {
+      run.currentNodeId = first.id;
+      run.nodesVisited = [first.id];
+    }
+    localStorage.setItem(key, JSON.stringify(save));
+  }, traitIds);
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await clickWhere(page, 'CONTINUE RUN', (c) =>
+    c.scene === 'MenuScene' && c.label === 'CONTINUE RUN'
+  );
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(700);
+}
+
+test('layout: MapScene keeps the sidebar, nodes and hint inside the canvas', async ({ page }) => {
+  await openMap(page);
+  const nodes = (await gameSnapshot(page)).clickables.filter(
+    (c) => c.scene === 'MapScene' && /^\d-\d$/.test(c.parentName)
+  );
+  expect(nodes.length, 'interactive map nodes').toBeGreaterThan(0);
+  await expectNoOffenders(page, ['MapScene']);
+});
+
+test('layout: MapScene sidebar sections contain their own text', async ({ page }) => {
+  await openMap(page);
+  await expectNoOffenders(page, ['MapScene']);
+  await assertTextInsidePanel(page, 'MapScene', 'statusPanel', [
+    'statusHeaderText',
+    'dinoNameText',
+    'hpText',
+    'staText',
+    'depthText',
+    'fossilText'
+  ]);
+  await assertTextInsidePanel(page, 'MapScene', 'legendPanel', [
+    'legendHeaderText',
+    'legendBossText',
+    'mapHintText'
+  ]);
+  await assertTextInsidePanel(page, 'MapScene', 'traitsPanel', [
+    'traitsHeaderText',
+    'traitsHudText'
+  ]);
+});
+
+test('layout: MapScene truncates a long trait list inside its panel', async ({ page }) => {
+  const ids = [
+    'thick_hide', 'sharp_claws', 'endurance', 'vitality', 'swift_reflexes',
+    'camouflage', 'herbivore', 'regeneration', 'ambush', 'survival_instinct'
+  ];
+  await openMapWithTraits(page, ids);
+  await capture(page, 'after-map-traits-1280.png');
+  const hud = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MapScene');
+    const collect = (list: any[]): any => {
+      for (const o of list) {
+        if (o?.name === 'traitsHudText') return o;
+        if (Array.isArray(o?.list)) {
+          const found = collect(o.list);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    const text = collect(scene?.children?.list ?? []);
+    return { text: text?.text ?? '', bounds: text?.getBounds?.()?.toJSON?.() ?? null };
+  });
+  expect(hud.text).toContain('+');
+  expect(hud.text).toContain('more');
+  expect(hud.text.split('\n').length).toBeLessThanOrEqual(5);
+  await expectNoOffenders(page, ['MapScene']);
+  await assertTextInsidePanel(page, 'MapScene', 'traitsPanel', [
+    'traitsHeaderText',
+    'traitsHudText'
+  ]);
+});
+
+test('layout: MapScene connection graphics render between background and nodes', async ({ page }) => {
+  await openMap(page);
+  const layering = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MapScene');
+    const result = { background: -1, connections: -1, highlight: -1, nodes: -1, pathCommands: 0, highlightCommands: 0 };
+    const walk = (list: any[]): void => {
+      for (const o of list) {
+        if (o?.name === 'mapBackground') result.background = o.depth;
+        if (o?.name === 'connectionGraphics') {
+          result.connections = o.depth;
+          result.pathCommands = o.commandBuffer?.length ?? 0;
+        }
+        if (o?.name === 'reachableEdges') {
+          result.highlight = o.depth;
+          result.highlightCommands = o.commandBuffer?.length ?? 0;
+        }
+        if (/^\d-\d$/.test(String(o?.name ?? ''))) result.nodes = o.depth;
+        if (Array.isArray(o?.list)) walk(o.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    return result;
+  });
+  expect(layering.background, 'background depth').toBe(0);
+  expect(layering.connections, 'connection graphics depth').toBe(1);
+  expect(layering.highlight, 'reachable edge graphics depth').toBe(1);
+  expect(layering.nodes, 'node container depth').toBe(2);
+  expect(layering.pathCommands, 'paths are drawn').toBeGreaterThan(0);
+  expect(layering.highlightCommands, 'reachable paths are drawn').toBeGreaterThan(0);
+});
 
 test('layout: MenuScene stays inside the canvas', async ({ page }) => {
   await openMenu(page);
