@@ -61,6 +61,14 @@ async function startSeededRun(page: Page): Promise<void> {
   await page.waitForTimeout(700);
 }
 
+/** Rest sites need a choice; these traversal tests take the free rest. */
+async function resolveRest(page: Page): Promise<void> {
+  if (!(await gameSnapshot(page)).scenes.includes('RestScene')) return;
+  await page.waitForTimeout(300);
+  await clickWhere(page, 'REST', (c) => c.scene === 'RestScene' && c.name === 'rest_rest');
+  await waitForScene(page, 'MapScene', 20_000);
+}
+
 /** Clear one node through real canvas clicks (only enemy HP is shortened). */
 async function clearOneNode(page: Page, column: number): Promise<void> {
   await waitForScene(page, 'MapScene');
@@ -70,6 +78,7 @@ async function clearOneNode(page: Page, column: number): Promise<void> {
     candidate.scene === 'MapScene' && candidate.parentName.startsWith(`${column}-`)
   );
   await page.waitForTimeout(500);
+  await resolveRest(page);
 
   const scenes = (await gameSnapshot(page)).scenes;
   if (!scenes.includes('CombatScene')) return;
@@ -97,6 +106,7 @@ async function enterCombat(page: Page): Promise<void> {
       candidate.scene === 'MapScene' && candidate.parentName.startsWith(`${column}-`)
     );
     await page.waitForTimeout(500);
+    await resolveRest(page);
     if ((await gameSnapshot(page)).scenes.includes('CombatScene')) return;
   }
   throw new Error('could not reach a combat encounter');

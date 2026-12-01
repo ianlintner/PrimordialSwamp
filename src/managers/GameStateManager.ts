@@ -203,6 +203,43 @@ export class GameStateManager {
     }
   }
 
+  /** Spendable fossils = lifetime collected minus lifetime spent. */
+  public getFossilBalance(): number {
+    const run = this.state.currentRun;
+    return run ? run.fossilsCollected - (run.fossilsSpent ?? 0) : 0;
+  }
+
+  /** Refuse the whole purchase when the balance cannot cover it. */
+  public spendFossils(amount: number): boolean {
+    const run = this.state.currentRun;
+    if (!run || !Number.isFinite(amount) || amount <= 0) return false;
+    if (this.getFossilBalance() < amount) return false;
+
+    run.fossilsSpent = (run.fossilsSpent ?? 0) + amount;
+    this.saveState();
+    return true;
+  }
+
+  /** Permanent stamina growth for the current run; old saves default to zero. */
+  public addMaxStaminaBonus(bonus: number): void {
+    const run = this.state.currentRun;
+    if (!run) return;
+    run.maxStaminaBonus = (run.maxStaminaBonus ?? 0) + bonus;
+    this.saveState();
+  }
+
+  /** Keep an unchosen rest site open across reloads. */
+  public setPendingRestNode(nodeId: string): void {
+    const run = this.state.currentRun;
+    if (!run) return;
+    run.pendingRestNodeId = nodeId;
+    this.saveState();
+  }
+
+  public getPendingRestNode(): string | undefined {
+    return this.state.currentRun?.pendingRestNodeId;
+  }
+
   public addTrait(traitId: string): void {
     if (this.state.currentRun) {
       if (!this.state.currentRun.traits.includes(traitId)) {
@@ -263,17 +300,7 @@ export class GameStateManager {
     this.saveState();
   }
 
-  /**
-   * Commit a combat / elite / boss node once its fight is actually won.
-   *
-   * MapScene deliberately does NOT call visitNode when it starts a fight:
-   * doing so persisted the node as visited (and unlocked the next column)
-   * before the outcome was known, so reloading mid-fight skipped the fight
-   * entirely — and on the boss node, CONTINUE RUN handed out a free victory.
-   * This method performs the deferred visit and the map unlock together, then
-   * saves once so the two can never disagree after a reload.
-   */
-  public completeCombatNode(nodeId: string): void {
+  private commitNode(nodeId: string): void {
     const run = this.state.currentRun;
     if (!run) return;
 
@@ -295,6 +322,30 @@ export class GameStateManager {
       break;
     }
 
+    this.saveState();
+  }
+
+  /**
+   * Commit a combat / elite / boss node once its fight is actually won.
+   *
+   * MapScene deliberately does NOT call visitNode when it starts a fight:
+   * doing so persisted the node as visited (and unlocked the next column)
+   * before the outcome was known, so reloading mid-fight skipped the fight
+   * entirely — and on the boss node, CONTINUE RUN handed out a free victory.
+   * This method performs the deferred visit and the map unlock together, then
+   * saves once so the two can never disagree after a reload.
+   */
+  public completeCombatNode(nodeId: string): void {
+    this.commitNode(nodeId);
+    this.saveState();
+  }
+
+  /** A rest node is committed the same way, but only after its one choice. */
+  public completeRestNode(nodeId: string): void {
+    const run = this.state.currentRun;
+    if (!run) return;
+    this.commitNode(nodeId);
+    if (run.pendingRestNodeId === nodeId) run.pendingRestNodeId = undefined;
     this.saveState();
   }
 

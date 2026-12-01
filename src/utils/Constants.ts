@@ -241,6 +241,13 @@ export function hexToColorString(hexColor: number): string {
   return `#${hexColor.toString(16).padStart(6, '0')}`;
 }
 
+export const REST_SITE = {
+  REST_HEAL_FRACTION: 0.3,
+  TRAIN_COST: 15,
+  TRAIN_STAMINA_BONUS: 10,
+  STUDY_COST: 20
+} as const;
+
 export const SCENE_KEYS = {
   BOOT: 'BootScene',
   MENU: 'MenuScene',
@@ -249,6 +256,7 @@ export const SCENE_KEYS = {
   COMBAT: 'CombatScene',
   ENCOUNTER: 'EncounterScene',
   REWARDS: 'RewardsScene',
+  REST: 'RestScene',
   CODEX: 'CodexScene',
   GAME_OVER: 'GameOverScene',
   VICTORY: 'VictoryScene',

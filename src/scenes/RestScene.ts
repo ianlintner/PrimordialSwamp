@@ -1,0 +1,223 @@
+import Phaser from 'phaser';
+import { GAME_CONFIG, REST_SITE, SCENE_KEYS, TYPOGRAPHY } from '../utils/Constants';
+import { DinosaurType } from '../types/Dinosaur.types';
+import { GameStateManager } from '../managers/GameStateManager';
+import { getRunMaxStats } from '../utils/RunStats';
+import { rollTraitOffer } from '../systems/TraitOffers';
+import { createTraitOfferUI } from '../utils/TraitOfferUI';
+
+interface RestSceneData {
+  dinosaur: DinosaurType;
+  nodeId?: string;
+}
+
+/**
+ * A rest site is a real trade-off: one free recovery, or fossils converted
+ * into a permanent stamina bonus or a seeded trait offer. The node is only
+ * committed after the choice, so a reload reopens the panel.
+ */
+export class RestScene extends Phaser.Scene {
+  private sceneData!: RestSceneData;
+  private nodeId = '';
+  private optionObjects: Phaser.GameObjects.GameObject[] = [];
+  private resolving = false;
+  private chosenTraitId?: string;
+
+  constructor() {
+    super({ key: SCENE_KEYS.REST });
+  }
+
+  init(data: RestSceneData): void {
+    this.sceneData = data;
+    this.nodeId = '';
+    this.optionObjects = [];
+    this.resolving = false;
+    this.chosenTraitId = undefined;
+  }
+
+  create(): void {
+    const { WIDTH, HEIGHT } = GAME_CONFIG;
+    const manager = GameStateManager.getInstance();
+    const run = manager.getCurrentRun();
+    const pending = manager.getPendingRestNode();
+
+    if (!run || !pending || (this.sceneData.nodeId && this.sceneData.nodeId !== pending)) {
+      this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.sceneData.dinosaur });
+      return;
+    }
+
+    this.nodeId = pending;
+    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x14231f);
+    this.add.text(WIDTH / 2, 70, '🔥 REST SITE — CHOOSE ONE', {
+      fontFamily: TYPOGRAPHY.FONT_FAMILY,
+      fontSize: TYPOGRAPHY.SIZE_3XL,
+      color: '#ffd43b',
+      fontStyle: 'bold'
+    }).setOrigin(0.5);
+
+    const balance = manager.getFossilBalance();
+    this.add.text(WIDTH / 2, 120, `🦴 FOSSILS: ${balance}    (one choice per site)`, {
+      fontFamily: TYPOGRAPHY.FONT_FAMILY,
+      fontSize: TYPOGRAPHY.SIZE_MD,
+      color: '#cccccc'
+    }).setOrigin(0.5).setName('restFossilBalance');
+
+    const maxStats = getRunMaxStats(run);
+    const heal = Math.min(maxStats.maxHp, Math.ceil(maxStats.maxHp * REST_SITE.REST_HEAL_FRACTION));
+
+    const canStudy = balance >= REST_SITE.STUDY_COST && rollTraitOffer(run, `${this.nodeId}:rest`).length > 0;
+
+    this.addOption('rest_rest', 232, 'REST — FREE',
+      `Heal ${heal} HP and refill stamina. No fossils spent.`, 'FREE', true,
+      () => this.rest());
+    this.addOption('rest_train', 372, `TRAIN — ${REST_SITE.TRAIN_COST} FOSSILS`,
+      `+${REST_SITE.TRAIN_STAMINA_BONUS} max stamina for the rest of the run (and +${REST_SITE.TRAIN_STAMINA_BONUS} now).`,
+      balance >= REST_SITE.TRAIN_COST ? 'AVAILABLE' : `NEED ${REST_SITE.TRAIN_COST} FOSSILS`,
+      balance >= REST_SITE.TRAIN_COST, () => this.train());
+    this.addOption('rest_study', 512, `STUDY FOSSILS — ${REST_SITE.STUDY_COST} FOSSILS`,
+      'Reveal a seeded 1-of-3 trait offer. Picking a trait is optional.',
+      canStudy ? 'AVAILABLE' : `NEED ${REST_SITE.STUDY_COST} FOSSILS`,
+      canStudy, () => this.study());
+
+    this.add.text(WIDTH / 2, HEIGHT - 42, 'A reload on this screen returns here — the site is not visited until you choose.', {
+      fontFamily: TYPOGRAPHY.FONT_FAMILY,
+      fontSize: TYPOGRAPHY.SIZE_XS,
+      color: '#888888'
+    }).setOrigin(0.5);
+  }
+
+  private addOption(
+    name: string,
+    y: number,
+    title: string,
+    detail: string,
+    price: string,
+    enabled: boolean,
+    onClick: () => void
+  ): void {
+    const { WIDTH } = GAME_CONFIG;
+    const bg = this.add.rectangle(WIDTH / 2, y, 940, 118, enabled ? 0x253c34 : 0x222222, 0.98)
+      .setStrokeStyle(2, enabled ? 0x6ab87a : 0x444444)
+      .setName(name);
+    const heading = this.add.text(WIDTH / 2 - 440, y - 34, title, {
+      fontFamily: TYPOGRAPHY.FONT_FAMILY,
+      fontSize: TYPOGRAPHY.SIZE_LG,
+      color: enabled ? '#ffffff' : '#888888',
+      fontStyle: 'bold'
+    }).setOrigin(0, 0.5);
+    const description = this.add.text(WIDTH / 2 - 440, y + 4, detail, {
+      fontFamily: TYPOGRAPHY.FONT_FAMILY,
+      fontSize: TYPOGRAPHY.SIZE_SM,
+      color: enabled ? '#cccccc' : '#777777'
+    }).setOrigin(0, 0.5);
+    const priceText = this.add.text(WIDTH / 2 + 440, y, price, {
+      fontFamily: TYPOGRAPHY.FONT_FAMILY,
+      fontSize: TYPOGRAPHY.SIZE_MD,
+      color: enabled ? '#ffd43b' : '#d94a3d',
+      fontStyle: 'bold'
+    }).setOrigin(1, 0.5);
+
+    this.optionObjects.push(bg, heading, description, priceText);
+
+    if (!enabled) {
+      bg.setAlpha(0.45);
+      return;
+    }
+
+    bg.setInteractive({ useHandCursor: true });
+    bg.on('pointerover', () => bg.setFillStyle(0x35574a));
+    bg.on('pointerout', () => bg.setFillStyle(0x253c34));
+    bg.on('pointerdown', onClick);
+  }
+
+  private clearOptions(): void {
+    for (const object of this.optionObjects) object.destroy();
+    this.optionObjects = [];
+  }
+
+  private rest(): void {
+    if (this.resolving) return;
+    this.resolving = true;
+
+    const manager = GameStateManager.getInstance();
+    const run = manager.getCurrentRun();
+    if (!run) return;
+
+    const maxStats = getRunMaxStats(run);
+    const healed = Math.min(maxStats.maxHp, run.health + Math.ceil(maxStats.maxHp * REST_SITE.REST_HEAL_FRACTION));
+    manager.updatePlayerStats(healed, maxStats.maxStamina);
+    this.finish();
+  }
+
+  private train(): void {
+    if (this.resolving) return;
+    this.resolving = true;
+
+    const manager = GameStateManager.getInstance();
+    if (!manager.spendFossils(REST_SITE.TRAIN_COST)) {
+      this.resolving = false;
+      return;
+    }
+
+    manager.addMaxStaminaBonus(REST_SITE.TRAIN_STAMINA_BONUS);
+    const run = manager.getCurrentRun();
+    if (run) {
+      const maxStats = getRunMaxStats(run);
+      manager.updatePlayerStats(
+        run.health,
+        Math.min(maxStats.maxStamina, run.stamina + REST_SITE.TRAIN_STAMINA_BONUS)
+      );
+    }
+    this.finish();
+  }
+
+  private study(): void {
+    if (this.resolving) return;
+    this.resolving = true;
+
+    const run = GameStateManager.getInstance().getCurrentRun();
+    if (!run) return;
+
+    this.clearOptions();
+    const { WIDTH, HEIGHT } = GAME_CONFIG;
+    this.add.text(WIDTH / 2, 70, '🔥 STUDY FOSSILS', {
+      fontFamily: TYPOGRAPHY.FONT_FAMILY,
+      fontSize: TYPOGRAPHY.SIZE_3XL,
+      color: '#ffd43b',
+      fontStyle: 'bold'
+    }).setOrigin(0.5);
+
+    // Nothing is charged or granted until CONTINUE: reloading on the offer
+    // simply reopens the choice panel with the balance untouched.
+    createTraitOfferUI(this, run, `${this.nodeId}:rest`, {
+      headerY: 170,
+      cardY: 380,
+      headerText: 'CHOOSE ONE TRAIT',
+      deferCommit: true,
+      onChoose: (id) => {
+        this.chosenTraitId = id;
+        continueBtn.setAlpha(1).setInteractive({ useHandCursor: true });
+      }
+    });
+
+    const continueBtn = this.add.text(WIDTH / 2, HEIGHT - 70, '▶ CONTINUE', {
+      fontFamily: TYPOGRAPHY.FONT_FAMILY,
+      fontSize: TYPOGRAPHY.SIZE_XL,
+      color: '#4a9d5f',
+      backgroundColor: '#2a2a2a',
+      padding: { x: 30, y: 10 }
+    }).setOrigin(0.5).setAlpha(0.45).setName('rest_continue');
+    continueBtn.on('pointerdown', () => this.finish());
+  }
+
+  private finish(): void {
+    const manager = GameStateManager.getInstance();
+    if (this.chosenTraitId) {
+      // The offer is a purchase: charge and grant exactly once, at commit.
+      if (!manager.spendFossils(REST_SITE.STUDY_COST)) return;
+      manager.addTrait(this.chosenTraitId);
+    }
+    manager.completeRestNode(this.nodeId);
+    this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.sceneData.dinosaur });
+  }
+}
