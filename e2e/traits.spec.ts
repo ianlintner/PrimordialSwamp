@@ -85,22 +85,31 @@ test('trait offer: win a fight, pick a trait, see it on the map and in the next 
     traitName.toLowerCase().replace(/[^a-z]/g, '')
   );
 
-  // Next combat: try the column-1 nodes until one opens a fight.
-  const column = await (async () => {
-    const snap = await gameSnapshot(page);
-    return snap.clickables.filter((c) => c.scene === 'MapScene' && /^1-/.test(c.parentName));
-  })();
-  expect(column.length).toBeGreaterThan(0);
+  // Next combat: map node types are not seeded, so column 1 can contain no
+  // fight. Walk available nodes (non-combat nodes stay on the map) until a
+  // combat/elite node opens a fight, then check the carried traits.
   let inCombat = false;
-  for (const node of column) {
-    await clickWhere(page, `node ${node.parentName}`, (c) => c.scene === 'MapScene' && c.parentName === node.parentName);
-    await page.waitForTimeout(700);
-    if ((await gameSnapshot(page)).scenes.includes('CombatScene')) {
+  for (let step = 0; step < 12 && !inCombat; step++) {
+    const node = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('MapScene');
+      const nextColumn = (scene.currentColumn ?? 0) + 1;
+      const available = (scene.nodes[nextColumn] ?? []).filter((n: any) => n.available);
+      const fight = available.find((n: any) => n.type === 'combat' || n.type === 'elite');
+      const pick = fight ?? available[0];
+      return pick ? { id: pick.id, type: pick.type } : null;
+    });
+    if (!node) break;
+
+    await clickWhere(page, `node ${node.id}`, (c) => c.scene === 'MapScene' && c.parentName === node.id);
+    if (node.type === 'combat' || node.type === 'elite') {
+      await waitForScene(page, 'CombatScene', 15_000);
       inCombat = true;
-      break;
+    } else {
+      await page.waitForTimeout(800);
+      if ((await gameSnapshot(page)).scenes.includes('CombatScene')) inCombat = true;
     }
   }
-  expect(inCombat, 'a column-1 node should open a combat').toBe(true);
+  expect(inCombat, 'a reachable combat node should open a fight').toBe(true);
 
   const combatTraits = await page.evaluate(
     () => (window as any).__psGame.scene.getScene('CombatScene').player.traits as string[]
