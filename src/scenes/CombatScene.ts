@@ -13,7 +13,17 @@ import { buildVictorySummary, depthFromNodeId } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
 import { getRunMaxStats } from '../utils/RunStats';
 import { SeededRandom } from '../utils/SeededRandom';
-import { createCombatRng, pickCombatEnemy, rollDamage } from '../utils/CombatRandom';
+import { createCombatRng, pickCombatEnemy } from '../utils/CombatRandom';
+import {
+  abilityDamage,
+  chooseIntent,
+  defendedDefense,
+  formatIntentLabel,
+  HEAVY_MULTIPLIER,
+  restHeal,
+  rollDamage,
+  type EnemyIntent,
+} from '../systems/CombatRules';
 
 interface Combatant {
   id?: string;
@@ -49,10 +59,23 @@ export class CombatScene extends Phaser.Scene {
   /** Shared by buttons and hotkeys so neither can act during the enemy turn. */
   private playerCanAct: boolean = true;
   /**
-   * One-shot E2E seam: makes the next enemy turn attack instead of rolling the
-   * unseeded DEFEND chance. Defaults to false, so gameplay is unchanged.
+   * One-shot E2E seam: the next enemy action is a telegraphed attack. Setting
+   * it also rewrites the visible label, so the telegraph never lies.
    */
-  public forceNextEnemyAttack: boolean = false;
+  private _forceNextEnemyAttack: boolean = false;
+  public get forceNextEnemyAttack(): boolean {
+    return this._forceNextEnemyAttack;
+  }
+  public set forceNextEnemyAttack(value: boolean) {
+    this._forceNextEnemyAttack = value;
+    if (value) {
+      this.intent = 'attack';
+      this.updateIntentText();
+    }
+  }
+  /** The action currently shown above the enemy, executed verbatim next turn. */
+  private intent: EnemyIntent = 'attack';
+  private enemyIntentText?: Phaser.GameObjects.Text;
   private actionCallbacks: Record<string, () => void> = {};
 
   constructor() {
@@ -65,6 +88,8 @@ export class CombatScene extends Phaser.Scene {
     this.nodeType = data.nodeType || NodeType.COMBAT;
     this.nodeId = data.nodeId;
     this.forceNextEnemyAttack = false;
+    this.intent = 'attack';
+    this.enemyIntentText = undefined;
 
     const run = GameStateManager.getInstance().getCurrentRun();
     this.rng = createCombatRng(run?.seed ?? 'offline', this.nodeId ?? 'no-node');
@@ -156,7 +181,14 @@ export class CombatScene extends Phaser.Scene {
       this.enemy,
       false
     );
-    
+
+    // Telegraph the first action before the player commits to a move.
+    this.intent = chooseIntent(
+      { hp: this.enemy.hp, maxHp: this.enemy.maxHp, previousIntent: null },
+      this.rng
+    );
+    this.createEnemyIntentText(HEIGHT);
+
     // VS separator with style
     this.createVsSeparator(WIDTH, HEIGHT);
     
@@ -224,6 +256,38 @@ export class CombatScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
     }).setOrigin(0.5);
+  }
+
+  /** Fixed above the enemy silhouette: the exact move it will use next. */
+  private createEnemyIntentText(height: number): void {
+    this.enemyIntentText = this.add.text(
+      GAME_CONFIG.WIDTH - 250,
+      height / 2 - 132,
+      'INTENT:',
+      {
+        fontSize: '19px',
+        color: '#ffffff',
+        fontFamily: 'Courier New, monospace',
+        fontStyle: 'bold',
+        backgroundColor: '#111811',
+        padding: { x: 8, y: 4 }
+      }
+    ).setOrigin(0.5).setName('enemyIntentText').setDepth(8);
+    this.updateIntentText();
+  }
+
+  private updateIntentText(): void {
+    if (!this.enemyIntentText || !this.enemy || !this.player) return;
+    this.enemyIntentText.setText(
+      formatIntentLabel(this.intent, this.enemy.attack, this.player.defense, this.playerDefending)
+    );
+    const threatColors: Record<EnemyIntent, string> = {
+      attack: '#ffb453',
+      heavy: '#ff4d4d',
+      defend: '#5fa8ff',
+      rest: '#73d99a'
+    };
+    this.enemyIntentText.setColor(threatColors[this.intent]);
   }
 
   private createVsSeparator(width: number, height: number): void {
@@ -817,8 +881,8 @@ export class CombatScene extends Phaser.Scene {
 
     this.playAttackAnimation('player');
     
-    // Calculate damage: Attack * (100 / (100 + Defense))
-    const defense = this.enemyDefending ? this.enemy.defense * 1.5 : this.enemy.defense;
+    // Calculate damage through the shared rules (no inline formula here).
+    const defense = this.enemyDefending ? defendedDefense(this.enemy.defense) : this.enemy.defense;
     
     // Apply trait modifiers
     let attackValue = this.player.attack;
@@ -893,11 +957,9 @@ export class CombatScene extends Phaser.Scene {
     }
     this.playerCanAct = false;
 
-    // Ability does 1.5x damage and ignores some defense
-    const defense = this.enemyDefending ? this.enemy.defense * 1.5 : this.enemy.defense;
-    const damageMultiplier = 100 / (100 + (defense * 0.5)); // Ignores 50% defense
-    const baseDamage = this.player.attack * 1.5;
-    const damage = Math.max(1, Math.floor(baseDamage * damageMultiplier));
+    // Ability: 1.5x attack through half defense, via the shared pure rules.
+    const defense = this.enemyDefending ? defendedDefense(this.enemy.defense) : this.enemy.defense;
+    const damage = abilityDamage(this.player.attack, defense);
     
     this.playAttackAnimation('player');
     
@@ -997,43 +1059,34 @@ export class CombatScene extends Phaser.Scene {
         return;
       }
 
-      // Enemy logic: Attack or Defend (simple AI)
-      let action = 'attack';
-      
-      // E2E seam: consume the one-shot flag before any seeded DEFEND roll, so a
-      // test can rely on the enemy attacking after a real button click.
-      if (this.forceNextEnemyAttack) {
-        this.forceNextEnemyAttack = false;
-      }
-      // If low health, higher chance to defend
-      else if (this.enemy.hp < this.enemy.maxHp * 0.3 && this.rng.chance(0.5)) {
-        action = 'defend';
-      }
-      // If player is stunned, always attack
-      else if (this.player.statusEffects.some(e => e.type === StatusEffectType.STUNNED)) {
-        action = 'attack';
-      }
-      // Random chance
-      else if (this.rng.chance(0.2)) {
-        action = 'defend';
-      }
-      
-      if (action === 'defend') {
+      // Execute exactly the move shown above the enemy. The E2E seam rewrites
+      // the label when set, so `this.intent` is already 'attack' in that case.
+      const executedIntent = this.intent;
+      this._forceNextEnemyAttack = false;
+
+      if (executedIntent === 'defend') {
         this.enemyDefending = true;
         this.addLog(`${this.enemy.name} braces for impact!`);
       } else {
         this.enemyDefending = false;
-        
-        this.playAttackAnimation('enemy');
-        
-        // Calculate damage
-        const defense = this.playerDefending ? this.player.defense * 1.5 : this.player.defense;
-        const baseDamage = this.enemy.attack;
-        const damage = rollDamage(this.rng, baseDamage, defense);
-        
-        this.player.hp = Math.max(0, this.player.hp - damage);
-        this.addLog(`${this.enemy.name} attacks for ${damage} damage!`);
-        this.playHitEffect('player');
+        if (executedIntent === 'rest') {
+          const healed = restHeal(this.enemy.hp, this.enemy.maxHp) - this.enemy.hp;
+          this.enemy.hp += healed;
+          this.addLog(`${this.enemy.name} rests and recovers ${healed} HP!`);
+        } else {
+          this.playAttackAnimation('enemy');
+
+          const defense = this.playerDefending ? defendedDefense(this.player.defense) : this.player.defense;
+          const baseDamage = executedIntent === 'heavy'
+            ? this.enemy.attack * HEAVY_MULTIPLIER
+            : this.enemy.attack;
+          const damage = rollDamage(this.rng, baseDamage, defense);
+
+          this.player.hp = Math.max(0, this.player.hp - damage);
+          const verb = executedIntent === 'heavy' ? 'unleashes a heavy attack' : 'attacks';
+          this.addLog(`${this.enemy.name} ${verb} for ${damage} damage!`);
+          this.playHitEffect('player');
+        }
       }
       
       // Reset player defending status for next turn
@@ -1044,6 +1097,12 @@ export class CombatScene extends Phaser.Scene {
       if (this.player.hp <= 0) {
         this.defeat();
       } else {
+        // Immediately telegraph the next move from the action just executed.
+        this.intent = chooseIntent(
+          { hp: this.enemy.hp, maxHp: this.enemy.maxHp, previousIntent: executedIntent },
+          this.rng
+        );
+        this.updateIntentText();
         this.startPlayerTurn();
       }
       
