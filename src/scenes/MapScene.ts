@@ -41,12 +41,13 @@ export class MapScene extends Phaser.Scene {
 
   init(data: { dinosaur: DinosaurType }): void {
     // If passed from char select, we might use it, but prefer GameState
-    const run = GameStateManager.getInstance().getCurrentRun();
+    const manager = GameStateManager.getInstance();
+    const run = manager.getCurrentRun();
     if (run) {
       this.selectedDinosaur = run.dinosaur;
       this.playerHealth = run.health;
       this.playerStamina = run.stamina;
-      this.fossils = run.fossilsCollected;
+      this.fossils = manager.getFossilBalance();
       this.playerTraits = run.traits;
       
       // Max vitals come from the single run-stat helper (base + traits + bonuses).
@@ -221,7 +222,7 @@ export class MapScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0.5).setName('depthText');
     
-    // Fossils collected
+    // Spendable fossil balance (collected minus fossils spent at rest sites)
     const fossilBg = this.add.rectangle(x, depthY + 60, 100, 22, 0xffd43b, 0.1);
     fossilBg.setStrokeStyle(1, 0xffd43b, 0.3);
     this.add.text(x, depthY + 60, `${this.fossils} Fossils`, {
@@ -711,14 +712,18 @@ export class MapScene extends Phaser.Scene {
     // Persist the player's vitals before any scene change or reload.
     GameStateManager.getInstance().updatePlayerStats(this.playerHealth, this.playerStamina);
 
-    // Combat nodes stay UNVISITED until the fight is actually won. The old
-    // order marked the node visited, unlocked the next column and saved the
-    // map BEFORE starting the fight, so reloading mid-fight skipped the
-    // encounter entirely — and on the boss node CONTINUE RUN saw
-    // isRunComplete() and handed out a free victory. Leaving the node
-    // available means a reload sends the player back to replay the fight.
-    const isCombat = node.type === NodeType.COMBAT || node.type === NodeType.ELITE || node.type === NodeType.BOSS;
-    if (!isCombat) {
+    // Combat and rest nodes stay UNVISITED until the encounter is actually
+    // committed (fight won / rest choice made). The old order marked a node
+    // visited, unlocked the next column and saved the map BEFORE the scene
+    // change, so reloading mid-fight skipped the encounter entirely — and on
+    // the boss node CONTINUE RUN handed out a free victory. Leaving these
+    // nodes available means a reload sends the player back to the encounter.
+    const isDeferred =
+      node.type === NodeType.COMBAT ||
+      node.type === NodeType.ELITE ||
+      node.type === NodeType.BOSS ||
+      node.type === NodeType.REST;
+    if (!isDeferred) {
       // Mark as visited
       node.visited = true;
       node.available = false;
@@ -858,15 +863,10 @@ export class MapScene extends Phaser.Scene {
   }
   
   private handleRestNode(node: MapNodeUI): void {
-    const healAmount = 30;
-    this.playerHealth = Math.min(this.playerMaxHealth, this.playerHealth + healAmount);
-    this.playerStamina = this.playerMaxStamina;
-    
-    // Update GameStateManager
-    GameStateManager.getInstance().updatePlayerStats(this.playerHealth, this.playerStamina);
-    
-    this.showMessage(`Rested and recovered ${healAmount} HP!`, '#4a7a9d');
-    this.updateStatsPanel();
+    // The choice happens in RestScene; committing the node here would skip it
+    // on reload. RestScene calls completeRestNode only after one choice.
+    GameStateManager.getInstance().setPendingRestNode(node.id);
+    this.scene.start(SCENE_KEYS.REST, { dinosaur: this.selectedDinosaur, nodeId: node.id });
   }
   
   private showMessage(text: string, color: string): void {
@@ -890,11 +890,13 @@ export class MapScene extends Phaser.Scene {
   
   private updateStatsPanel(): void {
     // Keep HUD and clamps on the run's current maxima, not stale base stats.
-    const run = GameStateManager.getInstance().getCurrentRun();
+    const manager = GameStateManager.getInstance();
+    const run = manager.getCurrentRun();
     if (run) {
       const maxStats = getRunMaxStats(run);
       this.playerMaxHealth = maxStats.maxHp;
       this.playerMaxStamina = maxStats.maxStamina;
+      this.fossils = manager.getFossilBalance();
     }
     const x = GAME_CONFIG.WIDTH - 200;
     const barWidth = 140;

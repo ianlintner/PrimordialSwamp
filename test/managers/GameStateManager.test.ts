@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GameStateManager } from '@/managers/GameStateManager';
 import { DinosaurType } from '@/types/Dinosaur.types';
 import { BiomeType } from '@/types/Encounter.types';
+import { getRunMaxStats } from '@/utils/RunStats';
+import { REST_SITE } from '@/utils/Constants';
 import dinosaursData from '../../src/data/dinosaurs.json';
 
 // Helper to reset singleton between tests
@@ -174,6 +176,96 @@ describe('GameStateManager', () => {
       manager.addFossils(50);
 
       expect(manager.getCurrentRun()).toBeNull();
+    });
+  });
+
+  describe('Rest sites', () => {
+    it('spends fossils from the balance while leaving the lifetime stat untouched', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'rest-spend-seed');
+      manager.addFossils(40);
+
+      expect(manager.getFossilBalance()).toBe(40);
+      expect(manager.spendFossils(REST_SITE.TRAIN_COST)).toBe(true);
+      expect(manager.getFossilBalance()).toBe(25);
+      expect(manager.getCurrentRun()?.fossilsCollected).toBe(40);
+      expect(manager.getCurrentRun()?.fossilsSpent).toBe(REST_SITE.TRAIN_COST);
+
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      vi.mocked(localStorage.getItem).mockReturnValue(calls[calls.length - 1][1]);
+      resetGameStateManager();
+      expect(GameStateManager.getInstance().getFossilBalance()).toBe(25);
+    });
+
+    it('refuses overspend and non-positive amounts without changing the run', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'rest-short-seed');
+      manager.addFossils(10);
+
+      expect(manager.spendFossils(REST_SITE.STUDY_COST)).toBe(false);
+      expect(manager.spendFossils(-5)).toBe(false);
+      expect(manager.spendFossils(Number.NaN)).toBe(false);
+      expect(manager.getFossilBalance()).toBe(10);
+      expect(manager.getCurrentRun()?.fossilsSpent).toBe(0);
+      expect(manager.getCurrentRun()?.fossilsCollected).toBe(10);
+    });
+
+    it('treats old saves without fossilsSpent as a full balance', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'legacy-save-seed');
+      manager.addFossils(25);
+
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      const legacy = JSON.parse(calls[calls.length - 1][1]);
+      delete legacy.currentRun.fossilsSpent;
+      vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(legacy));
+      resetGameStateManager();
+
+      expect(GameStateManager.getInstance().getFossilBalance()).toBe(25);
+    });
+
+    it('flows addMaxStaminaBonus into getRunMaxStats', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'stamina-bonus-seed');
+      const base = getRunMaxStats(manager.getCurrentRun()!).maxStamina;
+
+      manager.addMaxStaminaBonus(REST_SITE.TRAIN_STAMINA_BONUS);
+
+      expect(getRunMaxStats(manager.getCurrentRun()!).maxStamina).toBe(
+        base + REST_SITE.TRAIN_STAMINA_BONUS
+      );
+    });
+
+    it('keeps a rest node unvisited until completeRestNode commits the choice', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'rest-commit-seed');
+      manager.setMapNodes([
+        [{ id: '0-0', type: 'rest', visited: false, available: true, connections: ['1-0'] }],
+        [{ id: '1-0', type: 'combat', visited: false, available: false, connections: [] }]
+      ]);
+      manager.setPendingRestNode('0-0');
+
+      // Reload on the panel: pending choice survives, node is not committed.
+      let calls = vi.mocked(localStorage.setItem).mock.calls;
+      vi.mocked(localStorage.getItem).mockReturnValue(calls[calls.length - 1][1]);
+      resetGameStateManager();
+      let run = GameStateManager.getInstance().getCurrentRun();
+      expect(run?.pendingRestNodeId).toBe('0-0');
+      expect(run?.nodesVisited).not.toContain('0-0');
+      expect(run?.mapNodes[0][0].available).toBe(true);
+      expect(run?.mapNodes[1][0].available).toBe(false);
+
+      GameStateManager.getInstance().completeRestNode('0-0');
+      calls = vi.mocked(localStorage.setItem).mock.calls;
+      vi.mocked(localStorage.getItem).mockReturnValue(calls[calls.length - 1][1]);
+      resetGameStateManager();
+      run = GameStateManager.getInstance().getCurrentRun();
+      expect(run?.pendingRestNodeId).toBeUndefined();
+      expect(run?.nodesVisited).toContain('0-0');
+      expect(run?.depth).toBe(1);
+      expect(run?.mapNodes[0][0].visited).toBe(true);
+      expect(run?.mapNodes[0][0].available).toBe(false);
+      expect(run?.mapNodes[1][0].available).toBe(true);
     });
   });
 

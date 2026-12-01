@@ -105,4 +105,6 @@ export interface CurrentRunState {
   maxStaminaBonus?: number;
   /** Lifetime fossils gained by this run; balance = fossilsCollected - fossilsSpent. */
   fossilsSpent?: number;
+  /** Rest site left open until the player commits one choice; safe for old saves. */
+  pendingRestNodeId?: string;
 }

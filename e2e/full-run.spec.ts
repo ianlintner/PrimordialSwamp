@@ -46,6 +46,14 @@ async function resolveCombat(page: Page): Promise<void> {
   }
 }
 
+/** Rest sites need a choice; these traversal tests take the free rest. */
+async function resolveRest(page: Page): Promise<void> {
+  if (!(await activeScenes(page)).includes('RestScene')) return;
+  await page.waitForTimeout(300);
+  await clickWhere(page, 'REST', (candidate) => candidate.scene === 'RestScene' && candidate.name === 'rest_rest');
+  await waitForScene(page, 'MapScene', 20_000);
+}
+
 test('full run: five depths -> boss -> VictoryScene -> NEW RUN', async ({ page }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -81,6 +89,7 @@ test('full run: five depths -> boss -> VictoryScene -> NEW RUN', async ({ page }
       candidate.parentName.startsWith(`${depth}-`)
     );
     await page.waitForTimeout(500);
+    await resolveRest(page);
 
     const scenes = await activeScenes(page);
     if (scenes.includes('VictoryScene')) break;

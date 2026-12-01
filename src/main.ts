@@ -10,6 +10,7 @@ import { GameOverScene } from './scenes/GameOverScene';
 import { VictoryScene } from './scenes/VictoryScene';
 import { SettingsScene } from './scenes/SettingsScene';
 import { HowToScene } from './scenes/HowToScene';
+import { RestScene } from './scenes/RestScene';
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -40,7 +41,8 @@ const config: Phaser.Types.Core.GameConfig = {
     GameOverScene,
     VictoryScene,
     SettingsScene,
-    HowToScene
+    HowToScene,
+    RestScene
   ]
 };
 
