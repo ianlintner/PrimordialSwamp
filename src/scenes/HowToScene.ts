@@ -34,7 +34,7 @@ export class HowToScene extends Phaser.Scene {
     backdrop.setInteractive({ useHandCursor: true });
 
     const panel = this.add.rectangle(WIDTH / 2, HEIGHT / 2, 860, 600, 0x142014, 1);
-    panel.setName('howtoPanel');
+    panel.setName('panel:howto');
     panel.setStrokeStyle(2, 0x4a9d5f);
 
     const mono = 'Courier New, monospace';
@@ -45,12 +45,13 @@ export class HowToScene extends Phaser.Scene {
       fontStyle: 'bold'
     }).setOrigin(0.5, 0);
     title.setName('howToTitle');
+    title.setData('panel', 'howto');
 
     this.add.text(WIDTH / 2, 135, 'A FIELD GUIDE FOR NEW EXPLORERS', {
       fontSize: '12px',
       color: '#8fae8f',
       fontFamily: mono
-    }).setOrigin(0.5, 0);
+    }).setOrigin(0.5, 0).setData('panel', 'howto');
 
     const section = (y: number, label: string): void => {
       this.add.text(left, y, label, {
@@ -58,14 +59,14 @@ export class HowToScene extends Phaser.Scene {
         color: '#ffd43b',
         fontFamily: mono,
         fontStyle: 'bold'
-      });
+      }).setData('panel', 'howto');
     };
     const line = (y: number, text: string, color = '#dddddd'): void => {
       this.add.text(left, y, text, {
         fontSize: '15px',
         color,
         fontFamily: mono
-      });
+      }).setData('panel', 'howto');
     };
 
     section(180, 'GOAL');
@@ -89,7 +90,7 @@ export class HowToScene extends Phaser.Scene {
       fontSize: '14px',
       color: '#8fae8f',
       fontFamily: mono
-    }).setOrigin(0.5, 0);
+    }).setOrigin(0.5, 0).setData('panel', 'howto');
 
     // The opening click may still be in flight; ignore it for a moment so a
     // '?' button press does not immediately dismiss the card it just opened.

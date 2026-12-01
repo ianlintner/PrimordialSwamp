@@ -4,6 +4,9 @@ import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import dinosaursData from '../data/dinosaurs.json';
 
+/** Inner padding between a dinosaur card's edge and its content. */
+const CARD_PADDING = 16;
+
 export class CharacterSelectScene extends Phaser.Scene {
   private selectedDinosaur: DinosaurType | null = null;
   private dinosaurCards: Map<DinosaurType, Phaser.GameObjects.Container> = new Map();
@@ -136,10 +139,14 @@ export class CharacterSelectScene extends Phaser.Scene {
     
     // Card shadow
     const shadow = this.add.rectangle(5, 5, cardWidth, cardHeight, 0x000000, 0.3);
+    shadow.setData('panelExempt', true); // drop shadow: canvas check only
     
-    // Card background with gradient effect
+    // Card background with gradient effect. Named `panel:<id>` so the
+    // layout-bounds e2e spec can check every card child against it.
     const bg = this.add.rectangle(0, 0, cardWidth, cardHeight, 0x1a1a1a, 1);
     bg.setStrokeStyle(2, 0x4a9d5f);
+    bg.setName(`panel:card-${dinoData.id}`);
+    container.setData('panel', `card-${dinoData.id}`);
     
     // Top accent bar
     const accent = this.add.rectangle(0, -cardHeight/2 + 15, cardWidth - 4, 26, 0x4a9d5f, 0.2);
@@ -167,7 +174,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     }).setOrigin(0.5);
     
     // Stats with visual bars
-    const statsY = 35;
+    const statsY = 22;
     const stats = [
       { label: 'HP', value: dinoData.baseStats.health, max: 150, color: 0x4a9d5f },
       { label: 'ATK', value: dinoData.baseStats.attack, max: 20, color: 0xd94a3d },
@@ -176,17 +183,21 @@ export class CharacterSelectScene extends Phaser.Scene {
       { label: 'STA', value: dinoData.baseStats.stamina, max: 100, color: 0x845ef7 }
     ];
     
-    const statsContainer = this.createStatsDisplay(stats, cardWidth - 40, statsY);
+    // Everything below the header lives inside the card's inner column,
+    // CARD_PADDING px in from each edge.
+    const innerWidth = cardWidth - CARD_PADDING * 2;
+    const statsContainer = this.createStatsDisplay(stats, innerWidth, statsY);
     
-    // Description
-    const description = this.add.text(0, 150, dinoData.description, {
+    // Description: top-anchored below the stat rows, with a clear gap
+    // (rows end at statsY + 4 * 18 + 11 = 105; text starts at 122).
+    const description = this.add.text(0, 122, dinoData.description, {
       fontSize: '12px',
       color: '#888888',
       fontFamily: 'Courier New, monospace',
-      wordWrap: { width: cardWidth - 30 },
+      wordWrap: { width: innerWidth },
       align: 'center',
       lineSpacing: 4
-    }).setOrigin(0.5);
+    }).setOrigin(0.5, 0);
     
     container.add([shadow, bg, accent, iconBg, dinoGraphics, name, roleBg, role, statsContainer, description]);
     
@@ -288,34 +299,46 @@ export class CharacterSelectScene extends Phaser.Scene {
     return graphics;
   }
 
+  /**
+   * Stat rows laid out left to right inside a column `width` wide, centred on
+   * x = 0: label | bar | value. The bar sits between the label and the
+   * right-aligned value, so nothing can cross the column edges.
+   */
   private createStatsDisplay(stats: Array<{label: string, value: number, max: number, color: number}>, width: number, startY: number): Phaser.GameObjects.Container {
     const container = this.add.container(0, startY);
-    const barWidth = width - 60;
+    const left = -width / 2;
+    const right = width / 2;
+    const labelColumn = 36; // 'ATK' at 11px mono is ~20px wide
+    const valueColumn = 36; // '150' is ~20px wide
+    const barX = left + labelColumn;
+    const barWidth = width - labelColumn - valueColumn;
     const barHeight = 8;
-    const spacing = 20;
+    const spacing = 18;
     
     stats.forEach((stat, index) => {
       const y = index * spacing;
       
       // Label
-      const label = this.add.text(-width/2 + 5, y, stat.label, {
+      const label = this.add.text(left, y, stat.label, {
         fontSize: '11px',
         color: '#888888',
         fontFamily: 'Courier New, monospace'
       });
       
       // Bar background
-      const barBg = this.add.rectangle(15, y + 4, barWidth, barHeight, 0x2a2a2a, 1);
+      const barBg = this.add.rectangle(barX, y + 6, barWidth, barHeight, 0x2a2a2a, 1);
       barBg.setStrokeStyle(1, 0x3a3a3a);
       barBg.setOrigin(0, 0.5);
+      barBg.setName(`statBarBg:${stat.label}`);
       
-      // Bar fill
-      const fillWidth = (stat.value / stat.max) * barWidth;
-      const fill = this.add.rectangle(15, y + 4, fillWidth, barHeight - 2, stat.color, 1);
+      // Bar fill (never wider than the track, even for out-of-range stats)
+      const fillWidth = Math.min(1, Math.max(0, stat.value / stat.max)) * barWidth;
+      const fill = this.add.rectangle(barX, y + 6, Math.max(1, fillWidth), barHeight - 2, stat.color, 1);
       fill.setOrigin(0, 0.5);
+      fill.setName(`statBarFill:${stat.label}`);
       
       // Value text
-      const value = this.add.text(width/2 - 5, y, stat.value.toString(), {
+      const value = this.add.text(right, y, stat.value.toString(), {
         fontSize: '11px',
         color: '#ffffff',
         fontFamily: 'Courier New, monospace'

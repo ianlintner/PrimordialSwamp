@@ -2,12 +2,24 @@ import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 
+/**
+ * Panel layout (x relative to the panel centre). The panel is 480 wide
+ * (+-240). Labels start 30px in; controls are centred at +40 so the widest
+ * label ('Reduced Motion', ~150px) ends well before the control, and the
+ * `100%` readout / ON-OFF text end ~60px inside the right border.
+ */
+const PANEL_WIDTH = 480;
+const PANEL_PADDING = 30;
+const CONTROL_OFFSET = 40;
+
 export class SettingsScene extends Phaser.Scene {
   private masterVolume: number = 1;
   private musicVolume: number = 0.5;
   private sfxVolume: number = 0.8;
   private highContrast: boolean = false;
   private reducedMotion: boolean = false;
+  /** Id of the panel currently being built; tags members for the layout spec. */
+  private currentPanel = '';
 
   constructor() {
     super({ key: SCENE_KEYS.SETTINGS });
@@ -52,13 +64,6 @@ export class SettingsScene extends Phaser.Scene {
       { label: 'Reduced Motion', type: 'toggle', key: 'reducedMotion', value: this.reducedMotion }
     ]);
 
-    // Graphics Settings (if time permits)
-    this.add.text(WIDTH / 2, HEIGHT - 180, 'Graphics settings coming soon!', {
-      fontSize: '16px',
-      color: '#666666',
-      fontFamily: 'Courier New, monospace'
-    }).setOrigin(0.5);
-
     // Back button
     const backBtn = this.add.text(WIDTH / 2, HEIGHT - 80, '← BACK TO MENU', {
       fontSize: '28px',
@@ -85,12 +90,14 @@ export class SettingsScene extends Phaser.Scene {
   }
 
   private createPanel(x: number, y: number, title: string, options: any[]): void {
-    const panelWidth = 400;
+    const panelWidth = PANEL_WIDTH;
     const panelHeight = 300;
 
-    // Panel background
+    // Panel background, named `panel:<id>` for the layout-bounds e2e spec.
+    this.currentPanel = `settings-${title.toLowerCase()}`;
     this.add.rectangle(x, y + panelHeight / 2, panelWidth, panelHeight, 0x2a2a2a)
-      .setStrokeStyle(2, 0x4a9d5f);
+      .setStrokeStyle(2, 0x4a9d5f)
+      .setName(`panel:${this.currentPanel}`);
 
     // Panel title
     this.add.text(x, y + 30, title, {
@@ -98,22 +105,22 @@ export class SettingsScene extends Phaser.Scene {
       color: '#4a9d5f',
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setData('panel', this.currentPanel);
 
     // Options
     options.forEach((option, index) => {
       const optionY = y + 90 + (index * 70);
 
-      this.add.text(x - 150, optionY, option.label, {
+      this.add.text(x - PANEL_WIDTH / 2 + PANEL_PADDING, optionY, option.label, {
         fontSize: '18px',
         color: '#cccccc',
         fontFamily: 'Courier New, monospace'
-      }).setOrigin(0, 0.5);
+      }).setOrigin(0, 0.5).setData('panel', this.currentPanel);
 
       if (option.type === 'slider') {
-        this.createSlider(x + 80, optionY, option.key, option.value);
+        this.createSlider(x + CONTROL_OFFSET, optionY, option.key, option.value);
       } else if (option.type === 'toggle') {
-        this.createToggle(x + 120, optionY, option.key, option.value);
+        this.createToggle(x + CONTROL_OFFSET, optionY, option.key, option.value);
       }
     });
   }
@@ -125,6 +132,7 @@ export class SettingsScene extends Phaser.Scene {
     // Background track
     const track = this.add.rectangle(x, y, sliderWidth, 8, 0x444444);
     track.setStrokeStyle(1, 0x666666);
+    track.setData('panel', this.currentPanel);
 
     // Fill (based on value)
     const fillWidth = initialValue * sliderWidth;
@@ -135,6 +143,7 @@ export class SettingsScene extends Phaser.Scene {
       6,
       0x4a9d5f
     );
+    fill.setData('panel', this.currentPanel);
 
     // Handle
     const handle = this.add.circle(
@@ -143,13 +152,15 @@ export class SettingsScene extends Phaser.Scene {
       12,
       0x4a9d5f
     ).setStrokeStyle(2, 0xffffff).setInteractive({ useHandCursor: true, draggable: true });
+    handle.setData('panel', this.currentPanel);
 
     // Value text
-    const valueText = this.add.text(x + 100, y, `${Math.round(initialValue * 100)}%`, {
+    const valueText = this.add.text(x + sliderWidth / 2 + 24, y, `${Math.round(initialValue * 100)}%`, {
       fontSize: '16px',
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0, 0.5);
+    valueText.setData('panel', this.currentPanel);
 
     // Drag handling
     handle.on('drag', (pointer: Phaser.Input.Pointer, dragX: number) => {
@@ -179,6 +190,7 @@ export class SettingsScene extends Phaser.Scene {
     const bg = this.add.rectangle(x, y, toggleWidth, toggleHeight, initialValue ? 0x4a9d5f : 0x444444)
       .setStrokeStyle(2, 0x666666)
       .setInteractive({ useHandCursor: true });
+    bg.setData('panel', this.currentPanel);
 
     // Handle
     const handle = this.add.circle(
@@ -187,13 +199,15 @@ export class SettingsScene extends Phaser.Scene {
       12,
       0xffffff
     );
+    handle.setData('panel', this.currentPanel);
 
     // Status text
-    const statusText = this.add.text(x + 50, y, initialValue ? 'ON' : 'OFF', {
+    const statusText = this.add.text(x + toggleWidth / 2 + 15, y, initialValue ? 'ON' : 'OFF', {
       fontSize: '16px',
       color: initialValue ? '#4a9d5f' : '#888888',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0, 0.5);
+    statusText.setData('panel', this.currentPanel);
 
     // Toggle on click
     bg.on('pointerdown', () => {

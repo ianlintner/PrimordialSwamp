@@ -1,5 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
+import { findBoundsOffenders, formatOffenders, type Offender } from './layoutBounds';
+
+export { findBoundsOffenders, formatOffenders, type Offender };
 
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
@@ -142,6 +145,69 @@ export async function combatSnapshot(page: Page): Promise<CombatSnapshot> {
       turn: scene.turn ?? 0
     };
   });
+}
+
+/**
+ * Walk every active scene's display list (recursing into containers, using
+ * world bounds) and return visible objects that leave the 1280x720 canvas or
+ * their declared panel. Panel convention (see e2e/layout-bounds.spec.ts):
+ * an object named `panel:<id>` defines the panel; an object (or any ancestor
+ * container) with `setData('panel', '<id>')` belongs to it; `setData('panelExempt', true)`
+ * limits an object to the canvas check (e.g. a drop shadow).
+ */
+export async function layoutOffenders(page: Page, sceneKeys?: string[]): Promise<Offender[]> {
+  const { objects, panels } = await page.evaluate((keys) => {
+    const game = (window as any).__psGame;
+    if (!game) throw new Error('window.__psGame is not available');
+    const scenes = (game.scene.getScenes(true) as any[]).filter(
+      (scene) => !keys || keys.includes(scene.scene.key)
+    );
+    const objects: any[] = [];
+    const panels: Record<string, any> = {};
+
+    const describe = (obj: any, b: any): string => {
+      const type = obj.type || 'Object';
+      const text = typeof obj.text === 'string' ? obj.text.replace(/\s+/g, ' ').trim() : '';
+      const bits = [obj.name, text ? `"${text.slice(0, 40)}"` : ''].filter(Boolean);
+      // Unnamed shapes are otherwise unreadable: fall back to size and position.
+      if (!bits.length) {
+        bits.push(`${Math.round(b.width)}x${Math.round(b.height)}@${Math.round(b.left)},${Math.round(b.top)}`);
+      }
+      return `${type} ${bits.join(' ')}`;
+    };
+
+    const walk = (list: any[], sceneKey: string, ancestorPanel: string, hidden: boolean): void => {
+      for (const obj of list) {
+        if (!obj) continue;
+        const isHidden = hidden || obj.visible === false || obj.alpha === 0;
+        const own = obj.getData?.('panel');
+        const panel = typeof own === 'string' ? own : ancestorPanel;
+        if (Array.isArray(obj.list)) walk(obj.list, sceneKey, panel, isHidden);
+        // Containers are walked via their children; particle emitters are
+        // ambient effects with unbounded bounds, not laid-out UI.
+        if (isHidden || obj.type === 'Container' || obj.type === 'ParticleEmitter') continue;
+        if (typeof obj.getBounds !== 'function') continue;
+        if (typeof obj.text === 'string' && !obj.text.trim()) continue;
+        const b = obj.getBounds();
+        if (!b || !(b.width > 0) || !(b.height > 0)) continue;
+        const box = { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+        if (typeof obj.name === 'string' && obj.name.startsWith('panel:')) {
+          panels[obj.name.slice('panel:'.length)] = box;
+        }
+        objects.push({
+          ...box,
+          label: `${sceneKey}/${describe(obj, b)}`,
+          panel: panel || undefined,
+          skipPanel: obj.getData?.('panelExempt') === true || undefined
+        });
+      }
+    };
+
+    for (const scene of scenes) walk(scene.children?.list ?? [], scene.scene.key, '', false);
+    return { objects, panels };
+  }, sceneKeys ?? null);
+
+  return findBoundsOffenders(objects, panels, { width: GAME_WIDTH, height: GAME_HEIGHT });
 }
 
 export async function capture(page: Page, filename: string): Promise<string> {
