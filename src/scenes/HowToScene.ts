@@ -73,10 +73,11 @@ export class HowToScene extends Phaser.Scene {
     line(205, 'Cross 5 depths and defeat the boss at depth 5.');
 
     section(250, 'MAP');
-    line(275, 'Click a lit node to travel. Icons: X combat, R resource, ? event,');
-    line(300, '! elite, Z rest, B boss. Only lit nodes can be entered.');
+    line(275, 'Click a lit node to travel. Claws = combat, bone = fossil,');
+    line(300, 'scroll = event, horned skull = elite, campfire = rest,');
+    line(325, 'crown = boss. Only lit nodes can be entered.');
 
-    section(345, 'COMBAT');
+    section(355, 'COMBAT');
     line(370, 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises');
     line(395, 'defense 50% against the next hit. ABILITY costs 30 stamina.');
     line(420, 'FLEE is not allowed against a boss. HP 0 ends the run.');

@@ -7,6 +7,19 @@ import { buildVictorySummary, isRunComplete } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
 import { getRunMaxStats } from '../utils/RunStats';
 import { getTrait } from '../systems/TraitEffects';
+import { drawMapNodeIcon } from '../art/MapIcons';
+
+// The right sidebar is three fixed bands inside y=16..704. Keeping the bands
+// fixed (rather than growing with the trait list) is what stops a long run
+// from pushing TRAITS off the bottom of the canvas.
+const SIDEBAR_X = GAME_CONFIG.WIDTH - 200;
+const SIDEBAR_W = 180;
+const STATUS_TOP = 16;
+const STATUS_H = 288;
+const LEGEND_TOP = STATUS_TOP + STATUS_H + 12;
+const LEGEND_H = 256;
+const TRAITS_TOP = LEGEND_TOP + LEGEND_H + 12;
+const TRAITS_H = GAME_CONFIG.HEIGHT - 16 - TRAITS_TOP;
 
 interface MapNodeUI {
   id: string;
@@ -34,6 +47,9 @@ export class MapScene extends Phaser.Scene {
   private fossils: number = 0;
   private playerTraits: string[] = [];
   private redirectScene?: string;
+  private connectionGraphics?: Phaser.GameObjects.Graphics;
+  private reachableGraphics?: Phaser.GameObjects.Graphics;
+  private edgePulse?: Phaser.Tweens.Tween;
 
   constructor() {
     super({ key: SCENE_KEYS.MAP });
@@ -72,7 +88,9 @@ export class MapScene extends Phaser.Scene {
     const { WIDTH, HEIGHT, COLORS } = GAME_CONFIG;
     
     // Background
-    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, COLORS.BACKGROUND);
+    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, COLORS.BACKGROUND)
+      .setName('mapBackground')
+      .setDepth(0);
     
     // Header
     this.add.text(WIDTH / 2, 40, 'PRIMORDIAL SWAMP - EXPEDITION', {
@@ -158,215 +176,212 @@ export class MapScene extends Phaser.Scene {
     this.scene.start(SCENE_KEYS.VICTORY, summary);
   }
 
+  private createSidebarPanel(id: string, top: number, height: number): void {
+    this.add.rectangle(SIDEBAR_X + 3, top + height / 2 + 3, SIDEBAR_W, height, 0x000000, 0.3)
+      .setData('panelExempt', true);
+    this.add.rectangle(SIDEBAR_X, top + height / 2, SIDEBAR_W, height, 0x1a1a1a, 1)
+      .setStrokeStyle(2, 0x4a9d5f)
+      .setName(`panel:${id}`);
+  }
+
   private createStatsPanel(): void {
-    const x = GAME_CONFIG.WIDTH - 200;
-    const y = 150;
-    
-    // Panel shadow
-    this.add.rectangle(x + 4, y + 4, 180, 420, 0x000000, 0.3);
-    
-    const panel = this.add.rectangle(x, y, 180, 420, 0x1a1a1a, 1);
-    panel.setStrokeStyle(2, 0x4a9d5f);
-    
+    const x = SIDEBAR_X;
+    this.createSidebarPanel('statusPanel', STATUS_TOP, STATUS_H);
+
     // STATUS header
-    const headerBg = this.add.rectangle(x, y - 190, 170, 28, 0x4a9d5f, 0.2);
-    headerBg.setStrokeStyle(1, 0x4a9d5f, 0.5);
-    this.add.text(x, y - 190, 'STATUS', {
+    const headerBg = this.add.rectangle(x, STATUS_TOP + 24, 168, 26, 0x4a9d5f, 0.2);
+    headerBg.setStrokeStyle(1, 0x4a9d5f, 0.5).setData('panel', 'statusPanel');
+    this.add.text(x, STATUS_TOP + 24, 'STATUS', {
       fontSize: '16px',
       color: '#4a9d5f',
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
-    }).setOrigin(0.5);
-    
+    }).setOrigin(0.5).setName('statusHeaderText').setData('panel', 'statusPanel');
+
     // Dinosaur name
-    const dinoName = this.selectedDinosaur.charAt(0).toUpperCase() + 
+    const dinoName = this.selectedDinosaur.charAt(0).toUpperCase() +
                       this.selectedDinosaur.slice(1);
-    this.add.text(x, y - 160, dinoName, {
+    this.add.text(x, STATUS_TOP + 58, dinoName, {
       fontSize: '15px',
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
-    }).setOrigin(0.5);
-    
-    // Health bar visual
-    const hpBarY = y - 125;
-    this.createMiniHealthBar(x, hpBarY, this.playerHealth, this.playerMaxHealth, 'HP');
-    
-    // Stamina bar visual  
-    const staBarY = y - 85;
-    this.createMiniStaminaBar(x, staBarY, this.playerStamina, this.playerMaxStamina, 'STA');
-    
+    }).setOrigin(0.5).setName('dinoNameText').setData('panel', 'statusPanel');
+
+    this.createMiniHealthBar(x, STATUS_TOP + 94, this.playerHealth, this.playerMaxHealth, 'HP', 'statusPanel');
+    this.createMiniStaminaBar(x, STATUS_TOP + 138, this.playerStamina, this.playerMaxStamina, 'STA', 'statusPanel');
+
     // Depth progress with visual indicator
-    const depthY = y - 40;
+    const depthY = STATUS_TOP + 180;
     this.add.text(x - 70, depthY, 'PROGRESS', {
       fontSize: '11px',
       color: hexToColorString(GAME_CONFIG.COLORS.TEXT_MUTED),
       fontFamily: 'Courier New, monospace'
-    });
-    
-    // Depth progress bar
+    }).setName('depthTitleText').setData('panel', 'statusPanel');
+
     const depthBarWidth = 140;
     const depthProgress = (this.currentColumn + 1) / 5;
     this.add.rectangle(x, depthY + 20, depthBarWidth, 8, 0x2a2a2a)
-      .setStrokeStyle(1, 0x4a9d5f);
+      .setStrokeStyle(1, 0x4a9d5f)
+      .setData('panel', 'statusPanel');
     this.add.rectangle(
-      x - depthBarWidth/2 + (depthProgress * depthBarWidth)/2,
+      x - depthBarWidth / 2 + (depthProgress * depthBarWidth) / 2,
       depthY + 20,
       depthProgress * depthBarWidth,
       6,
       0x4a9d5f
-    ).setName('depthFill');
-    
+    ).setName('depthFill').setData('panel', 'statusPanel');
+
     this.add.text(x, depthY + 35, `Depth ${this.currentColumn + 1}/5`, {
       fontSize: '13px',
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
-    }).setOrigin(0.5).setName('depthText');
-    
+    }).setOrigin(0.5).setName('depthText').setData('panel', 'statusPanel');
+
     // Spendable fossil balance (collected minus fossils spent at rest sites)
-    const fossilBg = this.add.rectangle(x, depthY + 60, 100, 22, 0xffd43b, 0.1);
-    fossilBg.setStrokeStyle(1, 0xffd43b, 0.3);
-    this.add.text(x, depthY + 60, `${this.fossils} Fossils`, {
+    const fossilBg = this.add.rectangle(x, depthY + 62, 100, 22, 0xffd43b, 0.1);
+    fossilBg.setStrokeStyle(1, 0xffd43b, 0.3).setData('panel', 'statusPanel');
+    this.add.text(x, depthY + 62, `${this.fossils} Fossils`, {
       fontSize: '13px',
       color: '#ffd43b',
       fontFamily: 'Courier New, monospace'
-    }).setOrigin(0.5).setName('fossilText');
+    }).setOrigin(0.5).setName('fossilText').setData('panel', 'statusPanel');
     
-    // Legend header
-    const legendHeaderBg = this.add.rectangle(x, y + 60, 170, 22, 0x4a9d5f, 0.1);
-    this.add.text(x, y + 60, 'MAP LEGEND', {
+    // Map legend in its own bounded panel
+    this.createSidebarPanel('legendPanel', LEGEND_TOP, LEGEND_H);
+    const legendHeaderBg = this.add.rectangle(x, LEGEND_TOP + 22, 168, 22, 0x4a9d5f, 0.1);
+    legendHeaderBg.setStrokeStyle(1, 0x4a9d5f, 0.3).setData('panel', 'legendPanel');
+    this.add.text(x, LEGEND_TOP + 22, 'MAP LEGEND', {
       fontSize: '13px',
       color: '#4a9d5f',
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
-    }).setOrigin(0.5);
-    
-    // Legend with colored dots instead of emojis
-    const legendItems = [
-      { color: 0x4a9d5f, label: 'Combat' },
-      { color: 0x5f9d4a, label: 'Resource' },
-      { color: 0x9d7a4a, label: 'Event' },
-      { color: 0x9d4a4a, label: 'Elite' },
-      { color: 0x4a7a9d, label: 'Rest' },
-      { color: 0x9d4a9d, label: 'Boss' }
+    }).setOrigin(0.5).setName('legendHeaderText').setData('panel', 'legendPanel');
+
+    const legendItems: { type: NodeType; label: string; color: number }[] = [
+      { type: NodeType.COMBAT, label: 'Combat', color: 0x4a9d5f },
+      { type: NodeType.RESOURCE, label: 'Fossil', color: 0x5f9d4a },
+      { type: NodeType.EVENT, label: 'Event', color: 0x9d7a4a },
+      { type: NodeType.ELITE, label: 'Elite', color: 0x9d4a4a },
+      { type: NodeType.REST, label: 'Rest', color: 0x4a7a9d },
+      { type: NodeType.BOSS, label: 'Boss', color: 0x9d4a9d }
     ];
-    
+
     legendItems.forEach((item, index) => {
-      // Tighter rows leave a clear gap above the hint at 1280x720; the old
-      // 20px spacing put the Boss row on top of "Click a node / to continue".
-      const itemY = y + 82 + (index * 16);
-      // Colored dot
-      this.add.circle(x - 65, itemY, 5, item.color);
-      // Label
-      const labelText = this.add.text(x - 55, itemY, item.label, {
-        fontSize: '11px',
+      const itemY = LEGEND_TOP + 50 + index * 26;
+      const icon = this.add.graphics().setData('panel', 'legendPanel');
+      drawMapNodeIcon(icon, item.type, item.color, 0.55);
+      icon.setPosition(x - 60, itemY);
+      const labelText = this.add.text(x - 43, itemY, item.label, {
+        fontSize: '12px',
         color: `#${item.color.toString(16).padStart(6, '0')}`,
         fontFamily: 'Courier New, monospace'
-      }).setOrigin(0, 0.5);
-      if (item.label === 'Boss') labelText.setName('legendBossText');
+      }).setOrigin(0, 0.5).setData('panel', 'legendPanel');
+      if (item.type === NodeType.BOSS) labelText.setName('legendBossText');
     });
-    
-    // Next action hint at bottom
-    this.add.text(x, y + 195, 'Click a node\nto continue', {
-      fontSize: '10px',
+
+    this.add.text(x, LEGEND_TOP + 224, 'Click a lit node\nto continue', {
+      fontSize: '11px',
       color: hexToColorString(GAME_CONFIG.COLORS.TEXT_DISABLED),
       fontFamily: 'Courier New, monospace',
       align: 'center'
-    }).setOrigin(0.5).setName('mapHintText');
+    }).setOrigin(0.5).setName('mapHintText').setData('panel', 'legendPanel');
   }
 
-  /** Compact, names-only list of the traits the run owns so the build is visible. */
+  /** Compact, names-only list of the traits the run owns, clipped to its panel. */
   private createTraitsPanel(): void {
-    const x = GAME_CONFIG.WIDTH - 200;
-    const owned = this.playerTraits
-      .map((id) => getTrait(id)?.name ?? id);
-    const lineHeight = 17;
-    const top = 372;
-    const height = 36 + Math.max(1, owned.length) * lineHeight;
-
-    const panel = this.add.rectangle(x, top + height / 2, 180, height, 0x1a1a1a, 1);
-    panel.setStrokeStyle(2, 0x4a9d5f);
-    this.add.text(x, top + 14, `TRAITS (${owned.length})`, {
+    const x = SIDEBAR_X;
+    this.createSidebarPanel('traitsPanel', TRAITS_TOP, TRAITS_H);
+    this.add.text(x, TRAITS_TOP + 16, `TRAITS (${this.playerTraits.length})`, {
       fontSize: '13px',
-      color: '#4a9d5f',
+      color: '#ffd43b',
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
-    }).setOrigin(0.5);
-    this.add.text(x - 78, top + 30, owned.length ? owned.join('\n') : 'None yet', {
-      fontSize: '12px',
+    }).setOrigin(0.5).setName('traitsHeaderText').setData('panel', 'traitsPanel');
+
+    const owned = this.playerTraits.map((id) => getTrait(id)?.name ?? id);
+    const maxLines = 4;
+    const maxChars = 21;
+    const lines = owned.slice(0, maxLines).map((name) =>
+      name.length > maxChars ? `${name.slice(0, maxChars - 3)}...` : name
+    );
+    if (owned.length > maxLines) {
+      lines.push(`+${owned.length - maxLines} more`);
+    }
+    this.add.text(x - 78, TRAITS_TOP + 34, lines.length ? lines.join('\n') : 'None yet', {
+      fontSize: '11px',
       color: owned.length ? '#ffffff' : '#666666',
       fontFamily: 'Courier New, monospace',
-      lineSpacing: 3
-    }).setName('traitsHudText');
+      lineSpacing: 2,
+      wordWrap: { width: 156 }
+    }).setName('traitsHudText').setData('panel', 'traitsPanel');
   }
 
-  private createMiniHealthBar(x: number, y: number, current: number, max: number, label: string): void {
+  private createMiniHealthBar(
+    x: number, y: number, current: number, max: number, label: string, panelId: string
+  ): void {
     const barWidth = 140;
     const barHeight = 16;
     const percentage = current / max;
-    
-    // Label
+
     this.add.text(x - 70, y - 10, label, {
       fontSize: '12px',
       color: '#888888',
       fontFamily: 'Courier New, monospace'
-    });
-    
-    // Background
+    }).setData('panel', panelId);
+
     this.add.rectangle(x, y + 8, barWidth, barHeight, 0x2a2a2a)
-      .setStrokeStyle(1, 0x4a9d5f);
-    
-    // Fill - color based on health level
-    let fillColor = 0x4a9d5f; // Green
-    if (percentage < 0.3) fillColor = 0xd94a3d; // Red when low
-    else if (percentage < 0.6) fillColor = 0xe8a735; // Yellow when medium
-    
+      .setStrokeStyle(1, 0x4a9d5f)
+      .setData('panel', panelId);
+
+    let fillColor = 0x4a9d5f;
+    if (percentage < 0.3) fillColor = 0xd94a3d;
+    else if (percentage < 0.6) fillColor = 0xe8a735;
+
     this.add.rectangle(
-      x - barWidth/2 + (percentage * barWidth)/2,
+      x - barWidth / 2 + (percentage * barWidth) / 2,
       y + 8,
       percentage * barWidth,
       barHeight - 2,
       fillColor
-    ).setName('hpFill');
-    
-    // Value text
+    ).setName('hpFill').setData('panel', panelId);
+
     this.add.text(x, y + 8, `${current}/${max}`, {
       fontSize: '11px',
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
-    }).setOrigin(0.5).setName('hpText');
+    }).setOrigin(0.5).setName('hpText').setData('panel', panelId);
   }
 
-  private createMiniStaminaBar(x: number, y: number, current: number, max: number, label: string): void {
+  private createMiniStaminaBar(
+    x: number, y: number, current: number, max: number, label: string, panelId: string
+  ): void {
     const barWidth = 140;
     const barHeight = 14;
     const percentage = current / max;
-    
-    // Label
+
     this.add.text(x - 70, y - 10, label, {
       fontSize: '12px',
       color: '#888888',
       fontFamily: 'Courier New, monospace'
-    });
-    
-    // Background
+    }).setData('panel', panelId);
+
     this.add.rectangle(x, y + 7, barWidth, barHeight, 0x2a2a2a)
-      .setStrokeStyle(1, 0x4a8bd9);
-    
-    // Fill
+      .setStrokeStyle(1, 0x4a8bd9)
+      .setData('panel', panelId);
+
     this.add.rectangle(
-      x - barWidth/2 + (percentage * barWidth)/2,
+      x - barWidth / 2 + (percentage * barWidth) / 2,
       y + 7,
       percentage * barWidth,
       barHeight - 2,
       0x4a8bd9
-    ).setName('staFill');
-    
-    // Value text
+    ).setName('staFill').setData('panel', panelId);
+
     this.add.text(x, y + 7, `${current}/${max}`, {
       fontSize: '10px',
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
-    }).setOrigin(0.5).setName('staText');
+    }).setOrigin(0.5).setName('staText').setData('panel', panelId);
   }
 
   private getDinosaurEmoji(id: string): string {
@@ -477,36 +492,33 @@ export class MapScene extends Phaser.Scene {
   
   private createNodeVisual(node: MapNodeUI): void {
     const container = node.visual;
-    container.setPosition(node.x, node.y);
-    
-    // Node circle background
+    container.setPosition(node.x, node.y).setDepth(2);
+
     const circle = this.add.circle(0, 0, 25, 0x2a2a2a, 1);
     circle.setStrokeStyle(3, this.getNodeColor(node.type));
-    
-    // Node icon
-    const icon = this.add.text(0, 0, this.getNodeIcon(node.type), {
-      fontSize: '24px'
-    }).setOrigin(0.5);
-    
+
+    const icon = drawMapNodeIcon(
+      this.add.graphics(), node.type, this.getNodeColor(node.type), 0.9
+    );
+
     container.add([circle, icon]);
     container.setName(node.id);
-    
-    // Make interactive if available
+
     if (node.available) {
       circle.setInteractive({ useHandCursor: true });
-      
+
       circle.on('pointerover', () => {
         circle.setFillStyle(0x3a3a3a);
         circle.setScale(1.1);
         this.showNodeTooltip(node);
       });
-      
+
       circle.on('pointerout', () => {
         circle.setFillStyle(0x2a2a2a);
         circle.setScale(1.0);
         this.hideNodeTooltip();
       });
-      
+
       circle.on('pointerdown', () => {
         this.selectNode(node);
       });
@@ -514,20 +526,7 @@ export class MapScene extends Phaser.Scene {
       container.setAlpha(0.5);
     }
   }
-  
-  private getNodeIcon(type: NodeType): string {
-    // Use simple text symbols instead of emojis
-    switch (type) {
-      case NodeType.COMBAT: return 'X';
-      case NodeType.RESOURCE: return 'R';
-      case NodeType.EVENT: return '?';
-      case NodeType.ELITE: return '!';
-      case NodeType.REST: return 'Z';
-      case NodeType.BOSS: return 'B';
-      default: return '?';
-    }
-  }
-  
+
   private getNodeColor(type: NodeType): number {
     switch (type) {
       case NodeType.COMBAT: return 0x4a9d5f;
@@ -561,27 +560,73 @@ export class MapScene extends Phaser.Scene {
     }
   }
   
+  private findNode(id: string): MapNodeUI | undefined {
+    const [col, row] = id.split('-').map(Number);
+    return this.nodes[col]?.[row];
+  }
+
+  /**
+   * Redraw the web above the background but below the nodes. Edges are split
+   * into a base layer (visited / future) and a lit layer (reachable from the
+   * current node) so the latter can pulse when motion is allowed.
+   */
   private drawConnections(): void {
-    const graphics = this.add.graphics();
-    graphics.lineStyle(2, 0x4a9d5f, 0.5);
-    
+    this.edgePulse?.remove();
+    this.connectionGraphics?.destroy();
+    this.reachableGraphics?.destroy();
+
+    const base = this.add.graphics().setName('connectionGraphics').setDepth(1);
+    const lit = this.add.graphics().setName('reachableEdges').setDepth(1);
+
+    const currentNodeId = GameStateManager.getInstance().getCurrentRun()?.currentNodeId;
+    const currentNode = currentNodeId ? this.findNode(currentNodeId) : undefined;
+    const reachable = new Set<string>();
+    if (currentNode) {
+      currentNode.connections.forEach((id) => reachable.add(id));
+    } else {
+      this.nodes[0]?.forEach((node) => {
+        if (node.available) node.connections.forEach((id) => reachable.add(id));
+      });
+    }
+
     for (const column of this.nodes) {
       for (const node of column) {
         for (const connectionId of node.connections) {
-          const [col, row] = connectionId.split('-').map(Number);
-          const targetNode = this.nodes[col][row];
-          
-          graphics.lineBetween(
-            node.x, node.y,
-            targetNode.x, targetNode.y
-          );
+          const target = this.findNode(connectionId);
+          if (!target) continue;
+
+          if (node.visited && target.visited) {
+            base.lineStyle(3, 0x7fe0a0, 0.95);
+            base.lineBetween(node.x, node.y, target.x, target.y);
+          } else if (node.id === currentNodeId && reachable.has(target.id)) {
+            lit.lineStyle(4, 0xb6ffca, 1);
+            lit.lineBetween(node.x, node.y, target.x, target.y);
+          } else {
+            base.lineStyle(2, 0x6f9c7a, 0.55);
+            base.lineBetween(node.x, node.y, target.x, target.y);
+          }
         }
       }
     }
-    
-    graphics.setDepth(-1); // Put lines behind nodes
+
+    this.connectionGraphics = base;
+    this.reachableGraphics = lit;
+
+    const reducedMotion =
+      GameStateManager.getInstance().getSettings().accessibility.reducedMotion;
+    if (reducedMotion || lit.commandBuffer.length === 0) return;
+
+    lit.setAlpha(0.55);
+    this.edgePulse = this.tweens.add({
+      targets: lit,
+      alpha: 1,
+      duration: 750,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut'
+    });
   }
-  
+
   private showNodeTooltip(node: MapNodeUI): void {
     // Remove existing tooltip
     this.hideNodeTooltip();
@@ -772,6 +817,8 @@ export class MapScene extends Phaser.Scene {
 
       // Persist the map before any scene change or reload.
       this.saveMapState();
+      // Re-light the edges reachable from the node just visited.
+      this.drawConnections();
     }
 
     // Handle node type
@@ -1009,16 +1056,16 @@ export class MapScene extends Phaser.Scene {
   
   private createNodeVisualWithState(node: MapNodeUI): void {
     const container = node.visual;
-    container.setPosition(node.x, node.y);
+    container.setPosition(node.x, node.y).setDepth(2);
     
     // Node circle background
     const circle = this.add.circle(0, 0, 25, node.visited ? 0x1a1a1a : 0x2a2a2a, 1);
     circle.setStrokeStyle(3, this.getNodeColor(node.type));
     
     // Node icon
-    const icon = this.add.text(0, 0, this.getNodeIcon(node.type), {
-      fontSize: '24px'
-    }).setOrigin(0.5);
+    const icon = drawMapNodeIcon(
+      this.add.graphics(), node.type, this.getNodeColor(node.type), 0.9
+    );
     
     container.add([circle, icon]);
     container.setName(node.id);

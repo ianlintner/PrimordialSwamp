@@ -210,6 +210,52 @@ export async function layoutOffenders(page: Page, sceneKeys?: string[]): Promise
   return findBoundsOffenders(objects, panels, { width: GAME_WIDTH, height: GAME_HEIGHT });
 }
 
+/**
+ * Assert that named text objects exist and are tagged into the given panel.
+ * The actual geometry is checked by `layoutOffenders`; this proves the right
+ * text is owned by the right panel rather than merely drawn somewhere nearby.
+ */
+export async function assertTextInsidePanel(
+  page: Page,
+  sceneKey: string,
+  panelId: string,
+  names: string[]
+): Promise<void> {
+  const result = await page.evaluate(
+    ({ sceneKey, panelId, names }) => {
+      const scene = (window as any).__psGame.scene.getScene(sceneKey);
+      const texts: Record<string, { left: number; top: number; right: number; bottom: number; panel: string }[]> = {};
+      let panels = 0;
+      const walk = (objects: any[], inheritedPanel: string): void => {
+        for (const obj of objects ?? []) {
+          const own = obj?.getData?.('panel');
+          const panel = typeof own === 'string' ? own : inheritedPanel;
+          if (obj?.name === `panel:${panelId}`) panels += 1;
+          if (typeof obj?.name === 'string' && names.includes(obj.name)) {
+            const b = obj.getBounds();
+            (texts[obj.name] ??= []).push({
+              left: b.left, top: b.top, right: b.right, bottom: b.bottom, panel
+            });
+          }
+          if (Array.isArray(obj?.list)) walk(obj.list, panel);
+        }
+      };
+      walk(scene?.children?.list ?? [], '');
+      return { panels, texts };
+    },
+    { sceneKey, panelId, names }
+  );
+
+  expect(result.panels, `${sceneKey}: panel:${panelId} exists`).toBe(1);
+  for (const name of names) {
+    const members = result.texts[name] ?? [];
+    expect(members.length, `${sceneKey}: ${name} exists`).toBeGreaterThan(0);
+    for (const member of members) {
+      expect(member.panel, `${sceneKey}: ${name} belongs to ${panelId}`).toBe(panelId);
+    }
+  }
+}
+
 export async function capture(page: Page, filename: string): Promise<string> {
   mkdirSync(CAPTURE_DIR, { recursive: true });
   const path = `${CAPTURE_DIR}/${filename}`;
