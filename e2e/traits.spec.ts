@@ -86,8 +86,8 @@ test('trait offer: win a fight, pick a trait, see it on the map and in the next 
   );
 
   // Next combat: map node types are not seeded, so column 1 can contain no
-  // fight. Walk available nodes (non-combat nodes stay on the map) until a
-  // combat/elite node opens a fight, then check the carried traits.
+  // fight. Walk available nodes (rest nodes resolve and return to the map)
+  // until a combat/elite node opens a fight, then check the carried traits.
   let inCombat = false;
   for (let step = 0; step < 12 && !inCombat; step++) {
     const node = await page.evaluate(() => {
@@ -106,7 +106,16 @@ test('trait offer: win a fight, pick a trait, see it on the map and in the next 
       inCombat = true;
     } else {
       await page.waitForTimeout(800);
-      if ((await gameSnapshot(page)).scenes.includes('CombatScene')) inCombat = true;
+      const snapshot = await gameSnapshot(page);
+      if (snapshot.scenes.includes('CombatScene')) {
+        inCombat = true;
+      } else if (snapshot.scenes.includes('RestScene')) {
+        // Rest nodes leave the map; take the free rest and come back before
+        // looking for the next column's fight.
+        await clickWhere(page, 'REST', (c) => c.scene === 'RestScene' && c.name === 'rest_rest');
+        await waitForScene(page, 'MapScene', 20_000);
+        await page.waitForTimeout(400);
+      }
     }
   }
   expect(inCombat, 'a reachable combat node should open a fight').toBe(true);
