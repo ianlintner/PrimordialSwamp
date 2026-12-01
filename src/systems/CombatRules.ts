@@ -16,9 +16,11 @@ export interface IntentState {
 export type CombatRng = Pick<SeededRandom, 'next' | 'nextFloat' | 'weightedPick'>;
 
 export const DEFEND_MULTIPLIER = 1.5;
+/** Player bracing cuts incoming damage by half after normal defense mitigation. */
+export const DEFEND_DAMAGE_MULTIPLIER = 0.5;
 export const ABILITY_MULTIPLIER = 1.5;
 export const ABILITY_DEFENSE_IGNORE = 0.5;
-export const HEAVY_MULTIPLIER = 1.6;
+export const HEAVY_MULTIPLIER = 2.0;
 export const REST_HEAL_FRACTION = 0.1;
 export const LOW_HP_FRACTION = 0.3;
 export const DAMAGE_VARIANCE_MIN = 0.9;
@@ -30,9 +32,20 @@ export function previewDamage(baseDamage: number, defense: number): number {
 }
 
 /** The single rolled damage formula used by every attack in combat. */
-export function rollDamage(rng: CombatRng, baseDamage: number, defense: number): number {
+export function rollDamage(
+  rng: CombatRng,
+  baseDamage: number,
+  defense: number,
+  defending = false
+): number {
   const roll = rng.nextFloat(DAMAGE_VARIANCE_MIN, DAMAGE_VARIANCE_MAX);
-  return Math.max(1, Math.floor(baseDamage * (100 / (100 + defense)) * roll));
+  const rolled = Math.max(1, Math.floor(baseDamage * (100 / (100 + defense)) * roll));
+  return defending ? defendedDamage(rolled) : rolled;
+}
+
+/** Bracing halves incoming damage; integer damage still floors at 1. */
+export function defendedDamage(damage: number): number {
+  return Math.max(1, Math.floor(damage * DEFEND_DAMAGE_MULTIPLIER));
 }
 
 /** Enemy defense while its `defend` intent is active. */
@@ -79,9 +92,9 @@ export function previewIntentDamage(
   playerDefending = false
 ): number {
   if (intent === 'defend' || intent === 'rest') return 0;
-  const effectiveDefense = playerDefending ? defendedDefense(defense) : defense;
   const baseDamage = intent === 'heavy' ? attack * HEAVY_MULTIPLIER : attack;
-  return previewDamage(baseDamage, effectiveDefense);
+  const damage = previewDamage(baseDamage, defense);
+  return playerDefending ? defendedDamage(damage) : damage;
 }
 
 /** Exact text drawn into `enemyIntentText` above the enemy. */
@@ -99,4 +112,73 @@ export function formatIntentLabel(
 /** HP after a `rest` intent: 10% of max HP, never above max. */
 export function restHeal(hp: number, maxHp: number): number {
   return Math.min(maxHp, hp + Math.max(1, Math.floor(maxHp * REST_HEAL_FRACTION)));
+}
+
+/**
+ * Player action economy and status ticks. These values used to be literals in
+ * CombatScene; they live here so the headless balance sim replays the real
+ * combat rules instead of copying formulas out of a Phaser scene.
+ */
+export const ATTACK_STAMINA_COST = 10;
+export const DEFEND_STAMINA_RECOVERY = 15;
+export const ABILITY_STAMINA_COST = 30;
+export const ABILITY_COOLDOWN_TURNS = 3;
+export const ABILITY_BLEED_CHANCE = 0.5;
+export const STATUS_DURATION = 3;
+
+export type CombatStatusType = 'bleeding' | 'poisoned' | 'stunned';
+export const STATUS_TICK_DAMAGE: Record<CombatStatusType, number> = {
+  bleeding: 5,
+  poisoned: 3,
+  stunned: 0,
+};
+
+export interface CombatStatus {
+  type: CombatStatusType;
+  remainingDuration: number;
+  tickDamage: number;
+}
+
+/** Structural seam shared with the scene's richer StatusEffect objects. */
+export interface TimedStatus {
+  type?: string;
+  remainingDuration: number;
+  tickDamage?: number;
+}
+
+/** Add or extend a status (immutable) with the run's shared duration/tick data. */
+export function withStatus(
+  statuses: readonly CombatStatus[],
+  type: CombatStatusType,
+  duration = STATUS_DURATION
+): CombatStatus[] {
+  const existing = statuses.find((status) => status.type === type);
+  if (existing) {
+    return statuses.map((status) =>
+      status.type === type
+        ? { ...status, remainingDuration: Math.max(status.remainingDuration, duration) }
+        : status
+    );
+  }
+  return [...statuses, { type, remainingDuration: duration, tickDamage: STATUS_TICK_DAMAGE[type] }];
+}
+
+export interface StatusTick<T extends TimedStatus> {
+  hp: number;
+  statuses: T[];
+  /** True when a stun survives this tick and should skip the next action. */
+  stunned: boolean;
+}
+
+/** One end-of-turn status tick: damage over time, durations, stun check. */
+export function tickStatuses<T extends TimedStatus>(statuses: readonly T[], hp: number): StatusTick<T> {
+  let nextHp = hp;
+  const remaining: T[] = [];
+  for (const status of statuses) {
+    if (status.tickDamage) nextHp = Math.max(0, nextHp - status.tickDamage);
+    if (status.remainingDuration > 1) {
+      remaining.push({ ...status, remainingDuration: status.remainingDuration - 1 });
+    }
+  }
+  return { hp: nextHp, statuses: remaining, stunned: remaining.some((s) => s.type === 'stunned') };
 }

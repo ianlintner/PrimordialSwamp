@@ -20,6 +20,15 @@ import {
   HEAVY_MULTIPLIER,
   restHeal,
   rollDamage,
+  ABILITY_BLEED_CHANCE,
+  ABILITY_COOLDOWN_TURNS,
+  ABILITY_STAMINA_COST,
+  ATTACK_STAMINA_COST,
+  DEFEND_STAMINA_RECOVERY,
+  STATUS_DURATION,
+  STATUS_TICK_DAMAGE,
+  tickStatuses,
+  type CombatStatusType,
   type EnemyIntent,
 } from '../systems/CombatRules';
 import {
@@ -782,29 +791,24 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private processStatusEffects(combatant: Combatant): void {
-    const activeEffects: StatusEffect[] = [];
-    
-    for (const effect of combatant.statusEffects) {
-      // Apply tick effects
+    const before = combatant.statusEffects;
+    // One shared tick engine with the headless sim (CombatRules.tickStatuses).
+    const tick = tickStatuses(before, combatant.hp);
+
+    for (const effect of before) {
       if (effect.type === StatusEffectType.BLEEDING || effect.type === StatusEffectType.POISONED) {
-        const damage = effect.tickDamage || 5;
-        combatant.hp = Math.max(0, combatant.hp - damage);
+        const damage = effect.tickDamage || STATUS_TICK_DAMAGE[effect.type as CombatStatusType];
         this.addLog(`${combatant.name} takes ${damage} ${effect.name} damage!`);
       } else if (effect.type === StatusEffectType.STUNNED) {
         this.addLog(`${combatant.name} is stunned!`);
       }
-      
-      // Decrement duration
-      effect.remainingDuration--;
-      
-      if (effect.remainingDuration > 0) {
-        activeEffects.push(effect);
-      } else {
+      if (effect.remainingDuration <= 1) {
         this.addLog(`${combatant.name}'s ${effect.name} wore off.`);
       }
     }
-    
-    combatant.statusEffects = activeEffects;
+
+    combatant.hp = tick.hp;
+    combatant.statusEffects = tick.statuses;
     this.updateCombatUI();
   }
 
@@ -821,7 +825,7 @@ export class CombatScene extends Phaser.Scene {
         name: type.toUpperCase(),
         duration: duration,
         remainingDuration: duration,
-        tickDamage: type === StatusEffectType.BLEEDING ? 5 : (type === StatusEffectType.POISONED ? 3 : 0)
+        tickDamage: STATUS_TICK_DAMAGE[type as CombatStatusType] ?? 0
       };
       target.statusEffects.push(effect);
       this.addLog(`${target.name} is now ${type}!`);
@@ -860,7 +864,7 @@ export class CombatScene extends Phaser.Scene {
 
   private playerAttack(): void {
     if (!this.playerCanAct) return;
-    const staminaCost = 10;
+    const staminaCost = ATTACK_STAMINA_COST;
     if (this.player.stamina < staminaCost) {
       this.addLog('Not enough stamina!');
       return;
@@ -910,7 +914,7 @@ export class CombatScene extends Phaser.Scene {
     this.addLog('You brace for impact! (Defense UP)');
     
     // Recover some stamina
-    this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 15);
+    this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + DEFEND_STAMINA_RECOVERY);
     this.updateCombatUI();
     this.enemyTurn();
   }
@@ -922,7 +926,7 @@ export class CombatScene extends Phaser.Scene {
       return;
     }
 
-    const staminaCost = 30;
+    const staminaCost = ABILITY_STAMINA_COST;
     if (this.player.stamina < staminaCost) {
       this.addLog('Not enough stamina!');
       return;
@@ -945,14 +949,14 @@ export class CombatScene extends Phaser.Scene {
     
     this.enemy.hp = Math.max(0, this.enemy.hp - damage);
     this.player.stamina -= staminaCost;
-    this.player.abilityCooldown = 3; // 3 turn cooldown
+    this.player.abilityCooldown = ABILITY_COOLDOWN_TURNS;
     
     this.addLog(`You use a special ability for ${damage} damage!`);
     this.playHitEffect('enemy');
     
     // Chance to apply Bleed
-    if (this.rng.chance(0.5)) {
-      this.applyStatusEffect(this.enemy, StatusEffectType.BLEEDING, 3);
+    if (this.rng.chance(ABILITY_BLEED_CHANCE)) {
+      this.applyStatusEffect(this.enemy, StatusEffectType.BLEEDING, STATUS_DURATION);
     }
     this.applyOnAttackTraits(damage);
     
@@ -1062,11 +1066,11 @@ export class CombatScene extends Phaser.Scene {
         } else {
           this.playAttackAnimation('enemy');
 
-          const defense = this.playerDefending ? defendedDefense(this.player.defense) : this.player.defense;
+          const defense = this.player.defense;
           const baseDamage = executedIntent === 'heavy'
             ? this.enemy.attack * HEAVY_MULTIPLIER
             : this.enemy.attack;
-          const rolled = rollDamage(this.rng, baseDamage, defense);
+          const rolled = rollDamage(this.rng, baseDamage, defense, this.playerDefending);
 
           // ON_HIT traits: damage reduction (iron scales) and reflect (thorned skin).
           const onHit = resolveOnHit(this.player.traits, rolled);

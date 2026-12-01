@@ -35,8 +35,9 @@ describe('GameStateManager', () => {
       expect(run).not.toBeNull();
       expect(run?.dinosaur).toBe(DinosaurType.DEINONYCHUS);
       expect(run?.seed).toBe('test-seed-123');
-      expect(run?.health).toBe(60); // Deinonychus base HP, not a hardcoded 100
-      expect(run?.stamina).toBe(70);
+      const deinonychus = dinosaursData.find((d) => d.id === DinosaurType.DEINONYCHUS)!;
+      expect(run?.health).toBe(deinonychus.baseStats.health); // data-driven, not a hardcoded 100
+      expect(run?.stamina).toBe(deinonychus.baseStats.stamina);
       expect(run?.maxHpBonus).toBe(0);
       expect(run?.maxStaminaBonus).toBe(0);
       expect(run?.fossilsSpent).toBe(0);

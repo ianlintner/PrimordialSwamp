@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   abilityDamage,
   chooseIntent,
+  defendedDamage,
   defendedDefense,
   formatIntentLabel,
+  HEAVY_MULTIPLIER,
   previewDamage,
   previewIntentDamage,
   restHeal,
@@ -44,7 +46,14 @@ describe('CombatRules damage', () => {
     expect(rollDamage(fixedRng(1.1), 20, 10)).toBe(20); // floor(18.1818 * 1.1)
   });
 
-  it('applies 1.5x defense while defending and ignores half defense for abilities', () => {
+  it('halves incoming damage when the player braces, after defense mitigation', () => {
+    expect(defendedDamage(18)).toBe(9);
+    expect(defendedDamage(1)).toBe(1); // integer damage still floors at one
+    expect(rollDamage(fixedRng(1.0), 20, 10, true)).toBe(9);
+    expect(rollDamage(fixedRng(1.1), 20, 10, true)).toBe(10);
+  });
+
+  it('boosts enemy defense 1.5x while it defends and ignores half defense for abilities', () => {
     expect(defendedDefense(10)).toBe(15);
     expect(previewDamage(20, defendedDefense(10))).toBe(17);
     expect(abilityDamage(20, 20)).toBe(27); // floor(30 * 100/110)
@@ -85,11 +94,14 @@ describe('CombatRules intents', () => {
     const attack = 12;
     const defense = 2;
     expect(previewIntentDamage('attack', attack, defense)).toBe(previewDamage(attack, defense));
-    expect(previewIntentDamage('heavy', attack, defense)).toBe(previewDamage(attack * 1.6, defense));
+    expect(previewIntentDamage('heavy', attack, defense)).toBe(previewDamage(attack * HEAVY_MULTIPLIER, defense));
     expect(previewIntentDamage('defend', attack, defense)).toBe(0);
     expect(previewIntentDamage('rest', attack, defense)).toBe(0);
     expect(previewIntentDamage('attack', attack, defense, true)).toBe(
-      previewDamage(attack, defendedDefense(defense))
+      defendedDamage(previewDamage(attack, defense))
+    );
+    expect(previewIntentDamage('heavy', attack, defense, true)).toBe(
+      defendedDamage(previewDamage(attack * HEAVY_MULTIPLIER, defense))
     );
   });
 

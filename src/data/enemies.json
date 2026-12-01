@@ -6,9 +6,7 @@
     "biome": "forest",
     "emoji": "🦎",
     "stats": {
-      "hp": 35,
-      "attack": 6,
-      "defense": 1,
+      "hp": 16,      "attack": 3,      "defense": 1,
       "speed": 9
     },
     "abilities": ["swarm_attack", "quick_bite"],
@@ -34,9 +32,7 @@
     "biome": "plains",
     "emoji": "🦖",
     "stats": {
-      "hp": 40,
-      "attack": 7,
-      "defense": 2,
+      "hp": 18,      "attack": 4,      "defense": 2,
       "speed": 9
     },
     "abilities": ["sickle_claw", "pack_tactics", "feint_attack"],
@@ -62,9 +58,7 @@
     "biome": "plains",
     "emoji": "🥚",
     "stats": {
-      "hp": 35,
-      "attack": 5,
-      "defense": 3,
+      "hp": 16,      "attack": 2,      "defense": 3,
       "speed": 8
     },
     "abilities": ["beak_strike", "nest_defense", "evasive_dash"],
@@ -90,9 +84,7 @@
     "biome": "forest",
     "emoji": "🦖",
     "stats": {
-      "hp": 55,
-      "attack": 8,
-      "defense": 3,
+      "hp": 25,      "attack": 4,      "defense": 3,
       "speed": 7
     },
     "abilities": ["double_crest_display", "slashing_bite", "ambush_pounce"],
@@ -118,9 +110,7 @@
     "biome": "forest",
     "emoji": "🦕",
     "stats": {
-      "hp": 80,
-      "attack": 6,
-      "defense": 7,
+      "hp": 36,      "attack": 3,      "defense": 7,
       "speed": 3
     },
     "abilities": ["tail_spike", "plate_display", "thagomizer"],
@@ -146,9 +136,7 @@
     "biome": "plains",
     "emoji": "🦴",
     "stats": {
-      "hp": 30,
-      "attack": 6,
-      "defense": 2,
+      "hp": 14,      "attack": 3,      "defense": 2,
       "speed": 10
     },
     "abilities": ["rapid_strike", "pack_hunt", "nimble_dodge"],
@@ -174,9 +162,7 @@
     "biome": "forest",
     "emoji": "🌿",
     "stats": {
-      "hp": 90,
-      "attack": 8,
-      "defense": 6,
+      "hp": 40,      "attack": 4,      "defense": 6,
       "speed": 5
     },
     "abilities": ["thumb_spike", "herd_call", "rearing_stomp"],
@@ -202,9 +188,7 @@
     "biome": "plains",
     "emoji": "🦏",
     "stats": {
-      "hp": 100,
-      "attack": 10,
-      "defense": 8,
+      "hp": 45,      "attack": 5,      "defense": 8,
       "speed": 4
     },
     "abilities": ["horn_charge", "shield_stance", "frill_display", "gore"],
@@ -230,9 +214,7 @@
     "biome": "plains",
     "emoji": "🦏",
     "stats": {
-      "hp": 95,
-      "attack": 9,
-      "defense": 9,
+      "hp": 43,      "attack": 4,      "defense": 9,
       "speed": 4
     },
     "abilities": ["boss_ram", "herd_defense", "nasal_boss_strike"],
@@ -258,9 +240,7 @@
     "biome": "swamp",
     "emoji": "🦎",
     "stats": {
-      "hp": 70,
-      "attack": 11,
-      "defense": 4,
+      "hp": 32,      "attack": 6,      "defense": 4,
       "speed": 6
     },
     "abilities": ["sail_thermoregulation", "powerful_bite", "ambush"],
@@ -286,9 +266,7 @@
     "biome": "cliffs",
     "emoji": "🦅",
     "stats": {
-      "hp": 50,
-      "attack": 8,
-      "defense": 3,
+      "hp": 22,      "attack": 4,      "defense": 3,
       "speed": 10
     },
     "abilities": ["dive_bomb", "evasive_flight", "fish_snatch"],
@@ -314,9 +292,7 @@
     "biome": "cliffs",
     "emoji": "🦅",
     "stats": {
-      "hp": 80,
-      "attack": 12,
-      "defense": 4,
+      "hp": 36,      "attack": 6,      "defense": 4,
       "speed": 9
     },
     "abilities": ["giant_dive", "ground_stalk", "intimidating_size", "beak_spear"],
@@ -342,9 +318,7 @@
     "biome": "swamp",
     "emoji": "🐊",
     "stats": {
-      "hp": 90,
-      "attack": 12,
-      "defense": 9,
+      "hp": 40,      "attack": 6,      "defense": 9,
       "speed": 5
     },
     "abilities": ["death_roll", "ambush", "crushing_jaws", "tail_sweep"],
@@ -370,9 +344,7 @@
     "biome": "swamp",
     "emoji": "🐊",
     "stats": {
-      "hp": 130,
-      "attack": 16,
-      "defense": 10,
+      "hp": 58,      "attack": 8,      "defense": 10,
       "speed": 4
     },
     "abilities": ["death_roll", "ambush_lunge", "bone_crushing_bite", "water_drag"],
@@ -398,9 +370,7 @@
     "biome": "coastal",
     "emoji": "🐋",
     "stats": {
-      "hp": 140,
-      "attack": 18,
-      "defense": 7,
+      "hp": 63,      "attack": 9,      "defense": 7,
       "speed": 8
     },
     "abilities": ["ocean_lunge", "crushing_bite", "tail_propulsion", "drag_under"],
@@ -426,9 +396,7 @@
     "biome": "coastal",
     "emoji": "🦈",
     "stats": {
-      "hp": 120,
-      "attack": 17,
-      "defense": 8,
+      "hp": 54,      "attack": 8,      "defense": 8,
       "speed": 7
     },
     "abilities": ["crushing_jaws", "flipper_dash", "ambush_strike"],
@@ -454,9 +422,7 @@
     "biome": "forest",
     "emoji": "🦖",
     "stats": {
-      "hp": 120,
-      "attack": 14,
-      "defense": 6,
+      "hp": 54,      "attack": 7,      "defense": 6,
       "speed": 7
     },
     "abilities": ["savage_bite", "hatchet_attack", "predator_instinct", "pack_alpha"],
@@ -482,9 +448,7 @@
     "biome": "swamp",
     "emoji": "🦖",
     "stats": {
-      "hp": 150,
-      "attack": 16,
-      "defense": 7,
+      "hp": 68,      "attack": 8,      "defense": 7,
       "speed": 6
     },
     "abilities": ["aquatic_hunter", "sail_intimidation", "crushing_jaws", "tail_sweep"],
@@ -510,9 +474,7 @@
     "biome": "plains",
     "emoji": "🐂",
     "stats": {
-      "hp": 110,
-      "attack": 15,
-      "defense": 5,
+      "hp": 50,      "attack": 8,      "defense": 5,
       "speed": 9
     },
     "abilities": ["bull_rush", "intimidating_horns", "rapid_strikes", "blitz_attack"],
@@ -538,9 +500,7 @@
     "biome": "forest",
     "emoji": "🦖",
     "stats": {
-      "hp": 135,
-      "attack": 15,
-      "defense": 6,
+      "hp": 61,      "attack": 8,      "defense": 6,
       "speed": 6
     },
     "abilities": ["high_spined_attack", "grasping_claws", "pursuit_predator"],
@@ -566,9 +526,7 @@
     "biome": "forest",
     "emoji": "🦖",
     "stats": {
-      "hp": 180,
-      "attack": 22,
-      "defense": 8,
+      "hp": 81,      "attack": 11,      "defense": 8,
       "speed": 7
     },
     "abilities": ["slice_and_dice", "pack_hunter_alpha", "bloodlust", "giant_stomp"],
@@ -594,9 +552,7 @@
     "biome": "forest",
     "emoji": "🦥",
     "stats": {
-      "hp": 160,
-      "attack": 18,
-      "defense": 12,
+      "hp": 72,      "attack": 9,      "defense": 12,
       "speed": 4
     },
     "abilities": ["scythe_claws", "defensive_sweep", "herbivore_fury", "claw_fury"],
@@ -622,9 +578,7 @@
     "biome": "all",
     "emoji": "🦖",
     "stats": {
-      "hp": 200,
-      "attack": 20,
-      "defense": 10,
+      "hp": 90,      "attack": 10,      "defense": 10,
       "speed": 6
     },
     "abilities": ["bone_crushing_bite", "apex_roar", "relentless_pursuit", "tyrant_rage"],
@@ -650,9 +604,7 @@
     "biome": "coastal",
     "emoji": "🦈",
     "stats": {
-      "hp": 220,
-      "attack": 25,
-      "defense": 8,
+      "hp": 99,      "attack": 12,      "defense": 8,
       "speed": 8
     },
     "abilities": ["mega_bite", "ocean_terror", "blood_frenzy", "ramming_attack"],
@@ -678,9 +630,7 @@
     "biome": "forest",
     "emoji": "🐀",
     "stats": {
-      "hp": 25,
-      "attack": 5,
-      "defense": 2,
+      "hp": 11,      "attack": 2,      "defense": 2,
       "speed": 7
     },
     "abilities": ["crushing_bite", "burrow_escape", "nocturnal_attack"],
@@ -706,9 +656,7 @@
     "biome": "forest",
     "emoji": "🦡",
     "stats": {
-      "hp": 35,
-      "attack": 6,
-      "defense": 3,
+      "hp": 16,      "attack": 3,      "defense": 3,
       "speed": 6
     },
     "abilities": ["powerful_bite", "grapple", "den_ambush"],
@@ -734,9 +682,7 @@
     "biome": "forest",
     "emoji": "🐜",
     "stats": {
-      "hp": 20,
-      "attack": 4,
-      "defense": 1,
+      "hp": 9,      "attack": 2,      "defense": 1,
       "speed": 5
     },
     "abilities": ["swarm_attack", "venomous_bite", "overwhelming_numbers"],
@@ -762,9 +708,7 @@
     "biome": "swamp",
     "emoji": "🪰",
     "stats": {
-      "hp": 30,
-      "attack": 5,
-      "defense": 2,
+      "hp": 14,      "attack": 2,      "defense": 2,
       "speed": 10
     },
     "abilities": ["dive_attack", "aerial_harassment", "mandible_strike"],
@@ -790,9 +734,7 @@
     "biome": "swamp",
     "emoji": "🪱",
     "stats": {
-      "hp": 75,
-      "attack": 8,
-      "defense": 8,
+      "hp": 34,      "attack": 4,      "defense": 8,
       "speed": 4
     },
     "abilities": ["armored_segments", "coiling_crush", "toxic_secretion"],
@@ -818,9 +760,7 @@
     "biome": "coastal",
     "emoji": "🐢",
     "stats": {
-      "hp": 100,
-      "attack": 7,
-      "defense": 11,
+      "hp": 45,      "attack": 4,      "defense": 11,
       "speed": 4
     },
     "abilities": ["shell_retreat", "flipper_strike", "crushing_beak"],
@@ -846,9 +786,7 @@
     "biome": "coastal",
     "emoji": "🦎",
     "stats": {
-      "hp": 110,
-      "attack": 16,
-      "defense": 7,
+      "hp": 50,      "attack": 8,      "defense": 7,
       "speed": 7
     },
     "abilities": ["ambush_lunge", "death_roll", "crushing_jaws"],
@@ -874,9 +812,7 @@
     "biome": "plains",
     "emoji": "🦅",
     "stats": {
-      "hp": 65,
-      "attack": 11,
-      "defense": 4,
+      "hp": 29,      "attack": 6,      "defense": 4,
       "speed": 9
     },
     "abilities": ["beak_strike", "pursuit", "kick_attack"],
@@ -902,9 +838,7 @@
     "biome": "swamp",
     "emoji": "🐗",
     "stats": {
-      "hp": 80,
-      "attack": 12,
-      "defense": 6,
+      "hp": 36,      "attack": 6,      "defense": 6,
       "speed": 7
     },
     "abilities": ["boar_croc_charge", "tusk_gore", "galloping_pursuit"],

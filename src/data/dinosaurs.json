@@ -52,11 +52,11 @@
       "curiosity": 7
     },
     "baseStats": {
-      "health": 60,
-      "attack": 8,
-      "defense": 3,
+      "health": 85,
+      "attack": 12,
+      "defense": 5,
       "speed": 9,
-      "stamina": 70
+      "stamina": 80
     },
     "growthRates": {
       "health": 8,
@@ -143,11 +143,11 @@
       "curiosity": 3
     },
     "baseStats": {
-      "health": 120,
-      "attack": 5,
-      "defense": 10,
+      "health": 145,
+      "attack": 8,
+      "defense": 13,
       "speed": 3,
-      "stamina": 90
+      "stamina": 100
     },
     "growthRates": {
       "health": 15,
@@ -234,11 +234,11 @@
       "curiosity": 9
     },
     "baseStats": {
-      "health": 40,
-      "attack": 6,
-      "defense": 2,
+      "health": 65,
+      "attack": 11,
+      "defense": 4,
       "speed": 10,
-      "stamina": 50
+      "stamina": 65
     },
     "growthRates": {
       "health": 5,
