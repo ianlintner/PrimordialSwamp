@@ -5,6 +5,7 @@ import { NodeType } from '../types/Encounter.types';
 import { StatusEffect, StatusEffectType } from '../types/Combat.types';
 import dinosaursData from '../data/dinosaurs.json';
 import { GameStateManager } from '../managers/GameStateManager';
+import { drawSpecies } from '../art/DinoArt';
 import { COMBAT_TOOLTIPS } from '../utils/TooltipHelper';
 import { buildVictorySummary, depthFromNodeId } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
@@ -39,6 +40,18 @@ import {
   resolveOnKillHeal,
   resolveTurnStartHeal,
 } from '../systems/TraitEffects';
+
+/** Combat log panel geometry (PS-LOOK 4/5): clear of the art, bars and buttons. */
+const LOG_PANEL = { x: 48, y: 96, width: 392, height: 128 } as const;
+const LOG_TEXT_X = 60;
+const LOG_TEXT_Y = 128;
+/** Rendered log text may be at most this tall (bottom <= 216, inside the panel). */
+const LOG_MAX_TEXT_HEIGHT = 88;
+/** Raw history kept in memory; what is shown is trimmed by measured height. */
+const LOG_HISTORY_LIMIT = 30;
+/** Species art box (px) and its centre y for both combatants. */
+const ART_SIZE = 140;
+const ART_Y = 310;
 
 interface Combatant {
   id?: string;
@@ -100,6 +113,8 @@ export class CombatScene extends Phaser.Scene {
   /** The action currently shown above the enemy, executed verbatim next turn. */
   private intent: EnemyIntent = 'attack';
   private enemyIntentText?: Phaser.GameObjects.Text;
+  private playerSprite?: Phaser.GameObjects.Container;
+  private enemySprite?: Phaser.GameObjects.Container;
   private actionCallbacks: Record<string, () => void> = {};
 
   constructor() {
@@ -187,6 +202,7 @@ export class CombatScene extends Phaser.Scene {
     const { WIDTH, HEIGHT } = GAME_CONFIG;
     // Phaser reuses scene instances; never inherit a lock from a prior fight.
     this.playerCanAct = true;
+    this.combatLog = [];
     
     // Fade in
     this.cameras.main.fadeIn(300);
@@ -303,7 +319,7 @@ export class CombatScene extends Phaser.Scene {
   private createEnemyIntentText(height: number): void {
     this.enemyIntentText = this.add.text(
       GAME_CONFIG.WIDTH - 250,
-      height / 2 - 132,
+      height / 2 - 152,
       'INTENT:',
       {
         fontSize: '19px',
@@ -335,6 +351,7 @@ export class CombatScene extends Phaser.Scene {
     // VS circle background
     const vsBg = this.add.circle(width / 2, height / 2 - 40, 35, 0x1a1a1a, 1);
     vsBg.setStrokeStyle(3, 0x4a4a4a);
+    vsBg.setName('vsSeparator');
     
     // VS text
     this.add.text(width / 2, height / 2 - 40, 'VS', {
@@ -368,9 +385,10 @@ export class CombatScene extends Phaser.Scene {
     const platform = this.add.ellipse(x, y + 60, 140, 30, 0x2a2a2a, 0.5);
     platform.setStrokeStyle(2, color, 0.3);
     
-    // Dinosaur silhouette graphic instead of emoji
-    const dinoGraphic = this.createDinoSilhouette(x, y - 60, combatant.name.toLowerCase(), isPlayer ? 0x4a9d5f : 0xd94a3d);
-    dinoGraphic.setName(isPlayer ? 'playerSprite' : 'enemySprite');
+    // Shared procedural species art; the enemy is mirrored to face the player.
+    const art = this.createSpeciesArt(x, isPlayer);
+    if (isPlayer) this.playerSprite = art;
+    else this.enemySprite = art;
     
     // Name with background
     const nameBg = this.add.rectangle(x, y + 90, 180, 30, 0x1a1a1a, 0.8);
@@ -399,67 +417,95 @@ export class CombatScene extends Phaser.Scene {
     }
   }
 
-  private createDinoSilhouette(x: number, y: number, name: string, color: number): Phaser.GameObjects.Graphics {
-    const graphics = this.add.graphics();
-    graphics.setPosition(x, y);
-    graphics.fillStyle(color, 1);
-    
-    // Draw dinosaur silhouette based on name (simple shapes)
-    const scale = 1.5;
-    
-    if (name.includes('deinonychus') || name.includes('velociraptor')) {
-      // Raptor shape
-      graphics.beginPath();
-      graphics.moveTo(-30 * scale, 20 * scale);
-      graphics.lineTo(-20 * scale, -10 * scale);
-      graphics.lineTo(0, -25 * scale);
-      graphics.lineTo(20 * scale, -15 * scale);
-      graphics.lineTo(30 * scale, 0);
-      graphics.lineTo(40 * scale, 5 * scale);
-      graphics.lineTo(30 * scale, 15 * scale);
-      graphics.lineTo(10 * scale, 20 * scale);
-      graphics.lineTo(-10 * scale, 25 * scale);
-      graphics.closePath();
-      graphics.fill();
-    } else if (name.includes('ankylosaurus')) {
-      // Armored tank shape
-      graphics.fillEllipse(0, 0, 60 * scale, 35 * scale);
-      graphics.fillCircle(-25 * scale, -5 * scale, 12 * scale);
-      graphics.fillCircle(30 * scale, 5 * scale, 15 * scale);
-    } else if (name.includes('pteranodon')) {
-      // Flying shape
-      graphics.beginPath();
-      graphics.moveTo(-40 * scale, 0);
-      graphics.lineTo(-20 * scale, -20 * scale);
-      graphics.lineTo(0, -5 * scale);
-      graphics.lineTo(20 * scale, -20 * scale);
-      graphics.lineTo(40 * scale, 0);
-      graphics.lineTo(20 * scale, 10 * scale);
-      graphics.lineTo(-20 * scale, 10 * scale);
-      graphics.closePath();
-      graphics.fill();
-    } else {
-      // Generic dinosaur/theropod shape
-      graphics.beginPath();
-      graphics.moveTo(-25 * scale, 25 * scale);
-      graphics.lineTo(-20 * scale, 0);
-      graphics.lineTo(-10 * scale, -20 * scale);
-      graphics.lineTo(10 * scale, -25 * scale);
-      graphics.lineTo(25 * scale, -15 * scale);
-      graphics.lineTo(30 * scale, 0);
-      graphics.lineTo(25 * scale, 20 * scale);
-      graphics.lineTo(0, 25 * scale);
-      graphics.closePath();
-      graphics.fill();
+  private createSpeciesArt(x: number, isPlayer: boolean): Phaser.GameObjects.Container {
+    const fallback = isPlayer ? 'deinonychus' : 'allosaurus';
+    const id = isPlayer ? this.playerDinosaur : (this.enemy.id ?? this.enemyId);
+    let art: Phaser.GameObjects.Container;
+    try {
+      art = drawSpecies(this, id, { size: ART_SIZE, facing: isPlayer ? 'right' : 'left' });
+    } catch {
+      // Unknown ids must never break a fight; draw the clade stand-in instead.
+      art = drawSpecies(this, fallback, { size: ART_SIZE, facing: isPlayer ? 'right' : 'left' });
     }
-    
-    // Add eye
-    graphics.fillStyle(0xffffff, 1);
-    graphics.fillCircle(-5 * scale, -10 * scale, 4 * scale);
-    graphics.fillStyle(0x000000, 1);
-    graphics.fillCircle(-4 * scale, -10 * scale, 2 * scale);
-    
-    return graphics;
+    // Graphics report no bounds in Phaser; a zone gives the container a real
+    // getBounds() box matching the declared art size.
+    art.add(this.add.zone(0, 0, ART_SIZE, ART_SIZE).setName('artBounds'));
+    art.setPosition(x, ART_Y);
+    art.setAlpha(1);
+    art.setName(isPlayer ? 'playerSprite' : 'enemySprite');
+    art.setData('homeX', x);
+
+    if (!this.reducedMotion) {
+      // Idle breathing; the enemy runs slightly out of phase with the player.
+      this.tweens.add({
+        targets: art,
+        scaleY: 1.03,
+        duration: 1400,
+        ease: 'Sine.easeInOut',
+        yoyo: true,
+        repeat: -1,
+        delay: isPlayer ? 0 : 450
+      });
+    }
+    return art;
+  }
+
+  private get reducedMotion(): boolean {
+    return GameStateManager.getInstance().getSettings().accessibility.reducedMotion === true;
+  }
+
+  private spriteFor(who: 'player' | 'enemy'): Phaser.GameObjects.Container | undefined {
+    const sprite = who === 'player' ? this.playerSprite : this.enemySprite;
+    return sprite && sprite.active ? sprite : undefined;
+  }
+
+  /** Brief coloured overlay over the art (Graphics/Containers have no tint). */
+  private flashArt(sprite: Phaser.GameObjects.Container, color: number, duration = 180): void {
+    const flash = this.add.ellipse(0, 0, ART_SIZE * 0.8, ART_SIZE * 0.6, color, 0.45);
+    sprite.add(flash);
+    this.tweens.add({
+      targets: flash,
+      alpha: 0,
+      duration,
+      ease: 'Quad.easeOut',
+      onComplete: () => flash.destroy()
+    });
+  }
+
+  /** Short x tween that always returns the art to its home position. */
+  private nudgeArt(sprite: Phaser.GameObjects.Container, dx: number, duration: number): void {
+    const homeX = sprite.getData('homeX') as number;
+    sprite.x = homeX;
+    this.tweens.add({
+      targets: sprite,
+      x: homeX + dx,
+      duration,
+      yoyo: true,
+      ease: 'Power1',
+      onComplete: () => { sprite.x = homeX; }
+    });
+  }
+
+  private playDefendEffect(defender: 'player' | 'enemy'): void {
+    const sprite = this.spriteFor(defender);
+    if (!sprite) return;
+    if (this.reducedMotion) {
+      this.flashArt(sprite, 0x5fa8ff);
+      return;
+    }
+    // Shield shimmer: an outline ellipse that swells slightly and fades.
+    const shield = this.add.ellipse(0, 0, ART_SIZE * 0.9, ART_SIZE * 0.8);
+    shield.setStrokeStyle(3, 0x5fa8ff, 0.9);
+    sprite.add(shield);
+    this.tweens.add({
+      targets: shield,
+      alpha: 0,
+      scaleX: 1.1,
+      scaleY: 1.1,
+      duration: 420,
+      ease: 'Sine.easeOut',
+      onComplete: () => shield.destroy()
+    });
   }
 
   private createHealthBar(
@@ -475,6 +521,7 @@ export class CombatScene extends Phaser.Scene {
     // Background
     const bg = this.add.rectangle(x, y, width, height, 0x2a2a2a);
     bg.setStrokeStyle(2, 0x4a9d5f);
+    bg.setName(isPlayer ? 'playerHealthPanel' : 'enemyHealthPanel');
     
     // Fill
     const fillWidth = (current / max) * width;
@@ -502,6 +549,7 @@ export class CombatScene extends Phaser.Scene {
     // Background
     const bg = this.add.rectangle(x, y, width, height, 0x2a2a2a);
     bg.setStrokeStyle(2, 0x4a8bd9);
+    bg.setName('playerStaminaPanel');
     
     // Fill
     const fillWidth = (current / max) * width;
@@ -523,7 +571,9 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private createActionButtons(): void {
-    const buttonY = GAME_CONFIG.HEIGHT - 180;
+    // 10 px below the old row: at HEIGHT - 180 the button tops (y 520) cut
+    // through the stamina bar (y 512..528). Found by the PS-LOOK 4/5 pairwise check.
+    const buttonY = GAME_CONFIG.HEIGHT - 170;
     const buttonSpacing = 160;
     const startX = 200;
 
@@ -755,38 +805,51 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private createCombatLog(): void {
-    const x = 50;
-    const y = 120;
-    
-    this.add.text(x, y, 'COMBAT LOG:', {
-      fontSize: '18px',
+    this.add.rectangle(LOG_PANEL.x, LOG_PANEL.y, LOG_PANEL.width, LOG_PANEL.height, 0x1f261f, 0.92)
+      .setOrigin(0, 0)
+      .setStrokeStyle(2, 0x4a9d5f)
+      .setName('combatLogPanel');
+
+    this.add.text(60, 102, 'COMBAT LOG:', {
+      fontSize: '16px',
       color: '#4a9d5f',
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
-    });
-    
-    this.add.rectangle(x + 200, y + 100, 380, 180, 0x2a2a2a)
-      .setStrokeStyle(2, 0x4a9d5f)
-      .setOrigin(0.5);
-    
-    this.add.text(x + 10, y + 20, '', {
-      fontSize: '14px',
+    }).setOrigin(0, 0).setName('combatLogHeader');
+
+    this.add.text(LOG_TEXT_X, LOG_TEXT_Y, '', {
+      fontSize: '13px',
       color: '#cccccc',
       fontFamily: 'Courier New, monospace',
-      wordWrap: { width: 360 },
-      lineSpacing: 5
-    }).setName('combatLogText');
+      wordWrap: { width: 368 },
+      lineSpacing: 3
+    }).setOrigin(0, 0).setName('combatLogText');
   }
 
   private addLog(message: string): void {
     this.combatLog.push(`[T${this.turn}] ${message}`);
-    if (this.combatLog.length > 8) {
+    if (this.combatLog.length > LOG_HISTORY_LIMIT) {
       this.combatLog.shift();
     }
-    
+
     const logText = this.children.getByName('combatLogText') as Phaser.GameObjects.Text;
-    if (logText) {
+    if (!logText) return;
+    logText.setText(this.combatLog.join('\n'));
+
+    // Trim the OLDEST entries by measured height so wrapped lines never
+    // leave the panel, however long the messages are.
+    while (logText.height > LOG_MAX_TEXT_HEIGHT && this.combatLog.length > 1) {
+      this.combatLog.shift();
       logText.setText(this.combatLog.join('\n'));
+    }
+    // A single entry taller than the panel is shortened with an ellipsis.
+    if (logText.height > LOG_MAX_TEXT_HEIGHT) {
+      let entry = this.combatLog[0] ?? '';
+      while (logText.height > LOG_MAX_TEXT_HEIGHT && entry.length > 1) {
+        entry = entry.slice(0, -2);
+        logText.setText(`${entry.trimEnd()}…`);
+      }
+      this.combatLog[0] = logText.text;
     }
   }
 
@@ -912,6 +975,7 @@ export class CombatScene extends Phaser.Scene {
     this.playerCanAct = false;
     this.playerDefending = true;
     this.addLog('You brace for impact! (Defense UP)');
+    this.playDefendEffect('player');
     
     // Recover some stamina
     this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + DEFEND_STAMINA_RECOVERY);
@@ -1057,6 +1121,7 @@ export class CombatScene extends Phaser.Scene {
       if (executedIntent === 'defend') {
         this.enemyDefending = true;
         this.addLog(`${this.enemy.name} braces for impact!`);
+        this.playDefendEffect('enemy');
       } else {
         this.enemyDefending = false;
         if (executedIntent === 'rest') {
@@ -1264,54 +1329,52 @@ export class CombatScene extends Phaser.Scene {
     });
   }
 
+  /** Fire-and-forget visuals: turn timing never waits on these tweens. */
   private playHitEffect(target: 'player' | 'enemy'): void {
-    // Screen shake
-    this.cameras.main.shake(200, 0.01);
-    
-    // Flash target
-    const sprite = target === 'player' 
-      ? this.children.getByName('playerSprite') as Phaser.GameObjects.Sprite
-      : this.children.getByName('enemySprite') as Phaser.GameObjects.Sprite;
-      
-    if (sprite) {
-      this.tweens.add({
-        targets: sprite,
-        alpha: 0,
-        duration: 50,
-        yoyo: true,
-        repeat: 3
-      });
-      
-      // Damage particles
-      const particles = this.add.particles(sprite.x, sprite.y, 'pixel', {
-        speed: { min: 50, max: 150 },
-        angle: { min: 0, max: 360 },
-        scale: { start: 1, end: 0 },
-        lifespan: 500,
-        quantity: 10,
-        tint: 0xff0000
-      });
-      
-      this.time.delayedCall(500, () => particles.destroy());
+    const sprite = this.spriteFor(target);
+    if (!sprite) return;
+
+    if (this.reducedMotion) {
+      // No shake, particles or movement: a brief tint flash only.
+      this.flashArt(sprite, 0xff4d4d);
+      return;
     }
+
+    this.cameras.main.shake(200, 0.01);
+
+    // Brief flicker that always settles at full opacity.
+    this.tweens.add({
+      targets: sprite,
+      alpha: 0.35,
+      duration: 50,
+      yoyo: true,
+      repeat: 1,
+      onComplete: () => sprite.setAlpha(1),
+      onStop: () => sprite.setAlpha(1)
+    });
+    this.flashArt(sprite, 0xff4d4d);
+
+    // Small recoil away from the attacker.
+    this.nudgeArt(sprite, target === 'player' ? -10 : 10, 80);
+
+    const particles = this.add.particles(sprite.x, sprite.y, 'pixel', {
+      speed: { min: 50, max: 150 },
+      angle: { min: 0, max: 360 },
+      scale: { start: 1, end: 0 },
+      lifespan: 500,
+      quantity: 10,
+      tint: 0xff0000
+    });
+    this.time.delayedCall(500, () => particles.destroy());
   }
 
   private playAttackAnimation(attacker: 'player' | 'enemy'): void {
-    const sprite = attacker === 'player'
-      ? this.children.getByName('playerSprite') as Phaser.GameObjects.Sprite
-      : this.children.getByName('enemySprite') as Phaser.GameObjects.Sprite;
-      
-    if (sprite) {
-      const originalX = sprite.x;
-      const forwardX = attacker === 'player' ? originalX + 50 : originalX - 50;
-      
-      this.tweens.add({
-        targets: sprite,
-        x: forwardX,
-        duration: 100,
-        yoyo: true,
-        ease: 'Power1'
-      });
+    const sprite = this.spriteFor(attacker);
+    if (!sprite) return;
+    if (this.reducedMotion) {
+      this.flashArt(sprite, 0xffffff);
+      return;
     }
+    this.nudgeArt(sprite, attacker === 'player' ? 50 : -50, 100);
   }
 }
