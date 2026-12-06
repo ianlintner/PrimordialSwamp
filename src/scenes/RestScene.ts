@@ -6,6 +6,7 @@ import { getRunMaxStats } from '../utils/RunStats';
 import { rollTraitOffer } from '../systems/TraitOffers';
 import { createTraitOfferUI } from '../utils/TraitOfferUI';
 import { Sfx } from '../audio/Sfx';
+import { fadeInScene, fadeToScene } from '../utils/transition';
 
 interface RestSceneData {
   dinosaur: DinosaurType;
@@ -22,6 +23,7 @@ export class RestScene extends Phaser.Scene {
   private nodeId = '';
   private optionObjects: Phaser.GameObjects.GameObject[] = [];
   private resolving = false;
+  private finishing = false;
   private chosenTraitId?: string;
 
   constructor() {
@@ -33,6 +35,7 @@ export class RestScene extends Phaser.Scene {
     this.nodeId = '';
     this.optionObjects = [];
     this.resolving = false;
+    this.finishing = false;
     this.chosenTraitId = undefined;
   }
 
@@ -48,6 +51,7 @@ export class RestScene extends Phaser.Scene {
     }
 
     this.nodeId = pending;
+    fadeInScene(this, 300);
     this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x14231f);
     this.add.text(WIDTH / 2, 70, '🔥 REST SITE — CHOOSE ONE', {
       fontFamily: TYPOGRAPHY.FONT_FAMILY,
@@ -212,12 +216,19 @@ export class RestScene extends Phaser.Scene {
       padding: { x: 30, y: 10 }
     }).setOrigin(0.5).setAlpha(0.45).setName('rest_continue');
     continueBtn.on('pointerdown', () => {
+      if (this.finishing || !this.chosenTraitId) return;
+      // Disable the button before charging so a fast second tap cannot
+      // spend fossils twice while the scene fades out.
+      if (GameStateManager.getInstance().getFossilBalance() < REST_SITE.STUDY_COST) return;
+      continueBtn.disableInteractive().setAlpha(0.45);
       Sfx.getInstance().play('uiClick');
       this.finish();
     });
   }
 
   private finish(): void {
+    if (this.finishing) return;
+    this.finishing = true;
     Sfx.getInstance().play('uiConfirm');
     const manager = GameStateManager.getInstance();
     if (this.chosenTraitId) {
@@ -226,6 +237,6 @@ export class RestScene extends Phaser.Scene {
       manager.addTrait(this.chosenTraitId);
     }
     manager.completeRestNode(this.nodeId);
-    this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.sceneData.dinosaur });
+    fadeToScene(this, SCENE_KEYS.MAP, { dinosaur: this.sceneData.dinosaur });
   }
 }

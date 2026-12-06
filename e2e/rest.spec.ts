@@ -222,3 +222,42 @@ test('rest site STUDY opens a 1-of-3 seeded trait offer and commits the node', a
   expect(after.currentRun.nodesVisited).toContain(nodeId);
   expect(after.currentRun.traits).toContain(offers[0]);
 });
+
+test('rest STUDY CONTINUE double-tap charges fossils exactly once', async ({ page }) => {
+  await startRun(page);
+  await resumeWithFossils(page, 40);
+  const nodeId = await makeFirstNodeRest(page);
+
+  await clickWhere(page, `rest node ${nodeId}`, (c) => c.scene === 'MapScene' && c.parentName === nodeId);
+  await waitForScene(page, 'RestScene');
+  await page.waitForTimeout(400);
+  await clickWhere(page, 'STUDY', (c) => c.scene === 'RestScene' && c.name === 'rest_study');
+  await page.waitForTimeout(500);
+  const offers = (await gameSnapshot(page)).clickables
+    .filter((c) => c.scene === 'RestScene' && c.name.startsWith('traitOffer_'))
+    .map((c) => c.name.replace('traitOffer_', ''));
+  expect(offers).toHaveLength(3);
+  await clickWhere(page, `trait card ${offers[0]}`, (c) =>
+    c.scene === 'RestScene' && c.name === `traitOffer_${offers[0]}`
+  );
+
+  const continueTarget = (await gameSnapshot(page)).clickables.find(
+    (c) => c.scene === 'RestScene' && c.name === 'rest_continue'
+  );
+  expect(continueTarget, 'CONTINUE should be clickable after choosing a trait').toBeDefined();
+  const box = await page.locator('canvas').first().boundingBox();
+  if (!box) throw new Error('Canvas bounding box unavailable');
+  const x = box.x + (continueTarget!.x / 1280) * box.width;
+  const y = box.y + (continueTarget!.y / 720) * box.height;
+  // Two taps inside the fade window: the second one must be ignored.
+  await page.mouse.click(x, y);
+  await page.mouse.click(x, y);
+
+  await waitForScene(page, 'MapScene', 20_000);
+  await page.waitForTimeout(400);
+  const after = await savedRun(page);
+  expect(after.currentRun.fossilsCollected).toBe(40);
+  expect(after.currentRun.fossilsSpent).toBe(20);
+  expect(after.currentRun.traits).toEqual([offers[0]]);
+  expect(after.currentRun.nodesVisited).toContain(nodeId);
+});

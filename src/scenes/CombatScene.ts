@@ -13,6 +13,8 @@ import { getRunMaxStats } from '../utils/RunStats';
 import { SeededRandom } from '../utils/SeededRandom';
 import { createCombatRng } from '../utils/CombatRandom';
 import { Sfx } from '../audio/Sfx';
+import { damageNumberContent } from '../utils/damageNumbers';
+import { fadeInScene, fadeToScene } from '../utils/transition';
 import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
 import {
   abilityDamage,
@@ -205,8 +207,8 @@ export class CombatScene extends Phaser.Scene {
     this.playerCanAct = true;
     this.combatLog = [];
     
-    // Fade in
-    this.cameras.main.fadeIn(300);
+    // Fade in (kept short so clickable controls stay above the helper's alpha cut-off).
+    fadeInScene(this, 300);
     
     // Atmospheric combat background
     this.createCombatBackground(WIDTH, HEIGHT);
@@ -453,6 +455,39 @@ export class CombatScene extends Phaser.Scene {
 
   private get reducedMotion(): boolean {
     return GameStateManager.getInstance().getSettings().accessibility.reducedMotion === true;
+  }
+
+  /**
+   * PS-FEEL 4/4: short-lived floating text above the affected combatant.
+   * Non-interactive so it never steals a click from the action buttons, and
+   * placed above the art (y ~255) well clear of the button row at y ~540.
+   */
+  private spawnDamageNumber(target: 'player' | 'enemy', amount: number, heal = false): void {
+    const content = damageNumberContent(amount, heal);
+    if (!content) return;
+
+    const x = target === 'player' ? 250 : GAME_CONFIG.WIDTH - 250;
+    const text = this.add.text(x, ART_Y - 55, content.text, {
+      fontSize: heal ? '26px' : '30px',
+      color: content.color,
+      fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold',
+      stroke: '#111811',
+      strokeThickness: 4
+    })
+      .setOrigin(0.5)
+      .setDepth(30)
+      .setName('damageNumber');
+
+    const duration = 650;
+    this.tweens.add({
+      targets: text,
+      alpha: 0,
+      y: this.reducedMotion ? text.y : text.y - 34,
+      duration,
+      ease: 'Quad.easeOut',
+      onComplete: () => text.destroy()
+    });
   }
 
   private spriteFor(who: 'player' | 'enemy'): Phaser.GameObjects.Container | undefined {
@@ -863,6 +898,7 @@ export class CombatScene extends Phaser.Scene {
       if (effect.type === StatusEffectType.BLEEDING || effect.type === StatusEffectType.POISONED) {
         const damage = effect.tickDamage || STATUS_TICK_DAMAGE[effect.type as CombatStatusType];
         this.addLog(`${combatant.name} takes ${damage} ${effect.name} damage!`);
+        this.spawnDamageNumber(combatant === this.player ? 'player' : 'enemy', damage);
       } else if (effect.type === StatusEffectType.STUNNED) {
         this.addLog(`${combatant.name} is stunned!`);
       }
@@ -919,6 +955,7 @@ export class CombatScene extends Phaser.Scene {
       const healed = Math.min(result.heal, this.player.maxHp - this.player.hp);
       this.player.hp += healed;
       if (healed > 0) this.addLog(`You heal ${healed} HP!`);
+      this.spawnDamageNumber('player', healed, true);
     }
     for (const status of result.statuses) {
       this.addLog(`${status.trait} triggered!`);
@@ -959,6 +996,7 @@ export class CombatScene extends Phaser.Scene {
     
     this.addLog(`You attack for ${damage} damage!`);
     this.playHitEffect('enemy');
+    this.spawnDamageNumber('enemy', damage);
     
     // ON_ATTACK traits (lifesteal, bleed, stun) with the damage just dealt.
     this.applyOnAttackTraits(damage);
@@ -1021,6 +1059,7 @@ export class CombatScene extends Phaser.Scene {
     
     this.addLog(`You use a special ability for ${damage} damage!`);
     this.playHitEffect('enemy');
+    this.spawnDamageNumber('enemy', damage);
     
     // Chance to apply Bleed
     if (this.rng.chance(ABILITY_BLEED_CHANCE)) {
@@ -1054,7 +1093,7 @@ export class CombatScene extends Phaser.Scene {
       this.addLog('You successfully flee from combat!');
       GameStateManager.getInstance().updatePlayerStats(this.player.hp, this.player.stamina);
       this.time.delayedCall(1000, () => {
-        this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.playerDinosaur });
+        fadeToScene(this, SCENE_KEYS.MAP, { dinosaur: this.playerDinosaur });
       });
     } else {
       this.addLog('Failed to flee!');
@@ -1082,6 +1121,7 @@ export class CombatScene extends Phaser.Scene {
     if (regen > 0) {
       this.player.hp += regen;
       this.addLog(`You regenerate ${regen} HP.`);
+      this.spawnDamageNumber('player', regen, true);
       this.updateCombatUI();
     }
     
@@ -1132,6 +1172,7 @@ export class CombatScene extends Phaser.Scene {
           const healed = restHeal(this.enemy.hp, this.enemy.maxHp) - this.enemy.hp;
           this.enemy.hp += healed;
           this.addLog(`${this.enemy.name} rests and recovers ${healed} HP!`);
+          this.spawnDamageNumber('enemy', healed, true);
         } else {
           this.playAttackAnimation('enemy');
 
@@ -1149,10 +1190,12 @@ export class CombatScene extends Phaser.Scene {
           Sfx.getInstance().play('playerHit');
           const verb = executedIntent === 'heavy' ? 'unleashes a heavy attack' : 'attacks';
           this.addLog(`${this.enemy.name} ${verb} for ${damage} damage!`);
+          this.spawnDamageNumber('player', damage);
           if (onHit.reduced > 0) this.addLog(`Your armor absorbs ${onHit.reduced}!`);
           if (onHit.reflected > 0) {
             this.enemy.hp = Math.max(0, this.enemy.hp - onHit.reflected);
             this.addLog(`${this.enemy.name} takes ${onHit.reflected} reflected damage!`);
+            this.spawnDamageNumber('enemy', onHit.reflected);
           }
           this.playHitEffect('player');
         }
@@ -1250,6 +1293,7 @@ export class CombatScene extends Phaser.Scene {
     if (killHeal > 0) {
       this.player.hp += killHeal;
       this.addLog(`You feast and heal ${killHeal} HP!`);
+      this.spawnDamageNumber('player', killHeal, true);
       this.updateCombatUI();
     }
     
@@ -1295,11 +1339,11 @@ export class CombatScene extends Phaser.Scene {
       if (isBossVictory) {
         // Win state: record a victory (not a death) and clear the current run.
         manager.endRun(true);
-        this.scene.start(SCENE_KEYS.VICTORY, victorySummary);
+        fadeToScene(this, SCENE_KEYS.VICTORY, victorySummary);
         return;
       }
 
-      this.scene.start(SCENE_KEYS.REWARDS, {
+      fadeToScene(this, SCENE_KEYS.REWARDS, {
         dinosaur: this.playerDinosaur,
         nodeId: this.nodeId,
         enemyName: this.enemy.name,
@@ -1325,7 +1369,7 @@ export class CombatScene extends Phaser.Scene {
     GameStateManager.getInstance().clearCurrentRun();
     
     this.time.delayedCall(1500, () => {
-      this.scene.start(SCENE_KEYS.GAME_OVER, {
+      fadeToScene(this, SCENE_KEYS.GAME_OVER, {
         enemyName: this.enemy.name,
         depth: depth,
         combatsWon: combatsWon,
