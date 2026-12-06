@@ -111,7 +111,7 @@ describe('Sfx audio engine', () => {
     expect(sfx.getProbe().total).toBe(1);
   });
 
-  it('applies master × sfx gain to the sfx bus after applySettings()', () => {
+  it('applies master once at the master node and sfx/music at their buses after applySettings()', () => {
     const manager = GameStateManager.getInstance();
     manager.updateMasterVolume(0.5);
     manager.updateSfxVolume(0.8);
@@ -124,8 +124,33 @@ describe('Sfx audio engine', () => {
 
     const context = FakeAudioContext.instances[0];
     const gains = context.createGain.mock.results.map((result) => result.value as FakeNode);
-    expect(gains[1].gain.value).toBeCloseTo(0.4);
-    expect(gains[2].gain.value).toBeCloseTo(0.125);
+    // Effective sfx output = master (0.5) × sfx (0.8) = 0.4, not master² × sfx.
+    expect(gains[0].gain.value).toBeCloseTo(0.5);
+    expect(gains[1].gain.value).toBeCloseTo(0.8);
+    expect(gains[2].gain.value).toBeCloseTo(0.25);
+  });
+
+  it('does not rate-limit enemyHit against a recent playerHit', () => {
+    const sfx = Sfx.getInstance();
+    sfx.unlock();
+    sfx.play('playerHit');
+    sfx.play('enemyHit');
+    expect(sfx.getProbe().counts.playerHit).toBe(1);
+    expect(sfx.getProbe().counts.enemyHit).toBe(1);
+  });
+
+  it('does not consume the hit rate-limit window when the voice cap rejects a cue', () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const sfx = Sfx.getInstance();
+    sfx.unlock();
+    // Play 8 non-hit cues so the voice cap is saturated.
+    for (let i = 0; i < 8; i++) sfx.play('uiClick');
+    sfx.play('playerHit');
+    expect(sfx.getProbe().counts.playerHit).toBe(0);
+    // Free one voice; the rejected hit must not have consumed the 40 ms window.
+    vi.advanceTimersByTime(100);
+    sfx.play('playerHit');
+    expect(sfx.getProbe().counts.playerHit).toBe(1);
   });
 
   it('exposes the exact cue set in the probe counts', () => {
@@ -145,7 +170,7 @@ describe('Sfx audio engine', () => {
     );
   });
 
-  it('resumes a suspended context on the gesture after unmuting', () => {
+  it('resumes on setMuted(false) without requiring another gesture', () => {
     const manager = GameStateManager.getInstance();
     manager.setMuted(true);
     const sfx = Sfx.getInstance();
@@ -153,10 +178,12 @@ describe('Sfx audio engine', () => {
     const context = FakeAudioContext.instances[0];
     expect(context.resume).not.toHaveBeenCalled();
 
-    // Ticket 3's mute controls call setMuted; the next gesture calls unlock().
+    // The mute control is a gesture; main.ts may already have dropped its
+    // listeners, so unmuting must resume by itself.
     sfx.setMuted(false);
-    sfx.unlock();
     expect(context.resume).toHaveBeenCalledTimes(1);
     expect(context.state).toBe('running');
+    sfx.play('uiClick');
+    expect(sfx.getProbe().total).toBe(1);
   });
 });

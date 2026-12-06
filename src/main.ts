@@ -113,7 +113,7 @@ window.addEventListener('load', () => {
   // may have happened while muted, which leaves the context suspended.
   const unlock = (): void => {
     Sfx.getInstance().unlock();
-    if (window.__psAudio?.contextState === 'running') {
+    if (window.__psAudio?.contextState === 'running' && !window.__psAudio.muted) {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
     }

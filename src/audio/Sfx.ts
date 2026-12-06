@@ -60,7 +60,8 @@ const SHAPES: Record<SfxCue, CueShape> = {
   nodeSelect: { frequency: 392, endFrequency: 587, duration: 0.1, wave: 'triangle', peak: 0.3 }
 };
 
-const isHitCue = (cue: SfxCue): boolean => cue === 'playerHit' || cue === 'enemyHit';
+const isHitCue = (cue: SfxCue): cue is 'playerHit' | 'enemyHit' =>
+  cue === 'playerHit' || cue === 'enemyHit';
 
 function emptyCounts(): Record<SfxCue, number> {
   const counts = {} as Record<SfxCue, number>;
@@ -84,7 +85,10 @@ export class Sfx {
   private counts = emptyCounts();
   private total = 0;
   private voices = 0;
-  private lastHitAt = -Infinity;
+  private lastHitAt: Record<'playerHit' | 'enemyHit', number> = {
+    playerHit: -Infinity,
+    enemyHit: -Infinity
+  };
   private musicPlaying = false;
 
   private constructor() {}
@@ -128,16 +132,19 @@ export class Sfx {
     const sfx = Number.isFinite(settings.sfxVolume) ? settings.sfxVolume : 1;
     const music = Number.isFinite(settings.musicVolume) ? settings.musicVolume : 1;
     this.masterGain.gain.value = master;
-    this.sfxGain.gain.value = master * sfx;
-    this.musicGain.gain.value = master * music;
+    this.sfxGain.gain.value = sfx;
+    this.musicGain.gain.value = music;
   }
 
   public setMuted(muted: boolean): void {
     GameStateManager.getInstance().setMuted(muted);
     if (muted) {
       if (this.context && this.context.state === 'running') void this.context.suspend();
-    } else if (this.context && this.context.state === 'suspended') {
-      // Only a real gesture can resume; main.ts installs that listener.
+    } else {
+      // Unmute is itself a UI gesture (probe, M key, HUD/toggle in ticket 3),
+      // so the context may be resumed here even if main.ts already removed
+      // its one-shot gesture listeners after the first successful unlock.
+      if (this.context && this.context.state === 'suspended') void this.context.resume();
     }
   }
 
@@ -147,10 +154,10 @@ export class Sfx {
     if (GameStateManager.getInstance().isMuted()) return;
     if (isHitCue(cue)) {
       const now = Date.now();
-      if (now - this.lastHitAt < HIT_INTERVAL_MS) return;
-      this.lastHitAt = now;
+      if (now - this.lastHitAt[cue] < HIT_INTERVAL_MS) return;
     }
     if (this.voices >= MAX_VOICES || !this.sfxGain) return;
+    if (isHitCue(cue)) this.lastHitAt[cue] = Date.now();
 
     const shape = SHAPES[cue];
     const now = context.currentTime;
