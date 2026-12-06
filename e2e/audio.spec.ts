@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
+import { clickWhere, dismissHowTo, gameSnapshot, waitAndClickWhere, waitForScene } from './helpers';
 
 const SEED = 'ps-audio-1';
 const AUTOPLAY_WARNING = /AudioContext was not allowed to start/i;
@@ -208,24 +208,22 @@ test.describe('sfx probe', () => {
   test('Map HUD muteButton toggles the same persisted setting', async ({ page }) => {
     await page.goto(`/?seed=${SEED}`);
     await waitForScene(page, 'MenuScene');
-    await clickWhere(page, 'START NEW RUN', (c) =>
+    await waitAndClickWhere(page, 'START NEW RUN', (c) =>
       c.scene === 'MenuScene' && c.label.includes('START NEW RUN')
     );
     await waitForScene(page, 'CharacterSelectScene');
-    await clickWhere(page, 'a dinosaur card', (c) =>
+    // Dinosaur cards fade in over 600-800 ms; wait for one to be reported as
+    // clickable instead of racing the tween (the CI flake in this test).
+    await waitAndClickWhere(page, 'a dinosaur card', (c) =>
       c.scene === 'CharacterSelectScene' && !['BACK', 'START RUN'].includes(c.label)
     );
-    await clickWhere(page, 'START RUN', (c) =>
+    await waitAndClickWhere(page, 'START RUN', (c) =>
       c.scene === 'CharacterSelectScene' && c.label === 'START RUN'
     );
     await dismissHowTo(page);
     await waitForScene(page, 'MapScene');
 
-    const icon = (await gameSnapshot(page)).clickables.find(
-      (c) => c.scene === 'MapScene' && c.name === 'muteButton'
-    );
-    expect(icon, 'Map HUD exposes muteButton').toBeTruthy();
-    await clickWhere(page, 'Map HUD muteButton', (c) =>
+    await waitAndClickWhere(page, 'Map HUD muteButton', (c) =>
       c.scene === 'MapScene' && c.name === 'muteButton'
     );
     await expect.poll(async () => (await probe(page)).muted).toBe(true);
