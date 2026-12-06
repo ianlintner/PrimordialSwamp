@@ -104,6 +104,27 @@ export async function dismissHowTo(page: Page): Promise<void> {
     .toContain('MapScene');
 }
 
+/**
+ * Wait until `gameSnapshot` reports a clickable matching `predicate`, then click
+ * it. Scene transitions often fade controls in over several hundred ms, and a
+ * bare `waitForScene` only proves the scene exists — not that its controls have
+ * reached the alpha threshold `gameSnapshot` reports.
+ */
+export async function waitAndClickWhere(
+  page: Page,
+  description: string,
+  predicate: (candidate: Clickable) => boolean,
+  timeout = 10_000
+): Promise<Clickable> {
+  await expect
+    .poll(async () => (await gameSnapshot(page)).clickables.some(predicate), {
+      timeout,
+      message: `expected a clickable ${description}`
+    })
+    .toBe(true);
+  return clickWhere(page, description, predicate);
+}
+
 /** Compute a Phaser object's game-space centre and click it with the real mouse. */
 export async function clickWhere(
   page: Page,
