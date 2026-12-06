@@ -27,11 +27,17 @@ class FakeParam {
 class FakeNode {
   gain = new FakeParam();
   frequency = new FakeParam();
+  detune = new FakeParam();
   type = 'sine';
   connect = vi.fn();
   start = vi.fn();
   stop = vi.fn();
   disconnect = vi.fn();
+}
+
+class FakeFilter extends FakeNode {
+  type = 'lowpass';
+  Q = new FakeParam();
 }
 
 class FakeAudioContext {
@@ -41,6 +47,7 @@ class FakeAudioContext {
   currentTime = 0;
   destination = new FakeNode();
   createGain = vi.fn(() => new FakeNode());
+  createBiquadFilter = vi.fn(() => new FakeFilter());
   createOscillator = vi.fn(() => new FakeNode());
   createBuffer = vi.fn(() => ({ getChannelData: () => new Float32Array(128) }));
   createBufferSource = vi.fn(() => new FakeNode());
@@ -64,6 +71,11 @@ function installFakeContext(): void {
   FakeAudioContext.instances = [];
   setAudioContextFactoryForTests(() => new FakeAudioContext() as unknown as AudioContext);
   resetSfxForTests();
+}
+
+/** Let context.resume().then(startMusic) microtasks finish. */
+async function flush(): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
 describe('Sfx audio engine', () => {
@@ -203,5 +215,87 @@ describe('Sfx audio engine', () => {
     expect(context.state).toBe('running');
     sfx.play('uiClick');
     expect(sfx.getProbe().total).toBe(1);
+  });
+
+  it('starts one procedural bed on the music bus after an unmuted gesture', async () => {
+    const sfx = Sfx.getInstance();
+    sfx.unlock();
+    await flush(); // context.resume().then(startMusic)
+
+    const probe = sfx.getProbe();
+    expect(probe.contextState).toBe('running');
+    expect(probe.musicPlaying).toBe(true);
+
+    const context = FakeAudioContext.instances[0];
+    const gains = context.createGain.mock.results.map((r) => r.value as FakeNode);
+    // master, sfx, music, bed gain, LFO depth: 3 detuned voices + LFO.
+    expect(context.createOscillator).toHaveBeenCalledTimes(4);
+    expect(context.createBiquadFilter).toHaveBeenCalledTimes(1);
+    expect(gains[2].gain.value).toBeCloseTo(0.5); // default music bus volume
+    const bedGain = gains[3].gain;
+    expect(bedGain.setValueAtTime).toHaveBeenCalledWith(0.12, 0); // bed headroom
+    const oscillators = context.createOscillator.mock.results.map((r) => r.value as FakeNode);
+    for (const oscillator of oscillators) expect(oscillator.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('never starts music while muted and stops it on mute', async () => {
+    const sfx = Sfx.getInstance();
+    GameStateManager.getInstance().setMuted(true);
+    sfx.unlock();
+    sfx.startMusic();
+    await flush();
+    expect(sfx.getProbe().musicPlaying).toBe(false);
+    expect(FakeAudioContext.instances[0].createOscillator).not.toHaveBeenCalled();
+
+    sfx.setMuted(false);
+    await flush();
+    expect(sfx.getProbe().musicPlaying).toBe(true);
+
+    const oscillators = FakeAudioContext.instances[0].createOscillator.mock.results.map(
+      (r) => r.value as FakeNode
+    );
+    sfx.setMuted(true);
+    expect(sfx.getProbe().musicPlaying).toBe(false);
+    for (const oscillator of oscillators) expect(oscillator.stop).toHaveBeenCalled();
+  });
+
+  it('does not create a second bed when startMusic is called twice', async () => {
+    const sfx = Sfx.getInstance();
+    sfx.unlock();
+    await flush();
+    sfx.startMusic();
+    sfx.startMusic();
+    expect(FakeAudioContext.instances[0].createOscillator).toHaveBeenCalledTimes(4);
+  });
+
+  it('applies music volume changes live without restarting the bed', async () => {
+    const sfx = Sfx.getInstance();
+    sfx.unlock();
+    await flush();
+    const context = FakeAudioContext.instances[0];
+    const musicBus = context.createGain.mock.results[2].value as FakeNode;
+
+    GameStateManager.getInstance().updateMasterVolume(0.5);
+    GameStateManager.getInstance().updateMusicVolume(0.25);
+    sfx.applySettings();
+    // Gain chain: master 0.5 × music 0.25 = 0.125 effective output.
+    expect(musicBus.gain.value).toBeCloseTo(0.25);
+    expect(context.createOscillator).toHaveBeenCalledTimes(4);
+    expect(sfx.getProbe().musicPlaying).toBe(true);
+  });
+
+  it('Sfx.setMuted reaches the same persisted mute value a fresh load observes', async () => {
+    const manager = GameStateManager.getInstance();
+    const sfx = Sfx.getInstance();
+    // All three UI paths call Sfx.setMuted; assert one persisted field and
+    // that a fresh manager load observes it (no separate localStorage key).
+    sfx.setMuted(true);
+    expect(manager.isMuted()).toBe(true);
+    expect(sfx.getProbe().muted).toBe(true);
+    (GameStateManager as any).instance = undefined;
+    expect(GameStateManager.getInstance().isMuted()).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEY)).toContain('"muted":true');
+    Sfx.getInstance().setMuted(false);
+    expect(GameStateManager.getInstance().isMuted()).toBe(false);
   });
 });

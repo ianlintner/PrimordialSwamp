@@ -17,6 +17,7 @@ export class SettingsScene extends Phaser.Scene {
   private masterVolume: number = 1;
   private musicVolume: number = 0.5;
   private sfxVolume: number = 0.8;
+  private muted: boolean = false;
   private highContrast: boolean = false;
   private reducedMotion: boolean = false;
   /** Id of the panel currently being built; tags members for the layout spec. */
@@ -34,6 +35,7 @@ export class SettingsScene extends Phaser.Scene {
     this.masterVolume = settings.masterVolume;
     this.musicVolume = settings.musicVolume;
     this.sfxVolume = settings.sfxVolume;
+    this.muted = GameStateManager.getInstance().isMuted();
     this.highContrast = settings.accessibility.highContrast;
     this.reducedMotion = settings.accessibility.reducedMotion;
 
@@ -52,12 +54,14 @@ export class SettingsScene extends Phaser.Scene {
     const panelStartY = 150;
     const panelSpacing = 220;
 
-    // Audio Settings Panel
+    // Audio Settings Panel. Four rows (three sliders + mute) fit when the
+    // audio panel uses tighter spacing; accessibility keeps the original.
     this.createPanel(WIDTH / 2 - 300, panelStartY, 'AUDIO', [
       { label: 'Master Volume', type: 'slider', key: 'masterVolume', value: this.masterVolume },
       { label: 'Music Volume', type: 'slider', key: 'musicVolume', value: this.musicVolume },
-      { label: 'SFX Volume', type: 'slider', key: 'sfxVolume', value: this.sfxVolume }
-    ]);
+      { label: 'SFX Volume', type: 'slider', key: 'sfxVolume', value: this.sfxVolume },
+      { label: 'Mute', type: 'toggle', key: 'muted', value: this.muted }
+    ], 56);
 
     // Accessibility Settings Panel
     this.createPanel(WIDTH / 2 + 300, panelStartY, 'ACCESSIBILITY', [
@@ -92,7 +96,7 @@ export class SettingsScene extends Phaser.Scene {
     });
   }
 
-  private createPanel(x: number, y: number, title: string, options: any[]): void {
+  private createPanel(x: number, y: number, title: string, options: any[], spacing = 70): void {
     const panelWidth = PANEL_WIDTH;
     const panelHeight = 300;
 
@@ -112,7 +116,7 @@ export class SettingsScene extends Phaser.Scene {
 
     // Options
     options.forEach((option, index) => {
-      const optionY = y + 90 + (index * 70);
+      const optionY = y + 82 + (index * spacing);
 
       this.add.text(x - PANEL_WIDTH / 2 + PANEL_PADDING, optionY, option.label, {
         fontSize: '18px',
@@ -194,6 +198,7 @@ export class SettingsScene extends Phaser.Scene {
       .setStrokeStyle(2, 0x666666)
       .setInteractive({ useHandCursor: true });
     bg.setData('panel', this.currentPanel);
+    if (key === 'muted') bg.setName('muteToggle');
 
     // Handle
     const handle = this.add.circle(
@@ -211,12 +216,39 @@ export class SettingsScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0, 0.5);
     statusText.setData('panel', this.currentPanel);
+    if (key === 'muted') {
+      statusText.setName('muteToggleStatus');
+      // M key and HUD button can change mute while this scene is open.
+      const sync = (): void => {
+        const muted = GameStateManager.getInstance().isMuted();
+        if (muted === (this as any)[key]) return;
+        (this as any)[key] = muted;
+        bg.setFillStyle(muted ? 0x4a9d5f : 0x444444);
+        statusText.setText(muted ? 'ON' : 'OFF');
+        statusText.setColor(muted ? '#4a9d5f' : '#888888');
+        this.tweens.add({
+          targets: handle,
+          x: muted ? x + toggleWidth / 4 : x - toggleWidth / 4,
+          duration: 150,
+          ease: 'Power2'
+        });
+      };
+      this.events.on(Phaser.Scenes.Events.UPDATE, sync);
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        this.events.off(Phaser.Scenes.Events.UPDATE, sync);
+      });
+    }
 
     // Toggle on click
     bg.on('pointerdown', () => {
       Sfx.getInstance().play('uiClick');
       const newValue = !(this as any)[key];
       (this as any)[key] = newValue;
+      if (key === 'muted') {
+        // Single source of truth: Sfx.setMuted writes + saves through
+        // GameStateManager and also stops/resumes the music bed.
+        Sfx.getInstance().setMuted(newValue);
+      }
 
       // Animate toggle
       this.tweens.add({
@@ -239,6 +271,9 @@ export class SettingsScene extends Phaser.Scene {
     manager.updateMusicVolume(this.musicVolume);
     manager.updateSfxVolume(this.sfxVolume);
     Sfx.getInstance().applySettings();
+    // Mute is owned by GameStateManager/Sfx: honour any M-key change made
+    // while this panel was open instead of restoring a stale local copy.
+    Sfx.getInstance().setMuted(GameStateManager.getInstance().isMuted());
     manager.toggleAccessibility('highContrast', this.highContrast);
     manager.toggleAccessibility('reducedMotion', this.reducedMotion);
   }

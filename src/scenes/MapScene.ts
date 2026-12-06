@@ -9,6 +9,7 @@ import { getRunMaxStats } from '../utils/RunStats';
 import { getTrait } from '../systems/TraitEffects';
 import { drawMapNodeIcon } from '../art/MapIcons';
 import { Sfx } from '../audio/Sfx';
+import { createMuteButton } from '../input/muteButton';
 
 // The right sidebar is three fixed bands inside y=16..704. Keeping the bands
 // fixed (rather than growing with the trait list) is what stops a long run
@@ -125,6 +126,9 @@ export class MapScene extends Phaser.Scene {
     // Back button
     this.createBackButton();
     this.createHelpButton();
+
+    // Same shared mute control as the menu, in the top-left safe area.
+    createMuteButton(this, 100, 40);
 
     // First-run field guide: the map is paused until the player dismisses it.
     this.maybeShowHowTo();

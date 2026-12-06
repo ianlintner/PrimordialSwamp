@@ -164,4 +164,109 @@ test.describe('sfx probe', () => {
     expect(after.contextState).not.toBe('running');
     expect(warnings, `autoplay warnings: ${warnings.join(' | ')}`).toEqual([]);
   });
+
+  /** Icon label as presented to the player (and to gameSnapshot's label). */
+  async function muteIcon(page: Page): Promise<string> {
+    const snapshot = await gameSnapshot(page);
+    const icon = snapshot.clickables.find((c) => c.name === 'muteButton');
+    if (!icon) throw new Error(`No muteButton in ${snapshot.scenes.join(',')}`);
+    return icon.label;
+  }
+
+  test('muteButton persists across reload, M key restores it, and music follows mute', async ({ page }) => {
+    await page.goto(`/?seed=${SEED}`);
+    await waitForScene(page, 'MenuScene');
+    await page.waitForTimeout(400);
+
+    // The first real click is the gesture that unlocks WebAudio and starts the bed.
+    await clickWhere(page, 'muteButton', (c) => c.scene === 'MenuScene' && c.name === 'muteButton');
+    await expect.poll(async () => (await probe(page)).muted).toBe(true);
+    expect(await muteIcon(page)).toMatch(/MUTED/i);
+    expect((await probe(page)).musicPlaying, 'mute stops the bed').toBe(false);
+
+    await page.reload();
+    await waitForScene(page, 'MenuScene');
+    await page.waitForTimeout(400);
+    expect((await probe(page)).muted, 'mute survives reload').toBe(true);
+    expect(await muteIcon(page), 'icon still shows muted after reload').toMatch(/MUTED/i);
+
+    // M is registered once on window, not per scene.
+    await page.keyboard.press('m');
+    await expect.poll(async () => (await probe(page)).muted).toBe(false);
+    expect(await muteIcon(page)).toMatch(/SOUND/i);
+
+    // A gesture after the reload-based unlock resumes both context and bed.
+    await clickWhere(page, 'muteButton', (c) => c.scene === 'MenuScene' && c.name === 'muteButton');
+    await expect.poll(async () => (await probe(page)).muted).toBe(true);
+    expect((await probe(page)).musicPlaying, 'mute stops the bed again').toBe(false);
+
+    await page.keyboard.press('M');
+    await expect.poll(async () => (await probe(page)).musicPlaying, 'unmute resumes the bed').toBe(true);
+    expect(await muteIcon(page)).toMatch(/SOUND/i);
+  });
+
+  test('Map HUD muteButton toggles the same persisted setting', async ({ page }) => {
+    await page.goto(`/?seed=${SEED}`);
+    await waitForScene(page, 'MenuScene');
+    await clickWhere(page, 'START NEW RUN', (c) =>
+      c.scene === 'MenuScene' && c.label.includes('START NEW RUN')
+    );
+    await waitForScene(page, 'CharacterSelectScene');
+    await clickWhere(page, 'a dinosaur card', (c) =>
+      c.scene === 'CharacterSelectScene' && !['BACK', 'START RUN'].includes(c.label)
+    );
+    await clickWhere(page, 'START RUN', (c) =>
+      c.scene === 'CharacterSelectScene' && c.label === 'START RUN'
+    );
+    await dismissHowTo(page);
+    await waitForScene(page, 'MapScene');
+
+    const icon = (await gameSnapshot(page)).clickables.find(
+      (c) => c.scene === 'MapScene' && c.name === 'muteButton'
+    );
+    expect(icon, 'Map HUD exposes muteButton').toBeTruthy();
+    await clickWhere(page, 'Map HUD muteButton', (c) =>
+      c.scene === 'MapScene' && c.name === 'muteButton'
+    );
+    await expect.poll(async () => (await probe(page)).muted).toBe(true);
+    expect(await muteIcon(page)).toMatch(/MUTED/i);
+    expect((await probe(page)).musicPlaying).toBe(false);
+  });
+
+  test('Settings mute toggle shares the persisted value with M and the HUD button', async ({ page }) => {
+    await page.goto(`/?seed=${SEED}`);
+    await waitForScene(page, 'MenuScene');
+    await page.waitForTimeout(900);
+    await clickWhere(page, 'SETTINGS', (c) =>
+      c.scene === 'MenuScene' && c.label.includes('SETTINGS')
+    );
+    await waitForScene(page, 'SettingsScene');
+    await page.waitForTimeout(400);
+
+    const status = async (): Promise<string> =>
+      page.evaluate(() => {
+        const scene = (window as any).__psGame.scene.getScene('SettingsScene');
+        const walk = (objects: any[]): any => {
+          for (const o of objects ?? []) {
+            if (o?.name === 'muteToggleStatus') return o;
+            const found = Array.isArray(o?.list) ? walk(o.list) : undefined;
+            if (found) return found;
+          }
+          return undefined;
+        };
+        return walk(scene?.children?.list ?? [])?.text ?? '';
+      });
+
+    expect(await status(), 'mute starts off').toBe('OFF');
+    await clickWhere(page, 'Settings mute toggle', (c) =>
+      c.scene === 'SettingsScene' && c.name === 'muteToggle'
+    );
+    await expect.poll(async () => (await probe(page)).muted).toBe(true);
+    expect(await status()).toBe('ON');
+
+    // M reaches the same persisted value while Settings is active.
+    await page.keyboard.press('m');
+    await expect.poll(async () => (await probe(page)).muted).toBe(false);
+    expect(await status(), 'the toggle tracks the M key').toBe('OFF');
+  });
 });

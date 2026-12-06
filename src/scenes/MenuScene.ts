@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
+import { createMuteButton } from '../input/muteButton';
 
 export class MenuScene extends Phaser.Scene {
   private titleText!: Phaser.GameObjects.Text;
@@ -91,6 +92,10 @@ export class MenuScene extends Phaser.Scene {
       color: '#444444',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(1);
+
+    // Mute stays in the top-left safe area: clear of the title, buttons and
+    // the bottom fact bar at both desktop and phone viewport sizes.
+    createMuteButton(this, 110, 40);
     
     // Fun fact at bottom
     this.displayRandomFact();
