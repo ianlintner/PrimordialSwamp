@@ -32,6 +32,7 @@ const DEFAULT_SETTINGS: SettingsState = {
   musicVolume: 0.5,
   sfxVolume: 0.8,
   masterVolume: 1,
+  muted: false,
   accessibility: {
     highContrast: false,
     colorBlindMode: 'none',
@@ -385,6 +386,16 @@ export class GameStateManager {
 
   public updateSfxVolume(volume: number): void {
     this.state.settings.sfxVolume = volume;
+    this.saveState();
+  }
+
+  /** Missing on saves written before mute existed: default to audible. */
+  public isMuted(): boolean {
+    return this.state.settings.muted === true;
+  }
+
+  public setMuted(muted: boolean): void {
+    this.state.settings.muted = muted;
     this.saveState();
   }
 

@@ -12,8 +12,15 @@ import { SettingsScene } from './scenes/SettingsScene';
 import { HowToScene } from './scenes/HowToScene';
 import { RestScene } from './scenes/RestScene';
 import { enablePhoneTouchTargets } from './input/touchTargets';
+import { Sfx } from './audio/Sfx';
 
 const PORTRAIT_DISMISS_KEY = 'ps-portrait-continue-dismissed';
+
+declare global {
+  interface Window {
+    __psAudio?: ReturnType<Sfx['getProbe']>;
+  }
+}
 
 /**
  * The rotate prompt is plain DOM so it stays crisp at phone DPR. Its choice is
@@ -99,5 +106,20 @@ window.addEventListener('load', () => {
   initPhoneShell();
   const game = new Phaser.Game(config);
   (window as Window & { __psGame?: Phaser.Game }).__psGame = game;
+  window.__psAudio = Sfx.getInstance().getProbe();
+
+  // Autoplay policy: create/resume the context only from a real gesture.
+  // Keep listening until the context is actually running: the first gesture
+  // may have happened while muted, which leaves the context suspended.
+  const unlock = (): void => {
+    Sfx.getInstance().unlock();
+    if (window.__psAudio?.contextState === 'running') {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    }
+  };
+  window.addEventListener('pointerdown', unlock);
+  window.addEventListener('keydown', unlock);
+
   enablePhoneTouchTargets(game);
 });

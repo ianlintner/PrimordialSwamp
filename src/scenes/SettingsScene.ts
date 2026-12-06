@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
+import { Sfx } from '../audio/Sfx';
 
 /**
  * Panel layout (x relative to the panel centre). The panel is 480 wide
@@ -234,6 +235,7 @@ export class SettingsScene extends Phaser.Scene {
     manager.updateMasterVolume(this.masterVolume);
     manager.updateMusicVolume(this.musicVolume);
     manager.updateSfxVolume(this.sfxVolume);
+    Sfx.getInstance().applySettings();
     manager.toggleAccessibility('highContrast', this.highContrast);
     manager.toggleAccessibility('reducedMotion', this.reducedMotion);
   }
