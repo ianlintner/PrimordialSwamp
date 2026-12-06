@@ -17,6 +17,7 @@ interface FadeCamera {
 export interface FadeScene {
   cameras: { main: FadeCamera };
   scene: { start(key: string, data?: object): unknown };
+  events?: { once(event: string, callback: () => void): unknown };
 }
 
 /** Scenes with a fadeOut in flight; a second click must not start twice. */
@@ -53,6 +54,9 @@ export function fadeToScene(
   const camera = scene.cameras.main;
   camera.fadeOut(Math.min(duration, SCENE_FADE_MS), 0, 0, 0);
   camera.once(FADE_OUT_COMPLETE, start);
+  // If the scene shuts down before the fade completes, release the guard so a
+  // reused scene instance is never silently locked out of future transitions.
+  scene.events?.once('shutdown', () => fading.delete(scene));
 }
 
 /**

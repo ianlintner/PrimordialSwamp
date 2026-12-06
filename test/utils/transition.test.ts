@@ -7,24 +7,34 @@ function makeScene(): FadeScene & {
   fadeIn: ReturnType<typeof vi.fn>;
   once: ReturnType<typeof vi.fn>;
   start: ReturnType<typeof vi.fn>;
+  eventsOnce: ReturnType<typeof vi.fn>;
   completeFade: () => void;
+  shutdown: () => void;
 } {
   let onComplete: (() => void) | undefined;
+  let onShutdown: (() => void) | undefined;
   const fadeOut = vi.fn();
   const fadeIn = vi.fn();
   const once = vi.fn();
   once.mockImplementation((_event: string, cb: () => void) => {
     onComplete = cb;
   });
+  const eventsOnce = vi.fn();
+  eventsOnce.mockImplementation((_event: string, cb: () => void) => {
+    onShutdown = cb;
+  });
   const start = vi.fn();
   return {
     cameras: { main: { fadeOut, fadeIn, once } },
     scene: { start },
+    events: { once: eventsOnce },
     fadeOut,
     fadeIn,
     once,
     start,
-    completeFade: () => onComplete?.()
+    eventsOnce,
+    completeFade: () => onComplete?.(),
+    shutdown: () => onShutdown?.()
   };
 }
 
@@ -92,6 +102,20 @@ describe('fadeToScene', () => {
 
     expect(scene.start).toHaveBeenCalledTimes(2);
     expect(scene.start).toHaveBeenLastCalledWith('MenuScene', undefined);
+  });
+
+  it('releases the guard when the scene shuts down mid-fade', () => {
+    const scene = makeScene();
+
+    fadeToScene(scene, 'MapScene');
+    scene.shutdown();
+    expect(scene.eventsOnce).toHaveBeenCalledWith('shutdown', expect.any(Function));
+
+    fadeToScene(scene, 'MenuScene');
+    expect(scene.fadeOut).toHaveBeenCalledTimes(2);
+    scene.completeFade();
+    expect(scene.start).toHaveBeenCalledTimes(1);
+    expect(scene.start).toHaveBeenCalledWith('MenuScene', undefined);
   });
 
   it('clamps long durations to the shared fade budget', () => {

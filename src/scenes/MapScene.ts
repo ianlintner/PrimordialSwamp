@@ -53,6 +53,7 @@ export class MapScene extends Phaser.Scene {
   private connectionGraphics?: Phaser.GameObjects.Graphics;
   private reachableGraphics?: Phaser.GameObjects.Graphics;
   private edgePulse?: Phaser.Tweens.Tween;
+  private transitioning = false;
 
   constructor() {
     super({ key: SCENE_KEYS.MAP });
@@ -89,6 +90,11 @@ export class MapScene extends Phaser.Scene {
     }
 
     const { WIDTH, HEIGHT, COLORS } = GAME_CONFIG;
+
+    // A scene restart reuses the input plugin; make sure a fade-out from the
+    // previous visit cannot leave the map unclickable.
+    this.transitioning = false;
+    this.input.enabled = true;
 
     fadeInScene(this, 300);
 
@@ -181,7 +187,7 @@ export class MapScene extends Phaser.Scene {
           runDurationMs: 0,
         };
     manager.endRun(true);
-    fadeToScene(this, SCENE_KEYS.VICTORY, summary);
+    this.leaveMap(SCENE_KEYS.VICTORY, summary);
   }
 
   private createSidebarPanel(id: string, top: number, height: number): void {
@@ -759,7 +765,16 @@ export class MapScene extends Phaser.Scene {
     }
   }
   
+  /** Lock map input before a fade so a second click cannot run node side effects. */
+  private leaveMap(key: string, data?: object): void {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    this.input.enabled = false;
+    fadeToScene(this, key, data);
+  }
+
   private selectNode(node: MapNodeUI): void {
+    if (this.transitioning) return;
     console.log('🎯 Selected node:', node.id, node.type);
     Sfx.getInstance().play('nodeSelect');
 
@@ -850,7 +865,7 @@ export class MapScene extends Phaser.Scene {
       case NodeType.COMBAT:
       case NodeType.ELITE:
       case NodeType.BOSS:
-        fadeToScene(this, SCENE_KEYS.COMBAT, {
+        this.leaveMap(SCENE_KEYS.COMBAT, {
           dinosaur: this.selectedDinosaur,
           enemy: node.data.enemy,
           nodeType: node.type,
@@ -922,7 +937,7 @@ export class MapScene extends Phaser.Scene {
     // The choice happens in RestScene; committing the node here would skip it
     // on reload. RestScene calls completeRestNode only after one choice.
     GameStateManager.getInstance().setPendingRestNode(node.id);
-    fadeToScene(this, SCENE_KEYS.REST, { dinosaur: this.selectedDinosaur, nodeId: node.id });
+    this.leaveMap(SCENE_KEYS.REST, { dinosaur: this.selectedDinosaur, nodeId: node.id });
   }
   
   private showMessage(text: string, color: string): void {
@@ -1023,7 +1038,7 @@ export class MapScene extends Phaser.Scene {
     });
     
     button.on('pointerdown', () => {
-      fadeToScene(this, SCENE_KEYS.MENU);
+      this.leaveMap(SCENE_KEYS.MENU);
     });
   }
 

@@ -23,6 +23,7 @@ export class RestScene extends Phaser.Scene {
   private nodeId = '';
   private optionObjects: Phaser.GameObjects.GameObject[] = [];
   private resolving = false;
+  private finishing = false;
   private chosenTraitId?: string;
 
   constructor() {
@@ -34,6 +35,7 @@ export class RestScene extends Phaser.Scene {
     this.nodeId = '';
     this.optionObjects = [];
     this.resolving = false;
+    this.finishing = false;
     this.chosenTraitId = undefined;
   }
 
@@ -214,12 +216,19 @@ export class RestScene extends Phaser.Scene {
       padding: { x: 30, y: 10 }
     }).setOrigin(0.5).setAlpha(0.45).setName('rest_continue');
     continueBtn.on('pointerdown', () => {
+      if (this.finishing || !this.chosenTraitId) return;
+      // Disable the button before charging so a fast second tap cannot
+      // spend fossils twice while the scene fades out.
+      if (GameStateManager.getInstance().getFossilBalance() < REST_SITE.STUDY_COST) return;
+      continueBtn.disableInteractive().setAlpha(0.45);
       Sfx.getInstance().play('uiClick');
       this.finish();
     });
   }
 
   private finish(): void {
+    if (this.finishing) return;
+    this.finishing = true;
     Sfx.getInstance().play('uiConfirm');
     const manager = GameStateManager.getInstance();
     if (this.chosenTraitId) {
