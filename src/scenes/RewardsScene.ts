@@ -3,6 +3,7 @@ import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { createTraitOfferUI } from '../utils/TraitOfferUI';
+import { Sfx } from '../audio/Sfx';
 
 interface RewardData {
   dinosaur: DinosaurType;
@@ -118,6 +119,7 @@ export class RewardsScene extends Phaser.Scene {
     });
 
     continueBtn.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
       this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.rewardData.dinosaur });
     });
 

@@ -5,6 +5,7 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { getRunMaxStats } from '../utils/RunStats';
 import { rollTraitOffer } from '../systems/TraitOffers';
 import { createTraitOfferUI } from '../utils/TraitOfferUI';
+import { Sfx } from '../audio/Sfx';
 
 interface RestSceneData {
   dinosaur: DinosaurType;
@@ -127,7 +128,10 @@ export class RestScene extends Phaser.Scene {
     bg.setInteractive({ useHandCursor: true });
     bg.on('pointerover', () => bg.setFillStyle(0x35574a));
     bg.on('pointerout', () => bg.setFillStyle(0x253c34));
-    bg.on('pointerdown', onClick);
+    bg.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
+      onClick();
+    });
   }
 
   private clearOptions(): void {
@@ -207,10 +211,14 @@ export class RestScene extends Phaser.Scene {
       backgroundColor: '#2a2a2a',
       padding: { x: 30, y: 10 }
     }).setOrigin(0.5).setAlpha(0.45).setName('rest_continue');
-    continueBtn.on('pointerdown', () => this.finish());
+    continueBtn.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
+      this.finish();
+    });
   }
 
   private finish(): void {
+    Sfx.getInstance().play('uiConfirm');
     const manager = GameStateManager.getInstance();
     if (this.chosenTraitId) {
       // The offer is a purchase: charge and grant exactly once, at commit.

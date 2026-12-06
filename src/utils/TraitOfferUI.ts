@@ -4,6 +4,7 @@ import { rollTraitOffer } from '../systems/TraitOffers';
 import { getTrait } from '../systems/TraitEffects';
 import { TraitRarity } from '../types/Trait.types';
 import { GameStateManager } from '../managers/GameStateManager';
+import { Sfx } from '../audio/Sfx';
 
 const RARITY_COLORS: Record<TraitRarity, string> = {
   [TraitRarity.COMMON]: '#9aa5a0',
@@ -135,6 +136,7 @@ export function createTraitOfferUI(
     if (!chosen) return false;
 
     ui.chosenId = id;
+    Sfx.getInstance().play('uiConfirm');
     if (!options.deferCommit) GameStateManager.getInstance().addTrait(id);
 
     for (const card of ui.cards) {

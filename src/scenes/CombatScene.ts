@@ -12,6 +12,7 @@ import { VictorySummary } from '../types/Victory.types';
 import { getRunMaxStats } from '../utils/RunStats';
 import { SeededRandom } from '../utils/SeededRandom';
 import { createCombatRng } from '../utils/CombatRandom';
+import { Sfx } from '../audio/Sfx';
 import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
 import {
   abilityDamage,
@@ -954,6 +955,7 @@ export class CombatScene extends Phaser.Scene {
     
     this.enemy.hp = Math.max(0, this.enemy.hp - damage);
     this.player.stamina -= staminaCost;
+    Sfx.getInstance().play('enemyHit');
     
     this.addLog(`You attack for ${damage} damage!`);
     this.playHitEffect('enemy');
@@ -974,6 +976,7 @@ export class CombatScene extends Phaser.Scene {
     if (!this.playerCanAct) return;
     this.playerCanAct = false;
     this.playerDefending = true;
+    Sfx.getInstance().play('block');
     this.addLog('You brace for impact! (Defense UP)');
     this.playDefendEffect('player');
     
@@ -996,6 +999,7 @@ export class CombatScene extends Phaser.Scene {
       return;
     }
     this.playerCanAct = false;
+    Sfx.getInstance().play('ability');
 
     // Ability: 1.5x attack through half defense, via the shared pure rules.
     const defense = this.enemyDefending ? defendedDefense(this.enemy.defense) : this.enemy.defense;
@@ -1142,6 +1146,7 @@ export class CombatScene extends Phaser.Scene {
           const damage = onHit.damageTaken;
 
           this.player.hp = Math.max(0, this.player.hp - damage);
+          Sfx.getInstance().play('playerHit');
           const verb = executedIntent === 'heavy' ? 'unleashes a heavy attack' : 'attacks';
           this.addLog(`${this.enemy.name} ${verb} for ${damage} damage!`);
           if (onHit.reduced > 0) this.addLog(`Your armor absorbs ${onHit.reduced}!`);
@@ -1237,6 +1242,7 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private victory(): void {
+    Sfx.getInstance().play('victory');
     this.addLog('Enemy defeated! VICTORY!');
 
     // ON_KILL traits (scavenger) heal before the vitals are saved.
@@ -1305,6 +1311,7 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private defeat(): void {
+    Sfx.getInstance().play('defeat');
     this.addLog('You have been defeated...');
     
     // Get run stats before clearing

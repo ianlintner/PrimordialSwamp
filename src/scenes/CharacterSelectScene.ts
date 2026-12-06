@@ -4,6 +4,7 @@ import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { drawSpecies } from '../art/DinoArt';
 import dinosaursData from '../data/dinosaurs.json';
+import { Sfx } from '../audio/Sfx';
 
 /** Inner padding between a dinosaur card's edge and its content. */
 const CARD_PADDING = 16;
@@ -232,6 +233,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     });
     
     bg.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
       this.selectDinosaur(dinoData.id as DinosaurType);
     });
     
@@ -380,6 +382,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     });
 
     bg.on('pointerdown', () => {
+      if (isEnabled()) Sfx.getInstance().play('uiClick');
       if (isEnabled()) callback();
     });
 
@@ -392,6 +395,7 @@ export class CharacterSelectScene extends Phaser.Scene {
 
   private startRun(): void {
     if (!this.selectedDinosaur) return;
+    Sfx.getInstance().play('uiConfirm');
     
     // Initialize game state
     const seed = new URLSearchParams(window.location.search).get('seed')

@@ -4,6 +4,7 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { CODEX_PANEL_BG, drawSpecies } from '../art/DinoArt';
 import { getCodexPage } from '../utils/CodexPagination';
 import enemiesData from '../data/enemies.json';
+import { Sfx } from '../audio/Sfx';
 
 // The ticket reserves y = 130..630 for Codex panels; 500px height lands the
 // bottom edge exactly on 630 while rows and controls stay well clear of it.
@@ -134,14 +135,20 @@ export class CodexScene extends Phaser.Scene {
         }
       });
       bg.on('pointerout', () => this.refreshRow(index));
-      bg.on('pointerdown', () => this.selectEntry(index));
+      bg.on('pointerdown', () => {
+        Sfx.getInstance().play('uiClick');
+        this.selectEntry(index);
+      });
     }
 
     const prev = this.add.text(x + 18, y + height - 32, '◀ PREV', {
       fontSize: '18px', color: '#9fe0b0', fontFamily: MONO
     }).setOrigin(0, 0.5).setName('codexPrev').setData('panel', 'codex-list')
       .setInteractive({ useHandCursor: true });
-    prev.on('pointerdown', () => this.showPage(this.page - 1));
+    prev.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
+      this.showPage(this.page - 1);
+    });
 
     this.pageLabel = this.add.text(x + width / 2, y + height - 32, '', {
       fontSize: '18px', color: '#f0f0f0', fontFamily: MONO
@@ -151,7 +158,10 @@ export class CodexScene extends Phaser.Scene {
       fontSize: '18px', color: '#9fe0b0', fontFamily: MONO
     }).setOrigin(1, 0.5).setName('codexNext').setData('panel', 'codex-list')
       .setInteractive({ useHandCursor: true });
-    next.on('pointerdown', () => this.showPage(this.page + 1));
+    next.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
+      this.showPage(this.page + 1);
+    });
   }
 
   private createDetailsPanel(): void {
@@ -180,7 +190,10 @@ export class CodexScene extends Phaser.Scene {
       button.setColor('#9fe0b0');
       button.setBackgroundColor('#2a2a2a');
     });
-    button.on('pointerdown', () => this.scene.start(SCENE_KEYS.MENU));
+    button.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
+      this.scene.start(SCENE_KEYS.MENU);
+    });
   }
 
   private showPage(page: number): void {

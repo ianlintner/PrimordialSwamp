@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { GAME_CONFIG, SCENE_KEYS } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
+import { Sfx } from '../audio/Sfx';
 
 interface HowToData {
   returnScene: string;
@@ -105,6 +106,7 @@ export class HowToScene extends Phaser.Scene {
   private dismiss(): void {
     if (this.dismissing) return;
     this.dismissing = true;
+    Sfx.getInstance().play('uiConfirm');
 
     GameStateManager.getInstance().markHowToSeen();
     this.scene.resume(this.returnScene);
