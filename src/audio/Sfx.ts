@@ -90,6 +90,8 @@ export class Sfx {
     enemyHit: -Infinity
   };
   private musicPlaying = false;
+  /** Nodes of the single procedural bed; kept so mute can tear it down. */
+  private musicNodes: { oscillators: OscillatorNode[]; lfo: OscillatorNode; filter: BiquadFilterNode; gain: GainNode } | undefined;
 
   private constructor() {}
 
@@ -126,7 +128,9 @@ export class Sfx {
     if (muted) {
       if (this.context.state === 'running') void this.context.suspend();
     } else if (this.context.state === 'suspended') {
-      void this.context.resume();
+      void this.context.resume().then(() => this.startMusic());
+    } else {
+      this.startMusic();
     }
   }
 
@@ -138,18 +142,25 @@ export class Sfx {
     const music = Number.isFinite(settings.musicVolume) ? settings.musicVolume : 1;
     this.masterGain.gain.value = master;
     this.sfxGain.gain.value = sfx;
+    // The music bus is master × music; the bed's own gain stays at its quiet
+    // headroom so bus changes apply live without restarting the oscillators.
     this.musicGain.gain.value = music;
   }
 
   public setMuted(muted: boolean): void {
     GameStateManager.getInstance().setMuted(muted);
     if (muted) {
+      this.stopMusic();
       if (this.context && this.context.state === 'running') void this.context.suspend();
     } else {
       // Unmute is itself a UI gesture (probe, M key, HUD/toggle in ticket 3),
       // so the context may be resumed here even if main.ts already removed
       // its one-shot gesture listeners after the first successful unlock.
-      if (this.context && this.context.state === 'suspended') void this.context.resume();
+      if (this.context && this.context.state === 'suspended') {
+        void this.context.resume().then(() => this.startMusic());
+      } else {
+        this.startMusic();
+      }
     }
   }
 
@@ -202,12 +213,77 @@ export class Sfx {
     this.total++;
   }
 
-  /** Ticket 3 fills this with a procedural bed; this ticket stays silent. */
+  /**
+   * One looping procedural pad for the whole game: three detuned oscillators
+   * through a lowpass whose cutoff drifts on a slow LFO. All nodes live on the
+   * `music` bus, so master × music settings apply live via `applySettings()`.
+   * The context must exist and be running (i.e. a gesture unlocked it) and the
+   * player must be unmuted; otherwise this is a no-op.
+   */
   public startMusic(): void {
-    this.musicPlaying = false;
+    const context = this.context;
+    if (!context || context.state !== 'running' || !this.musicGain) return;
+    if (GameStateManager.getInstance().isMuted()) return;
+    if (this.musicPlaying && this.musicNodes) return;
+    this.stopMusic();
+    this.applySettings();
+
+    const now = context.currentTime;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.Q.value = 0.7;
+
+    const bedGain = context.createGain();
+    // Headroom: the bed must sit under every cue on the sfx bus.
+    bedGain.gain.setValueAtTime(0.12, now);
+    bedGain.connect(filter);
+    filter.connect(this.musicGain);
+
+    const oscillators = [110, 164.81, 220].map((frequency, index) => {
+      const oscillator = context.createOscillator();
+      oscillator.type = index === 1 ? 'triangle' : 'sine';
+      oscillator.frequency.setValueAtTime(frequency, now);
+      oscillator.detune.value = index === 2 ? -6 : index === 0 ? 4 : 0;
+      oscillator.connect(bedGain);
+      oscillator.start(now);
+      return oscillator;
+    });
+
+    const lfo = context.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(0.08, now);
+    const lfoDepth = context.createGain();
+    lfoDepth.gain.setValueAtTime(180, now);
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(filter.frequency);
+    lfo.start(now);
+
+    this.musicNodes = { oscillators, lfo, filter, gain: bedGain };
+    this.musicPlaying = true;
   }
 
   public stopMusic(): void {
+    const nodes = this.musicNodes;
+    if (nodes) {
+      for (const oscillator of nodes.oscillators) {
+        try {
+          oscillator.stop();
+        } catch {
+          // Already stopped (e.g. a repeated mute press): nothing to clean up.
+        }
+        oscillator.disconnect();
+      }
+      try {
+        nodes.lfo.stop();
+      } catch {
+        // See above.
+      }
+      nodes.lfo.disconnect();
+      nodes.filter.disconnect();
+      nodes.gain.disconnect();
+    }
+    this.musicNodes = undefined;
     this.musicPlaying = false;
   }
 

@@ -13,6 +13,7 @@ import { HowToScene } from './scenes/HowToScene';
 import { RestScene } from './scenes/RestScene';
 import { enablePhoneTouchTargets } from './input/touchTargets';
 import { Sfx } from './audio/Sfx';
+import { GameStateManager } from './managers/GameStateManager';
 
 const PORTRAIT_DISMISS_KEY = 'ps-portrait-continue-dismissed';
 
@@ -120,6 +121,16 @@ window.addEventListener('load', () => {
   };
   window.addEventListener('pointerdown', unlock);
   window.addEventListener('keydown', unlock);
+
+  // One global mute shortcut, registered once for the whole game rather than
+  // duplicated in each scene. Phaser scenes do not need to be active for it.
+  window.addEventListener('keydown', (event) => {
+    if (event.key.toLowerCase() !== 'm' || event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target && /^(INPUT|TEXTAREA)$/.test(target.tagName)) return;
+    Sfx.getInstance().setMuted(!GameStateManager.getInstance().isMuted());
+    event.preventDefault();
+  });
 
   enablePhoneTouchTargets(game);
 });
