@@ -10,6 +10,7 @@ import { getTrait } from '../systems/TraitEffects';
 import { drawMapNodeIcon } from '../art/MapIcons';
 import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
+import { fadeInScene, fadeToScene } from '../utils/transition';
 
 // The right sidebar is three fixed bands inside y=16..704. Keeping the bands
 // fixed (rather than growing with the trait list) is what stops a long run
@@ -88,7 +89,9 @@ export class MapScene extends Phaser.Scene {
     }
 
     const { WIDTH, HEIGHT, COLORS } = GAME_CONFIG;
-    
+
+    fadeInScene(this, 300);
+
     // Background
     this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, COLORS.BACKGROUND)
       .setName('mapBackground')
@@ -178,7 +181,7 @@ export class MapScene extends Phaser.Scene {
           runDurationMs: 0,
         };
     manager.endRun(true);
-    this.scene.start(SCENE_KEYS.VICTORY, summary);
+    fadeToScene(this, SCENE_KEYS.VICTORY, summary);
   }
 
   private createSidebarPanel(id: string, top: number, height: number): void {
@@ -847,7 +850,7 @@ export class MapScene extends Phaser.Scene {
       case NodeType.COMBAT:
       case NodeType.ELITE:
       case NodeType.BOSS:
-        this.scene.start(SCENE_KEYS.COMBAT, {
+        fadeToScene(this, SCENE_KEYS.COMBAT, {
           dinosaur: this.selectedDinosaur,
           enemy: node.data.enemy,
           nodeType: node.type,
@@ -919,7 +922,7 @@ export class MapScene extends Phaser.Scene {
     // The choice happens in RestScene; committing the node here would skip it
     // on reload. RestScene calls completeRestNode only after one choice.
     GameStateManager.getInstance().setPendingRestNode(node.id);
-    this.scene.start(SCENE_KEYS.REST, { dinosaur: this.selectedDinosaur, nodeId: node.id });
+    fadeToScene(this, SCENE_KEYS.REST, { dinosaur: this.selectedDinosaur, nodeId: node.id });
   }
   
   private showMessage(text: string, color: string): void {
@@ -1020,7 +1023,7 @@ export class MapScene extends Phaser.Scene {
     });
     
     button.on('pointerdown', () => {
-      this.scene.start(SCENE_KEYS.MENU);
+      fadeToScene(this, SCENE_KEYS.MENU);
     });
   }
 

@@ -158,6 +158,48 @@ export async function tapWhere(
   return target;
 }
 
+/**
+ * Read every floating combat-text object from the live display list. Used by
+ * the PS-FEEL 4/4 e2e gate; `damageNumber` objects are never interactive, so
+ * gameSnapshot (which only reports interactive objects) cannot see them.
+ */
+export async function damageNumbers(page: Page): Promise<Array<{
+  text: string;
+  alpha: number;
+  x: number;
+  y: number;
+  interactive: boolean;
+}>> {
+  return page.evaluate(() => {
+    const game = (window as any).__psGame;
+    const scene = game.scene.getScene('CombatScene');
+    const found: Array<{
+      text: string;
+      alpha: number;
+      x: number;
+      y: number;
+      interactive: boolean;
+    }> = [];
+    const walk = (objects: any[]): void => {
+      for (const obj of objects ?? []) {
+        if (!obj) continue;
+        if (obj.name === 'damageNumber' && obj.visible !== false) {
+          found.push({
+            text: typeof obj.text === 'string' ? obj.text : '',
+            alpha: obj.alpha ?? 1,
+            x: obj.x,
+            y: obj.y,
+            interactive: obj.input?.enabled === true
+          });
+        }
+        if (Array.isArray(obj.list)) walk(obj.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    return found;
+  });
+}
+
 export async function combatSnapshot(page: Page): Promise<CombatSnapshot> {
   return page.evaluate(() => {
     const game = (window as any).__psGame;

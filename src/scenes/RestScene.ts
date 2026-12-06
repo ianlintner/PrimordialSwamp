@@ -6,6 +6,7 @@ import { getRunMaxStats } from '../utils/RunStats';
 import { rollTraitOffer } from '../systems/TraitOffers';
 import { createTraitOfferUI } from '../utils/TraitOfferUI';
 import { Sfx } from '../audio/Sfx';
+import { fadeInScene, fadeToScene } from '../utils/transition';
 
 interface RestSceneData {
   dinosaur: DinosaurType;
@@ -48,6 +49,7 @@ export class RestScene extends Phaser.Scene {
     }
 
     this.nodeId = pending;
+    fadeInScene(this, 300);
     this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x14231f);
     this.add.text(WIDTH / 2, 70, '🔥 REST SITE — CHOOSE ONE', {
       fontFamily: TYPOGRAPHY.FONT_FAMILY,
@@ -226,6 +228,6 @@ export class RestScene extends Phaser.Scene {
       manager.addTrait(this.chosenTraitId);
     }
     manager.completeRestNode(this.nodeId);
-    this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.sceneData.dinosaur });
+    fadeToScene(this, SCENE_KEYS.MAP, { dinosaur: this.sceneData.dinosaur });
   }
 }

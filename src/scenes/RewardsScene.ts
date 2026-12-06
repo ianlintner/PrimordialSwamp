@@ -4,6 +4,7 @@ import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { createTraitOfferUI } from '../utils/TraitOfferUI';
 import { Sfx } from '../audio/Sfx';
+import { fadeInScene, fadeToScene } from '../utils/transition';
 
 interface RewardData {
   dinosaur: DinosaurType;
@@ -28,6 +29,8 @@ export class RewardsScene extends Phaser.Scene {
 
   create(): void {
     const { WIDTH, HEIGHT } = GAME_CONFIG;
+
+    fadeInScene(this, 300);
 
     // Background
     this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x1a2a1a);
@@ -120,7 +123,7 @@ export class RewardsScene extends Phaser.Scene {
 
     continueBtn.on('pointerdown', () => {
       Sfx.getInstance().play('uiClick');
-      this.scene.start(SCENE_KEYS.MAP, { dinosaur: this.rewardData.dinosaur });
+      fadeToScene(this, SCENE_KEYS.MAP, { dinosaur: this.rewardData.dinosaur });
     });
 
     // Fun paleontology fact
