@@ -52,6 +52,7 @@ export interface SettingsState {
   musicVolume: number;
   sfxVolume: number;
   masterVolume: number;
+  muted: boolean;
   accessibility: AccessibilityOptions;
   graphics: GraphicsOptions;
   controls: ControlsOptions;
