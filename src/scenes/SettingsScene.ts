@@ -85,6 +85,8 @@ export class SettingsScene extends Phaser.Scene {
     });
 
     backBtn.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
+      Sfx.getInstance().play('uiConfirm');
       this.saveSettings();
       this.scene.start(SCENE_KEYS.MENU);
     });
@@ -212,6 +214,7 @@ export class SettingsScene extends Phaser.Scene {
 
     // Toggle on click
     bg.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
       const newValue = !(this as any)[key];
       (this as any)[key] = newValue;
 

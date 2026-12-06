@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
+import { Sfx } from '../audio/Sfx';
 
 export class MenuScene extends Phaser.Scene {
   private titleText!: Phaser.GameObjects.Text;
@@ -282,6 +283,7 @@ export class MenuScene extends Phaser.Scene {
     });
     
     bg.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
       this.tweens.add({
         targets: container,
         scaleX: 0.95,
@@ -312,6 +314,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private startGame(): void {
+    Sfx.getInstance().play('uiConfirm');
     // Fade out effect
     this.cameras.main.fadeOut(300, 0, 0, 0);
     this.cameras.main.once('camerafadeoutcomplete', () => {

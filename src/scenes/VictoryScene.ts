@@ -3,6 +3,7 @@ import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 import { VictorySummary } from '../types/Victory.types';
 import dinosaursData from '../data/dinosaurs.json';
+import { Sfx } from '../audio/Sfx';
 
 /**
  * Terminal success scene. Mirrors GameOverScene's layout so victory and defeat
@@ -133,6 +134,8 @@ export class VictoryScene extends Phaser.Scene {
       newRunBtn.setBackgroundColor('#2a2a2a');
     });
     newRunBtn.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
+      Sfx.getInstance().play('uiConfirm');
       this.scene.start(SCENE_KEYS.CHARACTER_SELECT);
     });
 
@@ -153,6 +156,7 @@ export class VictoryScene extends Phaser.Scene {
       menuBtn.setBackgroundColor('#2a2a2a');
     });
     menuBtn.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
       this.scene.start(SCENE_KEYS.MENU);
     });
 

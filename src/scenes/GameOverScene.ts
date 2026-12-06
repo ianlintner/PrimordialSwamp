@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
+import { Sfx } from '../audio/Sfx';
 
 interface GameOverData {
   enemyName: string;
@@ -118,6 +119,8 @@ export class GameOverScene extends Phaser.Scene {
     });
 
     tryAgainBtn.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
+      Sfx.getInstance().play('uiConfirm');
       this.scene.start(SCENE_KEYS.CHARACTER_SELECT);
     });
 
@@ -141,6 +144,7 @@ export class GameOverScene extends Phaser.Scene {
     });
 
     menuBtn.on('pointerdown', () => {
+      Sfx.getInstance().play('uiClick');
       this.scene.start(SCENE_KEYS.MENU);
     });
 

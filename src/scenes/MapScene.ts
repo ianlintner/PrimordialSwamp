@@ -8,6 +8,7 @@ import { VictorySummary } from '../types/Victory.types';
 import { getRunMaxStats } from '../utils/RunStats';
 import { getTrait } from '../systems/TraitEffects';
 import { drawMapNodeIcon } from '../art/MapIcons';
+import { Sfx } from '../audio/Sfx';
 
 // The right sidebar is three fixed bands inside y=16..704. Keeping the bands
 // fixed (rather than growing with the trait list) is what stops a long run
@@ -753,6 +754,7 @@ export class MapScene extends Phaser.Scene {
   
   private selectNode(node: MapNodeUI): void {
     console.log('🎯 Selected node:', node.id, node.type);
+    Sfx.getInstance().play('nodeSelect');
 
     // Persist the player's vitals before any scene change or reload.
     GameStateManager.getInstance().updatePlayerStats(this.playerHealth, this.playerStamina);
