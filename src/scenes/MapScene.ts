@@ -11,6 +11,7 @@ import { drawMapNodeIcon } from '../art/MapIcons';
 import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import { fadeInScene, fadeToScene } from '../utils/transition';
+import { generateMapLayout, getNodeData, SerializableMapNode } from '../utils/mapLayout';
 
 // The right sidebar is three fixed bands inside y=16..704. Keeping the bands
 // fixed (rather than growing with the trait list) is what stops a long run
@@ -409,101 +410,35 @@ export class MapScene extends Phaser.Scene {
   }
 
   private generateMap(): void {
-    
-    const COLUMNS = 5; // 5 depths (columns)
-    const NODES_PER_COLUMN = [1, 3, 3, 3, 1]; // Start->Middle->Boss
-    const mapStartX = 100;
-    const mapStartY = 120;
-    const columnSpacing = 180;
-    const nodeSpacing = 100;
-    
-    // Generate node structure
-    for (let col = 0; col < COLUMNS; col++) {
-      this.nodes[col] = [];
-      const nodesInColumn = NODES_PER_COLUMN[col];
-      const columnX = mapStartX + (col * columnSpacing);
-      
-      for (let row = 0; row < nodesInColumn; row++) {
-        const columnY = mapStartY + (row * nodeSpacing) + 
-                        ((3 - nodesInColumn) * nodeSpacing / 2); // Center vertically
-        
-        const nodeType = this.determineNodeType(col, row, nodesInColumn);
-        
+    const run = GameStateManager.getInstance().getCurrentRun();
+    const seed = run?.seed ? `${run.seed}:map` : `MAP-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+    const layout = generateMapLayout(seed);
+    const COLUMNS = layout.length;
+
+    // Generate node visuals from the deterministic layout.
+    this.nodes = layout.map((column) =>
+      column.map((layoutNode) => {
         const node: MapNodeUI = {
-          id: `${col}-${row}`,
-          type: nodeType,
-          x: columnX,
-          y: columnY,
-          connections: [],
-          data: this.getNodeData(nodeType),
-          visual: this.add.container(0, 0),
-          visited: false,
-          available: col === 0 // Only first column is available initially
+          ...layoutNode,
+          data: getNodeData(layoutNode.type),
+          visual: this.add.container(0, 0)
         };
-        
-        // Create visual representation
         this.createNodeVisual(node);
-        
-        this.nodes[col].push(node);
-      }
-    }
-    
-    // Create connections between nodes
-    this.createConnections();
-    
-    // Draw all connection lines
-    this.drawConnections();
-    
-    // Save the generated map to GameStateManager
-    const serializableNodes = this.nodes.map(col => 
-      col.map(node => {
-        // Create a copy without the visual property which can't be serialized
-        const { visual, ...serializableNode } = node;
-        return serializableNode;
+        return node;
       })
     );
+
+    // Draw all connection lines
+    this.drawConnections();
+
+    // Save the generated map to GameStateManager
+    const serializableNodes: SerializableMapNode[][] = this.nodes.map(col =>
+      col.map(({ visual: _visual, ...serializableNode }) => serializableNode)
+    );
     GameStateManager.getInstance().setMapNodes(serializableNodes);
-    
+
     console.log('🗺 Map generated with', COLUMNS, 'columns');
   }
-  
-  private determineNodeType(col: number, row: number, nodesInColumn: number): NodeType {
-    // First node is always combat
-    if (col === 0) return NodeType.COMBAT;
-    
-    // Last node is always boss
-    if (col === 4) return NodeType.BOSS;
-    
-    // Elite enemies in later columns
-    if (col >= 2 && Math.random() < 0.2) return NodeType.ELITE;
-    
-    // Distribute other types
-    const rand = Math.random();
-    if (rand < 0.5) return NodeType.COMBAT;
-    if (rand < 0.7) return NodeType.RESOURCE;
-    if (rand < 0.85) return NodeType.EVENT;
-    return NodeType.REST;
-  }
-  
-  private getNodeData(type: NodeType): any {
-    switch (type) {
-      case NodeType.COMBAT:
-        return { enemy: 'random' };
-      case NodeType.ELITE:
-        return { enemy: 'random' }; // CombatScene uses nodeType to determine tier
-      case NodeType.BOSS:
-        return { enemy: 'boss' };
-      case NodeType.RESOURCE:
-        return { resourceType: 'fossil' };
-      case NodeType.EVENT:
-        return { eventId: 'random' };
-      case NodeType.REST:
-        return { healAmount: 30 };
-      default:
-        return {};
-    }
-  }
-  
   private createNodeVisual(node: MapNodeUI): void {
     const container = node.visual;
     container.setPosition(node.x, node.y).setDepth(2);
@@ -550,27 +485,6 @@ export class MapScene extends Phaser.Scene {
       case NodeType.REST: return 0x4a7a9d;
       case NodeType.BOSS: return 0x9d4a9d;
       default: return 0x666666;
-    }
-  }
-  
-  private createConnections(): void {
-    for (let col = 0; col < this.nodes.length - 1; col++) {
-      const currentColumn = this.nodes[col];
-      const nextColumn = this.nodes[col + 1];
-      
-      for (const node of currentColumn) {
-        // Connect to 1-2 nodes in next column
-        const connectionsCount = nextColumn.length === 1 ? 1 : 
-                                 Math.min(2, nextColumn.length);
-        
-        // Get random connections
-        const shuffled = [...nextColumn].sort(() => Math.random() - 0.5);
-        const connected = shuffled.slice(0, connectionsCount);
-        
-        for (const targetNode of connected) {
-          node.connections.push(targetNode.id);
-        }
-      }
     }
   }
   
