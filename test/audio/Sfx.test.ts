@@ -36,6 +36,7 @@ class FakeNode {
 
 class FakeAudioContext {
   static instances: FakeAudioContext[] = [];
+  static initialState: 'suspended' | 'running' = 'suspended';
   state: 'suspended' | 'running' | 'closed' = 'suspended';
   currentTime = 0;
   destination = new FakeNode();
@@ -54,6 +55,7 @@ class FakeAudioContext {
   });
 
   constructor() {
+    this.state = FakeAudioContext.initialState;
     FakeAudioContext.instances.push(this);
   }
 }
@@ -68,6 +70,7 @@ describe('Sfx audio engine', () => {
   beforeEach(() => {
     vi.useRealTimers();
     resetGameState();
+    FakeAudioContext.initialState = 'suspended';
     installFakeContext();
   });
 
@@ -168,6 +171,21 @@ describe('Sfx audio engine', () => {
         'nodeSelect'
       ] as SfxCue[]).sort()
     );
+  });
+
+  it('leaves the context suspended when a muted gesture creates it running', () => {
+    // Chromium starts a context created inside a gesture in 'running' state.
+    FakeAudioContext.initialState = 'running';
+    GameStateManager.getInstance().setMuted(true);
+    const sfx = Sfx.getInstance();
+    sfx.unlock();
+
+    const context = FakeAudioContext.instances[0];
+    expect(context.state).toBe('suspended');
+    expect(context.suspend).toHaveBeenCalled();
+    expect(sfx.getProbe().contextState).toBe('suspended');
+    sfx.play('playerHit');
+    expect(sfx.getProbe().total).toBe(0);
   });
 
   it('resumes on setMuted(false) without requiring another gesture', () => {

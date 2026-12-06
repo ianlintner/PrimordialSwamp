@@ -121,8 +121,13 @@ export class Sfx {
       this.context = context;
       this.applySettings();
     }
-    // A muted gesture builds the graph but deliberately leaves it suspended.
-    if (!muted && this.context.state === 'suspended') void this.context.resume();
+    // A context created inside a gesture starts 'running' in Chromium. When
+    // muted, suspend it immediately so no audio can ever run while muted.
+    if (muted) {
+      if (this.context.state === 'running') void this.context.suspend();
+    } else if (this.context.state === 'suspended') {
+      void this.context.resume();
+    }
   }
 
   public applySettings(): void {
