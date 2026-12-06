@@ -284,7 +284,7 @@ describe('Sfx audio engine', () => {
     expect(sfx.getProbe().musicPlaying).toBe(true);
   });
 
-  it('M key, HUD button and Settings toggle all reach the same persisted mute value', async () => {
+  it('Sfx.setMuted reaches the same persisted mute value a fresh load observes', async () => {
     const manager = GameStateManager.getInstance();
     const sfx = Sfx.getInstance();
     // All three UI paths call Sfx.setMuted; assert one persisted field and

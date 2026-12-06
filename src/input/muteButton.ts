@@ -1,6 +1,25 @@
-import Phaser from 'phaser';
+import type Phaser from 'phaser';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
+
+/**
+ * Scene event names emitted by Phaser's Scene Systems. These are the exact
+ * string values behind `Phaser.Scenes.Events.UPDATE` / `...SHUTDOWN` (see
+ * phaser/src/scene/events/UPDATE_EVENT.js and SHUTDOWN_EVENT.js). We use the
+ * literals instead of the enum so the module keeps no runtime `phaser` import:
+ * that lets the caching logic be unit-tested without dragging in Phaser's
+ * WebGL renderer (and its browser-only inspector shim) under jsdom.
+ */
+const SCENE_UPDATE = 'update';
+const SCENE_SHUTDOWN = 'shutdown';
+
+const COLOR_UNMUTED = '#4a9d5f';
+const COLOR_MUTED = '#c98a8a';
+const STROKE_UNMUTED = '#4a9d5f';
+const STROKE_MUTED = '#8a4a4a';
+const COLOR_HOVER = '#ffffff';
+
+const glyph = (muted: boolean): string => (muted ? '◀✕  MUTED' : '◀))  SOUND');
 
 /**
  * Shared HUD mute control for MenuScene and MapScene. The glyph is drawn with
@@ -10,12 +29,15 @@ import { Sfx } from '../audio/Sfx';
  * coordinate, and its hit area is deliberately larger than the glyph so the
  * phone touch-target policy has a solid base to expand from.
  */
-export function createMuteButton(scene: Phaser.Scene, x: number, y: number): Phaser.GameObjects.Text {
-  const glyph = (muted: boolean): string => (muted ? '◀✕  MUTED' : '◀))  SOUND');
+export function createMuteButton(
+  scene: Phaser.Scene,
+  x: number,
+  y: number
+): Phaser.GameObjects.Text {
   const button = scene.add
     .text(x, y, glyph(GameStateManager.getInstance().isMuted()), {
       fontSize: '18px',
-      color: '#4a9d5f',
+      color: COLOR_UNMUTED,
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold',
       backgroundColor: '#1a1a1a',
@@ -24,18 +46,52 @@ export function createMuteButton(scene: Phaser.Scene, x: number, y: number): Pha
     .setOrigin(0.5)
     .setName('muteButton')
     .setInteractive({ useHandCursor: true });
-  button.setStroke('#4a9d5f', 1);
+  button.setStroke(COLOR_UNMUTED, 1);
+
+  // The effective rendered state: the mute value plus whether the pointer is
+  // hovering. `refresh` only re-rasterizes the text when this changes, so the
+  // per-frame UPDATE no longer redraws (and re-uploads) the canvas every frame
+  // and no longer wipes the hover highlight.
+  let rendered: 'unmuted' | 'muted' | 'unmuted-hover' | 'muted-hover' | undefined;
+  let muted = GameStateManager.getInstance().isMuted();
+  let hovered = false;
+
+  const effectiveState = (): 'unmuted' | 'muted' | 'unmuted-hover' | 'muted-hover' =>
+    hovered ? (muted ? 'muted-hover' : 'unmuted-hover') : muted ? 'muted' : 'unmuted';
+
+  const apply = (state: 'unmuted' | 'muted' | 'unmuted-hover' | 'muted-hover'): void => {
+    if (state === rendered) return;
+    rendered = state;
+
+    const isMuted = state === 'muted' || state === 'muted-hover';
+    const isHover = state === 'unmuted-hover' || state === 'muted-hover';
+    button.setText(glyph(isMuted));
+    button.setColor(isHover ? COLOR_HOVER : isMuted ? COLOR_MUTED : COLOR_UNMUTED);
+    button.setStroke(isMuted ? STROKE_MUTED : STROKE_UNMUTED, 1);
+  };
 
   const refresh = (): void => {
-    const muted = GameStateManager.getInstance().isMuted();
-    button.setText(glyph(muted));
-    button.setColor(muted ? '#c98a8a' : '#4a9d5f');
-    button.setStroke(muted ? '#8a4a4a' : '#4a9d5f', 1);
+    const nextMuted = GameStateManager.getInstance().isMuted();
+    if (nextMuted !== muted) {
+      // The M key / Settings toggle changed the persisted value behind us.
+      muted = nextMuted;
+      // Drop the cached render so the next apply() actually repaints. This
+      // also forces a repaint on the next pointer interaction if one is in
+      // flight, rather than silently leaving a stale colour.
+      rendered = undefined;
+    }
+    apply(effectiveState());
   };
-  refresh();
+  apply(effectiveState());
 
-  button.on('pointerover', () => button.setColor('#ffffff'));
-  button.on('pointerout', refresh);
+  button.on('pointerover', () => {
+    hovered = true;
+    apply(effectiveState());
+  });
+  button.on('pointerout', () => {
+    hovered = false;
+    apply(effectiveState());
+  });
   button.on('pointerdown', () => {
     Sfx.getInstance().setMuted(!GameStateManager.getInstance().isMuted());
     refresh();
@@ -44,9 +100,9 @@ export function createMuteButton(scene: Phaser.Scene, x: number, y: number): Pha
 
   // The M key and Settings toggle can change mute while this scene is live,
   // so keep the glyph in sync without a second write path to the setting.
-  scene.events.on(Phaser.Scenes.Events.UPDATE, refresh);
-  scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-    scene.events.off(Phaser.Scenes.Events.UPDATE, refresh);
+  scene.events.on(SCENE_UPDATE, refresh);
+  scene.events.once(SCENE_SHUTDOWN, () => {
+    scene.events.off(SCENE_UPDATE, refresh);
   });
 
   return button;
