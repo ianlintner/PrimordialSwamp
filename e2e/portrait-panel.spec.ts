@@ -99,10 +99,13 @@ test('rotation clears portrait actions and returning does not replay them [phone
   const box = (await button.boundingBox())!;
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await waitForScene(page, 'CharacterSelectScene');
+  // The species panel must be freshly bound to the new scene (the feature's
+  // portrait selection requirement); what matters here is that no MenuScene
+  // callback survives the transition and the species scene is created once.
   expect(
     await page.evaluate(() => (window as any).__psPortraitPanel?.boundScene ?? null),
-    'stale callback is not rebound after the species transition'
-  ).toBeNull();
+    'species panel is freshly bound to the scene that actually owns the actions'
+  ).toBe('CharacterSelectScene');
   expect(
     await page.evaluate(() => (window as any).__psReturnTransitions),
     'one tap after rotation starts the species scene exactly once'
