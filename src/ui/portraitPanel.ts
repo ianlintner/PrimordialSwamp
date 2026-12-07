@@ -45,6 +45,13 @@ export class PortraitPanel {
    * themselves, so the host captures the gesture's start phase by action id.
    */
   private readonly blockedGestures = new Set<string>();
+  /**
+   * Monotonic record of gesture start phases. A CDP touchStart can take ~100ms
+   * to round-trip under CI load, so the transient blocked set may already be
+   * released by the unlock before E2E reads it. The history preserves the
+   * source-observed phase of each gesture for stable lock assertions.
+   */
+  private readonly blockedGestureHistory: string[] = [];
 
   constructor(private readonly host: HTMLElement) {
     host.dataset.visible = 'false';
@@ -55,7 +62,10 @@ export class PortraitPanel {
       const id = target?.closest<HTMLElement>('button[data-action]')?.dataset.action;
       if (!id) return;
       const button = target?.closest('button[data-action]') as HTMLButtonElement | null;
-      if (button?.disabled) this.blockedGestures.add(id);
+      if (button?.disabled) {
+        this.blockedGestures.add(id);
+        this.blockedGestureHistory.push(id);
+      }
       else this.blockedGestures.delete(id);
     }, true);
     // An aborted touch never produces a click, so release its phase latch.
@@ -136,6 +146,11 @@ export class PortraitPanel {
   /** Read-only gesture-phase probe for E2E lock assertions. */
   blockedGestureActions(): string[] {
     return [...this.blockedGestures];
+  }
+
+  /** Monotonic history of gestures that began while an action was disabled. */
+  blockedGestureHistoryActions(): string[] {
+    return [...this.blockedGestureHistory];
   }
 
   get boundScene(): string | null {

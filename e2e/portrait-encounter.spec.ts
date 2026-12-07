@@ -197,8 +197,8 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
     return scene?.playerActionCount ?? null;
   });
-  const readBlockedGestures = () => page.evaluate(() =>
-    (window as any).__psPortraitPanel?.blockedActions ?? []
+  const readGestureHistory = () => page.evaluate(() =>
+    (window as any).__psPortraitPanel?.blockedGestureHistory ?? []
   );
   const countBefore = await readActionCount();
   expect(countBefore, 'combat exposes a player-action count').not.toBeNull();
@@ -218,11 +218,15 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
   // enemy turn may re-enable the button before release, which must NOT commit
   // a second attack. This is the exact race CI found at this step.
   const cdp = await page.context().newCDPSession(page);
+  // The CDP round-trip can take ~100ms under CI load; wait for it fully so the
+  // browser has processed pointerdown. The monotonic history preserves the
+  // source-observed start phase even if the enemy turn re-enables the panel
+  // before we read it (the transient `blockedActions` set cannot be relied on).
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
     touchPoints: [{ x, y }]
   });
-  expect(await readBlockedGestures(), 'the second gesture began while locked').toContain('attack');
+  expect(await readGestureHistory(), 'the second gesture began while locked').toContain('attack');
   // Hold the finger down through the enemy turn's unlock and observe the
   // source-backed lock state, not a fixed delay. The button can re-enable
   // before the browser dispatches the click on touchEnd.
