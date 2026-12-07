@@ -1,0 +1,252 @@
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { capture, clickWhere, gameSnapshot, tapWhere, waitForScene } from './helpers';
+import { resolveArtifactDir } from './artifactDir';
+
+/**
+ * PS-BAR species-selection and field-guide slice. All progression is ordinary
+ * touch/mouse/keyboard input; `window.__ps*` objects are read-only probes used
+ * only to locate canvas controls or assert the resulting scene/state.
+ */
+const SEED = 'ps-bar-selection-help-1';
+const PORTRAIT = { width: 390, height: 844 };
+const LANDSCAPE = { width: 844, height: 390 };
+const DESKTOP = { width: 1280, height: 720 };
+
+function artifactDir(testInfo: TestInfo): string {
+  return resolveArtifactDir(testInfo.outputDir);
+}
+
+async function freshMenu(page: Page, viewport: { width: number; height: number }): Promise<void> {
+  await page.setViewportSize(viewport);
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  if (viewport.width <= 600 && viewport.height > viewport.width) {
+    const keepPortrait = page.locator('#rotate-overlay').getByRole('button', { name: 'CONTINUE IN PORTRAIT' });
+    if (await keepPortrait.isVisible()) await keepPortrait.click();
+    await expect(page.locator('#rotate-overlay')).toBeHidden();
+  }
+  await page.waitForTimeout(700);
+}
+
+async function openSpecies(page: Page): Promise<void> {
+  await clickWhere(page, 'START NEW RUN', (candidate) =>
+    candidate.scene === 'MenuScene' && candidate.label.includes('START NEW RUN')
+  );
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(700);
+}
+
+interface PanelMetrics {
+  decision: { text: string; fontSize: number };
+  content: { scrollHeight: number; clientHeight: number; maxHeight: string; fontSize: number; overflowY: string; text: string };
+  actions: Array<{ id: string; label: string; enabled: boolean; selected: string | null; w: number; h: number; top: number; bottom: number }>;
+}
+
+async function panelMetrics(page: Page): Promise<PanelMetrics> {
+  return page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement;
+    const decision = panel.querySelector('[data-role="decision"]') as HTMLElement;
+    const content = panel.querySelector('[data-role="content"]') as HTMLElement;
+    const actions = Array.from(panel.querySelectorAll('button[data-action]')) as HTMLButtonElement[];
+    return {
+      decision: {
+        text: decision?.textContent ?? '',
+        fontSize: parseFloat(getComputedStyle(decision).fontSize)
+      },
+      content: {
+        scrollHeight: content?.scrollHeight ?? 0,
+        clientHeight: content?.clientHeight ?? 0,
+        maxHeight: getComputedStyle(content).maxHeight,
+        fontSize: parseFloat(getComputedStyle(content).fontSize),
+        overflowY: getComputedStyle(content).overflowY,
+        text: content?.textContent ?? ''
+      },
+      actions: actions.map((button) => {
+        const r = button.getBoundingClientRect();
+        return {
+          id: button.dataset.action ?? '',
+          label: button.textContent ?? '',
+          enabled: !button.disabled,
+          selected: button.dataset.selected ?? null,
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          top: r.top,
+          bottom: r.bottom
+        };
+      })
+    };
+  });
+}
+
+async function tapPanel(page: Page, id: string): Promise<void> {
+  const button = page.locator(`[data-testid="ps-portrait-panel"] [data-action="${id}"]`);
+  await expect(button).toBeVisible();
+  await expect(button).toBeEnabled();
+  const box = (await button.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+test('portrait species panel is readable, selects a dinosaur, and starts once [phone]', async ({ page }, testInfo: TestInfo) => {
+  const dir = artifactDir(testInfo);
+  mkdirSync(dir, { recursive: true });
+  await freshMenu(page, PORTRAIT);
+  await openSpecies(page);
+
+  const initial = await panelMetrics(page);
+  expect(initial.decision.fontSize).toBeGreaterThanOrEqual(16);
+  expect(initial.decision.text.length).toBeGreaterThan(10);
+  expect(initial.actions.find((a) => a.id === 'start')?.enabled, 'Start disabled before selection').toBe(false);
+  expect(initial.actions.find((a) => a.id === 'back')?.enabled).toBe(true);
+  for (const action of initial.actions) {
+    expect(action.w, `${action.id} width >= 44`).toBeGreaterThanOrEqual(44);
+    expect(action.h, `${action.id} height >= 44`).toBeGreaterThanOrEqual(44);
+  }
+  const species = initial.actions.filter((a) => a.id.startsWith('species_'));
+  expect(species.length).toBeGreaterThan(1);
+  await capture(page, 'ps-bar-species-before-390x844.png', dir);
+
+  const firstSpecies = species[0];
+  await tapPanel(page, firstSpecies.id);
+  await expect
+    .poll(async () => (await panelMetrics(page)).actions.find((a) => a.id === firstSpecies.id)?.selected)
+    .toBe('true');
+  const selected = await panelMetrics(page);
+  expect(selected.decision.fontSize).toBeGreaterThanOrEqual(16);
+  expect(selected.content.fontSize, 'species copy >= 16 CSS px').toBeGreaterThanOrEqual(16);
+  expect(selected.content.text).toMatch(/ROLE|HP|ATK|DEF|SPD|STA/);
+  expect(selected.actions.find((a) => a.id === 'start')?.enabled, 'Start enabled after selection').toBe(true);
+  const selectedMarker = selected.actions.find((a) => a.id === firstSpecies.id);
+  expect(selectedMarker?.label, 'non-color-only selected marker').toContain('✓');
+  await capture(page, 'ps-bar-species-selected-390x844.png', dir);
+
+  // Rapid real taps at one visible point must start exactly once; extra taps
+  // land on the next scene and must not create a second run.
+  const startTarget = {
+    x: 450,
+    y: 600
+  };
+  const probe = await page.evaluate(() => (window as any).__psTouchTargets?.()
+    ?.find((c: any) => c.scene === 'CharacterSelectScene' && c.label.includes('START RUN')));
+  if (probe) {
+    startTarget.x = probe.x + probe.w / 2;
+    startTarget.y = probe.y + probe.h / 2;
+  }
+  await page.touchscreen.tap(startTarget.x, startTarget.y);
+  await page.touchscreen.tap(startTarget.x, startTarget.y);
+  await page.touchscreen.tap(startTarget.x, startTarget.y);
+  await waitForScene(page, 'HowToScene');
+  const activeKeys = (await gameSnapshot(page)).scenes;
+  expect(activeKeys).toContain('HowToScene');
+  expect(activeKeys).not.toContain('MapScene');
+  // The game writes its state through startNewRun(); read the resulting save
+  // rather than injecting or editing state. totalRuns increments once per run.
+  const save = await page.evaluate(() => {
+    const raw = localStorage.getItem('primordial_swamp_save_v1');
+    return raw ? JSON.parse(raw) : null;
+  });
+  expect(save?.currentRun?.dinosaur).toBe(firstSpecies.id.replace('species_', ''));
+  expect(save?.metaProgress?.totalRuns).toBe(1);
+});
+
+test('portrait field guide scrolls by real touch and Continue resumes the map [phone]', async ({ page }, testInfo: TestInfo) => {
+  const dir = artifactDir(testInfo);
+  mkdirSync(dir, { recursive: true });
+  await freshMenu(page, PORTRAIT);
+  await openSpecies(page);
+  await tapPanel(page, (await panelMetrics(page)).actions.find((a) => a.id.startsWith('species_'))!.id);
+  await clickWhere(page, 'START RUN', (candidate) =>
+    candidate.scene === 'CharacterSelectScene' && candidate.label.includes('START RUN')
+  );
+  await waitForScene(page, 'HowToScene');
+  await page.waitForTimeout(400);
+
+  const bound = await page.evaluate(() => (window as any).__psPortraitPanel?.boundScene ?? null);
+  expect(bound, 'guide owns the panel').toBe('HowToScene');
+  let metrics = await panelMetrics(page);
+  expect(metrics.decision.fontSize).toBeGreaterThanOrEqual(16);
+  expect(metrics.content.fontSize, 'guide copy >= 16 CSS px').toBeGreaterThanOrEqual(16);
+  expect(metrics.content.overflowY).toBe('auto');
+  expect(metrics.content.text).toMatch(/GOAL.*MAP.*COMBAT.*LOSING/s);
+  expect(metrics.content.text).toContain('ATTACK costs 10 stamina');
+  expect(metrics.content.text).toContain('FLEE is not allowed against a boss');
+  const continueAction = metrics.actions.find((a) => a.id === 'continue');
+  expect(continueAction?.label).toBe('CONTINUE');
+  expect(continueAction?.w).toBeGreaterThanOrEqual(44);
+  expect(continueAction?.h).toBeGreaterThanOrEqual(44);
+  await capture(page, 'ps-bar-help-before-scroll-390x844.png', dir);
+
+  if (metrics.content.scrollHeight > metrics.content.clientHeight) {
+    const box = (await page.locator('[data-role="content"]').boundingBox())!;
+    const x = box.x + box.width / 2;
+    await page.touchscreen.tap(x, box.y + box.height / 2);
+    // Real touch is the required producer. synthesizeScrollGesture drives the
+    // browser's own touch scrolling rather than synthesizing isolated events.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.synthesizeScrollGesture', {
+      x,
+      y: box.y + box.height / 2,
+      xDistance: 0,
+      yDistance: -320,
+      gestureSourceType: 'touch',
+      speed: 800
+    });
+    await page.waitForTimeout(300);
+    // The content body is the scroll container; scrolling must reveal the tail
+    // of the guide without dismissing the modal.
+    const afterScroll = await page.evaluate(() =>
+      (document.querySelector('[data-role="content"]') as HTMLElement).scrollTop
+    );
+    expect(afterScroll, 'real touch scroll moves the guide body').toBeGreaterThan(0);
+    expect((await gameSnapshot(page)).scenes, 'scroll did not dismiss guide').toContain('HowToScene');
+    await capture(page, 'ps-bar-help-after-scroll-390x844.png', dir);
+  } else {
+    throw new Error(`guide content missing/overflow: exists=${metrics.content.text.length > 0} scrollHeight=${metrics.content.scrollHeight} clientHeight=${metrics.content.clientHeight} maxHeight=${metrics.content.maxHeight}`);
+  }
+
+  await tapPanel(page, 'continue');
+  await waitForScene(page, 'MapScene');
+  await expect.poll(async () => (await gameSnapshot(page)).scenes).toContain('MapScene');
+  expect((await gameSnapshot(page)).scenes).not.toContain('HowToScene');
+
+  // Reopen from the map's ordinary help button and dismiss again.
+  await tapWhere(page, 'map help button', (candidate) =>
+    candidate.scene === 'MapScene' && candidate.name === 'howtoButton'
+  );
+  await waitForScene(page, 'HowToScene');
+  expect(await page.evaluate(() => (window as any).__psPortraitPanel?.boundScene ?? null)).toBe('HowToScene');
+  await tapPanel(page, 'continue');
+  await waitForScene(page, 'MapScene');
+});
+
+test('portrait-to-landscape-to-portrait rebinds cleanly at desktop and phone [phone]', async ({ page }, testInfo: TestInfo) => {
+  const dir = artifactDir(testInfo);
+  mkdirSync(dir, { recursive: true });
+  await freshMenu(page, DESKTOP);
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await expect(panel).toBeHidden();
+  await clickWhere(page, 'START NEW RUN', (candidate) =>
+    candidate.scene === 'MenuScene' && candidate.label.includes('START NEW RUN')
+  );
+  await waitForScene(page, 'CharacterSelectScene');
+  await capture(page, 'ps-bar-species-desktop-1280x720.png', dir);
+
+  await page.setViewportSize(LANDSCAPE);
+  await page.waitForTimeout(500);
+  await expect(panel).toBeHidden();
+  await capture(page, 'ps-bar-species-landscape-844x390.png', dir);
+
+  await page.setViewportSize(PORTRAIT);
+  await page.waitForTimeout(500);
+  await expect(panel).toBeVisible();
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__psPortraitPanel?.boundScene ?? null))
+    .toBe('CharacterSelectScene');
+  const metrics = await panelMetrics(page);
+  expect(metrics.decision.fontSize).toBeGreaterThanOrEqual(16);
+  for (const action of metrics.actions) {
+    expect(action.w).toBeGreaterThanOrEqual(44);
+    expect(action.h).toBeGreaterThanOrEqual(44);
+  }
+  await capture(page, 'ps-bar-species-returned-390x844.png', dir);
+});

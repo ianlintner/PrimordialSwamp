@@ -5,6 +5,9 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { drawSpecies } from '../art/DinoArt';
 import dinosaursData from '../data/dinosaurs.json';
 import { Sfx } from '../audio/Sfx';
+import { refreshPortraitBinding } from '../ui/portraitShell';
+import { speciesSelectionBinding } from '../utils/portraitSelectionBinding';
+import type { PortraitSceneBinding } from '../ui/portraitPanel';
 
 /** Inner padding between a dinosaur card's edge and its content. */
 const CARD_PADDING = 16;
@@ -12,9 +15,40 @@ const CARD_PADDING = 16;
 export class CharacterSelectScene extends Phaser.Scene {
   private selectedDinosaur: DinosaurType | null = null;
   private dinosaurCards: Map<DinosaurType, Phaser.GameObjects.Container> = new Map();
+  private starting = false;
+  private availableDinosaurs = dinosaursData.filter(dino =>
+    dino.unlockCondition?.type === 'always'
+  );
 
   constructor() {
     super({ key: SCENE_KEYS.CHARACTER_SELECT });
+  }
+
+  /**
+   * Portrait companion binding. The provider re-reads the scene's selection on
+   * every refresh, so the upright species copy, the check-mark selection state
+   * and the disabled Start button mirror the canvas exactly. Every action
+   * calls the same scene method as its canvas counterpart; no second store.
+   */
+  getPortraitBinding(): () => PortraitSceneBinding {
+    return speciesSelectionBinding(
+      {
+        isActive: () => this.scene.isActive(),
+        selectDinosaur: (id) => this.selectDinosaur(id as DinosaurType),
+        startRun: () => this.startRun(),
+        back: () => this.backToMenu()
+      },
+      this.availableDinosaurs as any,
+      () => this.selectedDinosaur
+    );
+  }
+
+  private backToMenu(): void {
+    if (this.cameras.main.fadeEffect?.isRunning) return;
+    this.cameras.main.fadeOut(300);
+    this.cameras.main.once('camerafadeoutcomplete', () => {
+      this.scene.start(SCENE_KEYS.MENU);
+    });
   }
 
   create(): void {
@@ -22,6 +56,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     
     // Fade in
     this.cameras.main.fadeIn(300);
+    this.starting = false;
     
     // Atmospheric background
     this.createBackground(WIDTH, HEIGHT);
@@ -29,10 +64,8 @@ export class CharacterSelectScene extends Phaser.Scene {
     // Title with glow
     this.createTitle(WIDTH);
     
-    // Load available dinosaurs
-    const availableDinosaurs = dinosaursData.filter(dino => 
-      dino.unlockCondition?.type === 'always'
-    );
+    // Load available dinosaurs (the same list the portrait panel reads).
+    const availableDinosaurs = this.availableDinosaurs;
     
     // Create dinosaur selection cards
     const cardWidth = 320;
@@ -61,10 +94,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     
     // Back button
     this.createNavButton(100, HEIGHT - 60, 'BACK', 0x888888, () => {
-      this.cameras.main.fadeOut(300);
-      this.cameras.main.once('camerafadeoutcomplete', () => {
-        this.scene.start(SCENE_KEYS.MENU);
-      });
+      this.backToMenu();
     });
     
     // Start button (disabled until selection)
@@ -337,6 +367,7 @@ export class CharacterSelectScene extends Phaser.Scene {
       startButton.setData('enabled', true);
       startButton.setAlpha(1);
     }
+    refreshPortraitBinding();
   }
 
   private createNavButton(
@@ -394,7 +425,8 @@ export class CharacterSelectScene extends Phaser.Scene {
   }
 
   private startRun(): void {
-    if (!this.selectedDinosaur) return;
+    if (!this.selectedDinosaur || this.starting) return;
+    this.starting = true;
     Sfx.getInstance().play('uiConfirm');
     
     // Initialize game state

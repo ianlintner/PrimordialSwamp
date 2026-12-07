@@ -2,6 +2,8 @@ import Phaser from 'phaser';
 import { GAME_CONFIG, SCENE_KEYS } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
+import { howToPortraitBinding } from '../utils/portraitHowToBinding';
+import type { PortraitSceneBinding } from '../ui/portraitPanel';
 
 interface HowToData {
   returnScene: string;
@@ -23,6 +25,19 @@ export class HowToScene extends Phaser.Scene {
   init(data: HowToData): void {
     this.returnScene = data?.returnScene || SCENE_KEYS.MAP;
     this.dismissing = false;
+  }
+
+  /**
+   * Upright field guide. The panel's content body scrolls independently of the
+   * canvas, so a read/scroll gesture cannot dismiss the modal. Continue calls
+   * the same dismiss() method as Enter and the desktop backdrop.
+   */
+  getPortraitBinding(): PortraitSceneBinding {
+    return howToPortraitBinding({
+      isActive: () => this.scene.isActive(),
+      dismiss: () => this.dismiss(),
+      returnScene: () => this.returnScene
+    });
   }
 
   create(): void {

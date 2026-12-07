@@ -204,6 +204,44 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
+    .ps-portrait-content {
+      display: none;
+      margin: 0 0 10px;
+      padding-right: 6px;
+      border-top: 1px solid #2c4a32;
+      border-bottom: 1px solid #2c4a32;
+      padding-top: 8px;
+      padding-bottom: 8px;
+      color: #e8f2e8;
+    }
+
+    .ps-portrait-content section + section {
+      margin-top: 8px;
+    }
+
+    .ps-portrait-content-heading {
+      font-size: 16px;
+      font-weight: bold;
+      color: #ffd43b;
+      letter-spacing: 0.5px;
+    }
+
+    .ps-portrait-content-text {
+      font-size: 16px;
+      line-height: 1.4;
+      color: #cfdccf;
+      overflow-wrap: anywhere;
+    }
+
+    #portrait-panel[data-bound-scene='CharacterSelectScene'] .ps-portrait-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='start'] {
+      grid-column: span 2;
+    }
+
     .ps-portrait-actions button {
       min-height: 44px;
       min-width: 44px;

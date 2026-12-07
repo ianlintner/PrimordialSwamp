@@ -1,0 +1,38 @@
+import type { PortraitContentSection } from '../ui/portraitPanel';
+
+/** Upright, readable species copy built from the same JSON the canvas cards use. */
+export function speciesPortraitContent(dino: {
+  name: string;
+  role: string;
+  description: string;
+  baseStats: { health: number; attack: number; defense: number; speed: number; stamina: number };
+}): PortraitContentSection[] {
+  const s = dino.baseStats;
+  return [
+    { heading: dino.name.toUpperCase(), text: `ROLE: ${dino.role.toUpperCase()}` },
+    {
+      heading: 'STATS',
+      text: `HP ${s.health} · ATK ${s.attack} · DEF ${s.defense} · SPD ${s.speed} · STA ${s.stamina}`
+    },
+    { heading: 'ABOUT', text: dino.description }
+  ];
+}
+
+/**
+ * The field guide copy mirrors HowToScene's canvas text exactly, split into
+ * short upright sections so it can scroll on a portrait phone.
+ */
+export function howToPortraitContent(): PortraitContentSection[] {
+  return [
+    { heading: 'GOAL', text: 'Cross 5 depths and defeat the boss at depth 5.' },
+    {
+      heading: 'MAP',
+      text: 'Click a lit node to travel. Claws = combat, bone = fossil, scroll = event, horned skull = elite, campfire = rest, crown = boss. Only lit nodes can be entered.'
+    },
+    {
+      heading: 'COMBAT',
+      text: 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises defense 50% against the next hit. ABILITY costs 30 stamina. FLEE is not allowed against a boss. HP 0 ends the run. Keys 1-4 (or A/D/S/F) do the same actions as the buttons. Watch the enemy\'s INTENT: DEFEND blocks HEAVY hits.'
+    },
+    { heading: 'LOSING', text: 'If your HP reaches 0, the expedition ends. Try a new run!' }
+  ];
+}
