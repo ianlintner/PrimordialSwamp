@@ -183,24 +183,60 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
   const attack = page.locator('[data-testid="ps-portrait-panel"] [data-action="attack"]');
   await expect(attack).toBeVisible();
 
-  // While the turn lock is held, every panel action is disabled. A real tap
-  // and a forced DOM click on a disabled button must both be inert.
-  await tapPanelAction(page, 'attack');
+  // Capture a stable tap point while the fight is still live. A first attack
+  // can end the fight and rebind the panel to RewardsScene, so re-reading the
+  // box after the transition races the re-render (the CI failure at line 193).
+  const box = await attack.boundingBox();
+  expect(box, 'attack has a tappable box before the transition').not.toBeNull();
+  const x = box!.x + box!.width / 2;
+  const y = box!.y + box!.height / 2;
+
+  // Source-backed player-action count: one successful action per committed
+  // turn lock, independent of stamina/turn allowances or scene transitions.
+  const readActionCount = () => page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return scene?.playerActionCount ?? null;
+  });
+  const countBefore = await readActionCount();
+  expect(countBefore, 'combat exposes a player-action count').not.toBeNull();
+
+  // A real touch starts one attack and holds the lock.
+  await page.touchscreen.tap(x, y);
   await expect(attack).toBeDisabled();
-  const locked = await combatSnapshot(page);
+  const lockedCount = await readActionCount();
+  expect(lockedCount, 'exactly one player action committed').toBe(countBefore! + 1);
+
+  // Both a forced DOM click and a real touch on the same coordinates must be
+  // inert while the lock is held — no second attack, even if the scene ends.
   await attack.dispatchEvent('click');
-  const box = (await attack.boundingBox())!;
-  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await page.touchscreen.tap(x, y);
   await page.waitForTimeout(400);
-  const afterExtraClicks = await combatSnapshot(page);
-  // The enemy may act on its own turn, but no extra *player* action may fire:
-  // stamina can only decrease by the single ATTACK_STAMINA_COST already spent.
-  expect(afterExtraClicks.playerStamina).toBeGreaterThanOrEqual(locked.playerStamina - 10);
-  expect(afterExtraClicks.turn).toBeLessThanOrEqual(locked.turn + 1);
+  expect(await readActionCount(), 'no extra player action fired').toBe(lockedCount);
 
   // The lock must release and the panel re-enable, or the touch path is dead.
-  await expect(attack).toBeEnabled({ timeout: 8_000 });
-  expect((await panelMetrics(page)).actions.filter((a) => !a.enabled)).toEqual([]);
+  // If the first attack ended the fight, the panel is legitimately bound to
+  // rewards; observed scene state (not a timing guess) decides which gate applies.
+  const stillInCombat = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return scene?.scene.isActive() === true;
+  });
+  if (stillInCombat) {
+    await expect
+      .poll(async () => page.evaluate(() => {
+        const scene = (window as any).__psGame.scene.getScene('CombatScene');
+        return scene?.playerCanAct === true;
+      }), { timeout: 8_000 })
+      .toBe(true);
+    await expect(attack).toBeEnabled({ timeout: 8_000 });
+    const enabled = (await panelMetrics(page)).actions.filter((a) => !a.enabled);
+    expect(enabled, 'all combat actions re-enabled after the lock').toEqual([]);
+  } else {
+    // The fight resolved to a terminal scene; accept either outcome a real
+    // attack can produce (victory → rewards, or a lethal counter → game over).
+    await expect
+      .poll(async () => (await gameSnapshot(page)).scenes, { timeout: 8_000 })
+      .toEqual(expect.arrayContaining([expect.stringMatching(/^(RewardsScene|GameOverScene)$/)]));
+  }
 });
 
 test('portrait rewards show trait effects and Continue returns to the map with the trait persisted [phone]', async ({

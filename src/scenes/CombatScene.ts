@@ -100,6 +100,13 @@ export class CombatScene extends Phaser.Scene {
   /** Shared by buttons and hotkeys so neither can act during the enemy turn. */
   private playerCanAct: boolean = true;
   /**
+   * Source-backed count of committed player actions in this fight. Incremented
+   * exactly once per accepted action (after the lock and cost guards), never
+   * by a disabled/duplicate click. Portrait/touch coverage reads this to prove
+   * that a locked-phase click cannot issue a second action.
+   */
+  public playerActionCount: number = 0;
+  /**
    * One-shot E2E seam: the next enemy action is a telegraphed attack. Setting
    * it also rewrites the visible label, so the telegraph never lies.
    */
@@ -204,8 +211,10 @@ export class CombatScene extends Phaser.Scene {
 
   create(): void {
     const { WIDTH, HEIGHT } = GAME_CONFIG;
-    // Phaser reuses scene instances; never inherit a lock from a prior fight.
+    // Phaser reuses scene instances; never inherit a lock or action count from
+    // a prior fight.
     this.playerCanAct = true;
+    this.playerActionCount = 0;
     this.combatLog = [];
     
     // Fade in (kept short so clickable controls stay above the helper's alpha cut-off).
@@ -973,6 +982,7 @@ export class CombatScene extends Phaser.Scene {
       return;
     }
     this.playerCanAct = false;
+    this.playerActionCount++;
 
     this.playAttackAnimation('player');
     
@@ -1015,6 +1025,7 @@ export class CombatScene extends Phaser.Scene {
   private playerDefend(): void {
     if (!this.playerCanAct) return;
     this.playerCanAct = false;
+    this.playerActionCount++;
     this.playerDefending = true;
     Sfx.getInstance().play('block');
     this.addLog('You brace for impact! (Defense UP)');
@@ -1039,6 +1050,7 @@ export class CombatScene extends Phaser.Scene {
       return;
     }
     this.playerCanAct = false;
+    this.playerActionCount++;
     Sfx.getInstance().play('ability');
 
     // Ability: 1.5x attack through half defense, via the shared pure rules.
@@ -1085,6 +1097,7 @@ export class CombatScene extends Phaser.Scene {
       return;
     }
     this.playerCanAct = false;
+    this.playerActionCount++;
 
     // Chance based on speed difference
     const speedDiff = this.player.speed - this.enemy.speed;
