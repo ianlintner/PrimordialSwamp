@@ -4,6 +4,9 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { VictorySummary } from '../types/Victory.types';
 import dinosaursData from '../data/dinosaurs.json';
 import { Sfx } from '../audio/Sfx';
+import { fadeToScene } from '../utils/transition';
+import { portraitEndBinding } from '../utils/portraitEndBinding';
+import type { PortraitSceneBinding } from '../ui/portraitShell';
 
 /**
  * Terminal success scene. Mirrors GameOverScene's layout so victory and defeat
@@ -11,6 +14,7 @@ import { Sfx } from '../audio/Sfx';
  */
 export class VictoryScene extends Phaser.Scene {
   private summary!: VictorySummary;
+  private transitioning = false;
 
   constructor() {
     super({ key: SCENE_KEYS.VICTORY });
@@ -26,7 +30,41 @@ export class VictoryScene extends Phaser.Scene {
     };
   }
 
+  /** Portrait panel reads the exact canvas summary and reuses its handlers. */
+  getPortraitBinding(): () => PortraitSceneBinding {
+    return portraitEndBinding('victory', () => ({
+      outcome: 'victory',
+      detail: `Species: ${this.speciesName()}`,
+      depth: this.summary?.depth ?? 0,
+      combatsWon: this.summary?.combatsWon ?? 0,
+      fossils: this.summary?.fossilsCollected ?? 0,
+      duration: this.formatDuration(this.summary?.runDurationMs ?? 0),
+      sceneActive: this.scene.isActive() && !this.transitioning
+    }), () => this.newRun(), () => this.toMenu());
+  }
+
+  private speciesName(): string {
+    const id = this.summary?.dinosaur;
+    return (id && dinosaursData.find((dino) => dino.id === id)?.name) || String(id ?? 'Unknown');
+  }
+
+  private newRun(): void {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    Sfx.getInstance().play('uiClick');
+    Sfx.getInstance().play('uiConfirm');
+    fadeToScene(this, SCENE_KEYS.CHARACTER_SELECT);
+  }
+
+  private toMenu(): void {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    Sfx.getInstance().play('uiClick');
+    fadeToScene(this, SCENE_KEYS.MENU);
+  }
+
   create(): void {
+    this.transitioning = false;
     const { WIDTH, HEIGHT } = GAME_CONFIG;
     const summary = this.summary;
 
@@ -66,9 +104,7 @@ export class VictoryScene extends Phaser.Scene {
       fontStyle: 'bold',
     }).setOrigin(0.5);
 
-    const dinosaurName =
-      dinosaursData.find((dino) => dino.id === summary.dinosaur)?.name ??
-      summary.dinosaur;
+    const dinosaurName = this.speciesName();
 
     const stats = [
       { icon: '🦖', label: 'Dinosaur', value: dinosaurName },
@@ -133,11 +169,7 @@ export class VictoryScene extends Phaser.Scene {
       newRunBtn.setColor('#51cf66');
       newRunBtn.setBackgroundColor('#2a2a2a');
     });
-    newRunBtn.on('pointerdown', () => {
-      Sfx.getInstance().play('uiClick');
-      Sfx.getInstance().play('uiConfirm');
-      this.scene.start(SCENE_KEYS.CHARACTER_SELECT);
-    });
+    newRunBtn.on('pointerdown', () => this.newRun());
 
     const menuBtn = this.add.text(WIDTH / 2 + 150, buttonY, '🏠 MAIN MENU', {
       fontSize: '24px',
@@ -155,10 +187,7 @@ export class VictoryScene extends Phaser.Scene {
       menuBtn.setColor('#888888');
       menuBtn.setBackgroundColor('#2a2a2a');
     });
-    menuBtn.on('pointerdown', () => {
-      Sfx.getInstance().play('uiClick');
-      this.scene.start(SCENE_KEYS.MENU);
-    });
+    menuBtn.on('pointerdown', () => this.toMenu());
 
     this.add.text(
       WIDTH / 2,
