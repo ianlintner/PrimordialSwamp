@@ -172,7 +172,7 @@
       border: 2px solid #4a9d5f;
       border-radius: 12px;
       background: #18301c;
-      padding: 14px 16px 16px;
+      padding: 10px 16px 12px;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
     }
 
@@ -186,15 +186,22 @@
 
     .ps-portrait-decision {
       font-size: 16px;
-      line-height: 1.45;
+      line-height: 1.35;
       color: #cfdccf;
-      margin-bottom: 14px;
+      margin-bottom: 10px;
     }
 
     .ps-portrait-actions {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
+    }
+
+    /* Combat has four short labels: a 2x2 grid keeps every 44px action on
+       screen without scrolling. Reward cards keep the single-column layout. */
+    #portrait-panel[data-bound-scene='CombatScene'] .ps-portrait-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .ps-portrait-actions button {

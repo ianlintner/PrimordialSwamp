@@ -49,6 +49,7 @@ export default defineConfig({
         '**/phone-layout.spec.ts',
         '**/look-captures.spec.ts',
         '**/portrait-panel.spec.ts',
+        '**/portrait-encounter.spec.ts',
         '**/bar-capture.spec.ts'
       ],
       grep: PHONE_ONLY

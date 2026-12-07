@@ -1,12 +1,28 @@
 import Phaser from 'phaser';
-import { PortraitPanel, type PortraitSceneBinding } from './portraitPanel';
+import {
+  PortraitPanel,
+  type PortraitBindingProvider,
+  type PortraitSceneBinding
+} from './portraitPanel';
 
 interface BindingProvider {
-  getPortraitBinding(): PortraitSceneBinding;
+  getPortraitBinding(): PortraitSceneBinding | PortraitBindingProvider;
 }
 
 function providesBinding(scene: Phaser.Scene): scene is Phaser.Scene & BindingProvider {
   return typeof (scene as Partial<BindingProvider>).getPortraitBinding === 'function';
+}
+
+export type { PortraitSceneBinding } from './portraitPanel';
+
+/**
+ * Re-read a live scene's binding after a game-state change. Scenes call this
+ * from the same handler that already updates their display, so the portrait
+ * panel never owns game state and there is only one action pipeline.
+ */
+let activePanel: PortraitPanel | null = null;
+export function refreshPortraitBinding(): void {
+  activePanel?.refresh();
 }
 
 /**
@@ -19,6 +35,7 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
   const host = document.getElementById('portrait-panel');
   if (!host) return null;
   const panel = new PortraitPanel(host);
+  activePanel = panel;
 
   const media = window.matchMedia('(orientation: portrait) and (max-width: 600px)');
   const syncOrientation = (): void => {

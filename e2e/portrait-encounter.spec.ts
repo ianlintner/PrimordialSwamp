@@ -1,0 +1,282 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import {
+  capture,
+  clickWhere,
+  combatSnapshot,
+  dismissHowTo,
+  gameSnapshot,
+  tapWhere,
+  waitForScene
+} from './helpers';
+
+/**
+ * PS-BAR encounter slice: at 390x844 the active portrait panel must mirror the
+ * live combat decision (intent, HP/stamina, costs, enabled actions and turn),
+ * let a real tap change vitals/turn, prevent a disabled action from firing and
+ * carry a picked trait into the run before Continue returns to the map.
+ * All progression is ordinary input — no HP edits or mock state.
+ */
+const SEED = 'ps-bar-encounter-2';
+const PORTRAIT = { width: 390, height: 844 };
+const LANDSCAPE = { width: 844, height: 390 };
+const DESKTOP = { width: 1280, height: 720 };
+const ARTIFACT_DIR =
+  process.env.PS_ARTIFACT_DIR || join(homedir(), 'lab/artifacts/primordial-swamp/ps-bar-t2e9e6efa');
+
+async function boot(page: Page, viewport: { width: number; height: number }): Promise<void> {
+  await page.setViewportSize(viewport);
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.evaluate(() => sessionStorage.setItem('ps-portrait-continue-dismissed', '1'));
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(700);
+}
+
+async function startRunToMap(page: Page): Promise<void> {
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  const start = panel.locator('[data-action="start"]');
+  await expect(start).toBeVisible();
+  const box = (await start.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(900);
+  await tapWhere(page, 'a dinosaur card', (c) =>
+    c.scene === 'CharacterSelectScene' && !['BACK', 'START RUN'].includes(c.label)
+  );
+  await tapWhere(page, 'START RUN', (c) => c.scene === 'CharacterSelectScene' && c.label === 'START RUN');
+  await dismissHowTo(page);
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(600);
+}
+
+async function enterFirstFight(page: Page): Promise<void> {
+  await tapWhere(page, 'first available map node', (c) => c.scene === 'MapScene' && /^0-/.test(c.parentName));
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(600);
+}
+
+async function tapPanelAction(page: Page, id: string): Promise<void> {
+  const button = page.locator(`[data-testid="ps-portrait-panel"] [data-action="${id}"]`);
+  await expect(button, `panel action ${id} exists`).toHaveCount(1);
+  await expect(button, `panel action ${id} is enabled`).toBeEnabled();
+  const box = (await button.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+interface PanelMetrics {
+  text: string;
+  fontSize: number;
+  actions: Array<{ id: string; label: string; enabled: boolean; w: number; h: number; top: number; left: number; right: number; bottom: number }>;
+}
+
+async function panelMetrics(page: Page): Promise<PanelMetrics> {
+  return page.evaluate(() => {
+    const decision = document.querySelector('[data-role="decision"]') as HTMLElement;
+    const buttons = Array.from(document.querySelectorAll('button[data-action]')) as HTMLButtonElement[];
+    const canvas = document.querySelector('canvas')!.getBoundingClientRect();
+    return {
+      text: decision?.textContent ?? '',
+      fontSize: parseFloat(getComputedStyle(decision).fontSize),
+      actions: buttons.map((b) => {
+        const r = b.getBoundingClientRect();
+        return {
+          id: b.dataset.action ?? '',
+          label: b.textContent ?? '',
+          enabled: !b.disabled,
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          top: r.top,
+          left: r.left,
+          right: r.right,
+          bottom: r.bottom
+        };
+      }),
+      canvasBottom: canvas.bottom
+    } as PanelMetrics & { canvasBottom: number };
+  });
+}
+
+function expectReadableAndTappable(
+  metrics: PanelMetrics & { canvasBottom: number },
+  requireAllVisible = false
+): void {
+  expect(metrics.fontSize, 'decision text >= 16 CSS px').toBeGreaterThanOrEqual(16);
+  expect(metrics.text.length, 'decision text is non-empty').toBeGreaterThan(10);
+  expect(metrics.actions.length).toBeGreaterThanOrEqual(2);
+  for (const action of metrics.actions) {
+    expect(action.w, `${action.id} width >= 44`).toBeGreaterThanOrEqual(44);
+    expect(action.h, `${action.id} height >= 44`).toBeGreaterThanOrEqual(44);
+    expect(action.top, `${action.id} sits below the canvas`).toBeGreaterThan(metrics.canvasBottom);
+    if (requireAllVisible) {
+      expect(action.bottom, `${action.id} is fully visible without scrolling`).toBeLessThanOrEqual(844);
+    }
+  }
+  for (let i = 0; i < metrics.actions.length; i++) {
+    for (let j = i + 1; j < metrics.actions.length; j++) {
+      const a = metrics.actions[i];
+      const b = metrics.actions[j];
+      const overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      expect(overlap, `${a.id} and ${b.id} do not overlap`).toBe(false);
+    }
+  }
+}
+
+test('portrait combat panel shows live intent/vitals and a real attack changes vitals and turn [phone]', async ({
+  page
+}) => {
+  mkdirSync(ARTIFACT_DIR, { recursive: true });
+  await boot(page, PORTRAIT);
+  await startRunToMap(page);
+  await enterFirstFight(page);
+
+  const before = await panelMetrics(page) as PanelMetrics & { canvasBottom: number };
+  expectReadableAndTappable(before, true);
+  expect(before.text, 'intent is mirrored').toMatch(/intent/i);
+  expect(before.text, 'player HP is mirrored').toMatch(/\d+\/\d+\s*HP/i);
+  expect(before.text, 'stamina is mirrored').toMatch(/STA/i);
+  expect(before.text, 'turn is mirrored').toMatch(/\bT\d+\b|turn\s*\d+/i);
+  expect(before.actions.map((a) => a.id)).toEqual(
+    expect.arrayContaining(['attack', 'defend', 'ability', 'flee'])
+  );
+  expect(before.actions.find((a) => a.id === 'attack')?.label, 'cost is shown').toMatch(/STA/i);
+
+  await capture(page, 'ps-bar-combat-before-390x844.png', ARTIFACT_DIR);
+  const beforeCombat = await combatSnapshot(page);
+  const beforeEnabled = (await panelMetrics(page)).actions.find((a) => a.id === 'attack')?.enabled;
+
+  if (beforeEnabled && beforeCombat.playerStamina >= 10) {
+    await tapPanelAction(page, 'attack');
+    await expect
+      .poll(async () => (await combatSnapshot(page)).turn, { timeout: 8_000 })
+      .toBeGreaterThan(beforeCombat.turn);
+    await expect
+      .poll(async () => (await panelMetrics(page)).text, { timeout: 8_000 })
+      .toMatch(/\bT[2-9]\b|turn\s*[2-9]/i);
+    const afterCombat = await combatSnapshot(page);
+    expect(afterCombat.enemyHp, 'attack reduces enemy HP').toBeLessThan(beforeCombat.enemyHp);
+    expect(afterCombat.playerStamina, 'attack spends stamina').toBeLessThan(beforeCombat.playerStamina);
+    expectReadableAndTappable(await panelMetrics(page) as PanelMetrics & { canvasBottom: number }, true);
+    await capture(page, 'ps-bar-combat-after-390x844.png', ARTIFACT_DIR);
+  } else {
+    // Not enough stamina: the ability/attack must be disabled and a tap on the
+    // disabled DOM button cannot fire a second action.
+    const attack = page.locator('[data-testid="ps-portrait-panel"] [data-action="attack"]');
+    await expect(attack).toBeDisabled();
+    const combatBefore = await combatSnapshot(page);
+    await attack.dispatchEvent('click');
+    await page.waitForTimeout(700);
+    expect(await combatSnapshot(page)).toEqual(combatBefore);
+  }
+});
+
+test('portrait combat disabled actions cannot double-fire [phone]', async ({ page }) => {
+  await boot(page, PORTRAIT);
+  await startRunToMap(page);
+  await enterFirstFight(page);
+
+  const snapshot = await combatSnapshot(page);
+  expect(snapshot.active).toBe(true);
+  const attack = page.locator('[data-testid="ps-portrait-panel"] [data-action="attack"]');
+  await expect(attack).toBeVisible();
+
+  // While the turn lock is held, every panel action is disabled. A real tap
+  // and a forced DOM click on a disabled button must both be inert.
+  await tapPanelAction(page, 'attack');
+  await expect(attack).toBeDisabled();
+  const locked = await combatSnapshot(page);
+  await attack.dispatchEvent('click');
+  const box = (await attack.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(400);
+  const afterExtraClicks = await combatSnapshot(page);
+  // The enemy may act on its own turn, but no extra *player* action may fire:
+  // stamina can only decrease by the single ATTACK_STAMINA_COST already spent.
+  expect(afterExtraClicks.playerStamina).toBeGreaterThanOrEqual(locked.playerStamina - 10);
+  expect(afterExtraClicks.turn).toBeLessThanOrEqual(locked.turn + 1);
+
+  // The lock must release and the panel re-enable, or the touch path is dead.
+  await expect(attack).toBeEnabled({ timeout: 8_000 });
+  expect((await panelMetrics(page)).actions.filter((a) => !a.enabled)).toEqual([]);
+});
+
+test('portrait rewards show trait effects and Continue returns to the map with the trait persisted [phone]', async ({
+  page
+}) => {
+  mkdirSync(ARTIFACT_DIR, { recursive: true });
+  await boot(page, PORTRAIT);
+  await startRunToMap(page);
+  await enterFirstFight(page);
+
+  // Win with ordinary panel taps. Defend when stamina is low, attack otherwise;
+  // no HP/stamina edits and no forced scene transitions.
+  let outcome: 'RewardsScene' | 'GameOverScene' | null = null;
+  for (let step = 0; step < 60; step++) {
+    const scenes = (await gameSnapshot(page)).scenes;
+    if (scenes.includes('RewardsScene')) { outcome = 'RewardsScene'; break; }
+    if (scenes.includes('GameOverScene')) { outcome = 'GameOverScene'; break; }
+    const combat = await combatSnapshot(page);
+    const id = combat.playerStamina >= 10 ? 'attack' : 'defend';
+    const button = page.locator(`[data-testid="ps-portrait-panel"] [data-action="${id}"]`);
+    try {
+      await expect(button).toBeEnabled({ timeout: 6_000 });
+      const box = (await button.boundingBox())!;
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    } catch {
+      // The fight may have ended during the wait; the next loop reads scenes.
+    }
+    await page.waitForTimeout(300);
+  }
+  expect(outcome, 'a first fight resolved normally').toBe('RewardsScene');
+  await page.waitForTimeout(700);
+
+  const rewards = await panelMetrics(page) as PanelMetrics & { canvasBottom: number };
+  expectReadableAndTappable(rewards);
+  expect(rewards.text, 'earned rewards are named').toMatch(/fossil|reward/i);
+  expect(rewards.actions.some((a) => a.id.startsWith('trait_')), 'trait choices are listed').toBe(true);
+  expect(rewards.actions.find((a) => a.id === 'continue')).toBeTruthy();
+
+  await capture(page, 'ps-bar-rewards-390x844.png', ARTIFACT_DIR);
+
+  const traitActions = rewards.actions.filter((a) => a.id.startsWith('trait_'));
+  const traitLabel = traitActions[0].label;
+  expect(traitLabel, 'trait name/effect is readable').toMatch(/\w/);
+  await tapPanelAction(page, traitActions[0].id);
+
+  const saved = await page.evaluate(() => {
+    const raw = localStorage.getItem('primordial_swamp_save_v1');
+    return raw ? (JSON.parse(raw).currentRun?.traits ?? []) : [];
+  });
+  expect(saved.length, 'picked trait persists').toBe(1);
+
+  // Reward text + three trait cards can overflow the scrollable panel; bring
+  // the real Continue button into view exactly as a thumb would.
+  const continueButton = page.locator('[data-testid="ps-portrait-panel"] [data-action="continue"]');
+  await continueButton.scrollIntoViewIfNeeded();
+  await expect(continueButton).toBeVisible();
+  await expect(continueButton).toBeEnabled();
+  const contBox = (await continueButton.boundingBox())!;
+  await page.touchscreen.tap(contBox.x + contBox.width / 2, contBox.y + contBox.height / 2);
+  await waitForScene(page, 'MapScene');
+  const boundAfterContinue = await page.evaluate(() => (window as any).__psPortraitPanel?.boundScene ?? null);
+  expect(boundAfterContinue ?? '').not.toMatch(/Combat|Rewards/);
+  await capture(page, 'ps-bar-rewards-continue-map-390x844.png', ARTIFACT_DIR);
+});
+
+test('landscape and desktop keep the canvas-only path without a portrait panel [phone]', async ({ page }) => {
+  await boot(page, LANDSCAPE);
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await expect(panel, 'landscape hides the panel').toBeHidden();
+  // The shell keeps the menu binding in memory but CSS hides the panel; the
+  // requirement here is that no combat/reward actions leak into landscape.
+  const boundInLandscape = await page.evaluate(() => (window as any).__psPortraitPanel?.boundScene ?? null);
+  expect(boundInLandscape ?? '').not.toMatch(/Combat|Rewards/);
+
+  await boot(page, DESKTOP);
+  await expect(panel, 'desktop hides the panel').toBeHidden();
+  await tapWhere(page, 'START NEW RUN', (c) => c.scene === 'MenuScene' && c.label.includes('START NEW RUN'));
+  await waitForScene(page, 'CharacterSelectScene');
+});

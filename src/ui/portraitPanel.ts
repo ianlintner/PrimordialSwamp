@@ -26,9 +26,13 @@ export interface PortraitSceneBinding {
   actions: PortraitAction[];
 }
 
+/** A scene supplies a fresh binding whenever the panel asks for one. */
+export type PortraitBindingProvider = () => PortraitSceneBinding;
+
 export class PortraitPanel {
   private portrait = false;
   private binding: PortraitSceneBinding | null = null;
+  private provider: PortraitBindingProvider | null = null;
   private readonly card: HTMLDivElement;
   private readonly title: HTMLDivElement;
   private readonly decision: HTMLDivElement;
@@ -69,14 +73,28 @@ export class PortraitPanel {
       this.clear();
       return;
     }
+    if (this.provider) this.binding = this.provider();
     this.render();
   }
 
-  /** Bind the active scene's commands. Caller must rebind on scene change. */
-  bind(binding: PortraitSceneBinding): void {
+  /**
+   * Bind the active scene's commands. A provider lets live scenes (combat and
+   * rewards) refresh intent, vitals, costs and enabled state from game state
+   * on every state change without installing a second DOM subsystem.
+   * Caller must rebind on scene change.
+   */
+  bind(binding: PortraitSceneBinding | PortraitBindingProvider): void {
     // Detach every prior handler before installing the new set.
     this.clear();
-    this.binding = binding;
+    this.provider = typeof binding === 'function' ? binding : null;
+    this.binding = typeof binding === 'function' ? binding() : binding;
+    this.render();
+  }
+
+  /** Re-read a live scene's provider so the panel mirrors current state. */
+  refresh(): void {
+    if (!this.provider) return;
+    this.binding = this.provider();
     this.render();
   }
 
@@ -85,6 +103,7 @@ export class PortraitPanel {
     for (const button of this.buttons) button.remove();
     this.buttons.length = 0;
     this.binding = null;
+    this.provider = null;
     this.host.dataset.visible = 'false';
     this.host.style.display = 'none';
   }
@@ -98,7 +117,14 @@ export class PortraitPanel {
     if (!this.portrait) return;
     const rect = canvas?.getBoundingClientRect();
     if (!rect || !rect.height) return;
-    this.host.style.top = `${Math.ceil(rect.bottom + 12)}px`;
+    const panelTop = Math.ceil(rect.bottom + 8);
+    this.host.style.top = `${panelTop}px`;
+    // Reward choices can exceed the space below the canvas. Keep the panel
+    // within the viewport and let it scroll so every 44px action stays tappable.
+    const available = Math.max(0, window.innerHeight - panelTop - 8);
+    this.host.style.maxHeight = `${available}px`;
+    this.host.style.overflowY = 'auto';
+    this.host.style.overscrollBehavior = 'contain';
   }
 
   private render(): void {
