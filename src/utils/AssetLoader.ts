@@ -160,7 +160,19 @@ export class AssetLoader {
 
     graphics.generateTexture(key, width, height);
     graphics.destroy();
-    
+
+    // generateTexture() only registers the __BASE frame. Animations reference
+    // numbered frames, so register the exact set we drew (including a single
+    // frame) to avoid `Frame %s not found in texture %s` at boot.
+    const texture = this.scene.textures.get(key);
+    const existing = new Set(texture.getFrameNames());
+    for (let frameIndex = 0; frameIndex < framesCount; frameIndex++) {
+      if (existing.has(String(frameIndex))) continue;
+      const x = (frameIndex % cols) * frameWidth;
+      const y = Math.floor(frameIndex / cols) * frameHeight;
+      texture.add(frameIndex, 0, x, y, frameWidth, frameHeight);
+    }
+
     console.log(`Generated placeholder spritesheet: ${key} (${width}x${height})`);
   }
 
@@ -424,13 +436,25 @@ export class AssetLoader {
       
       for (const anim of sprite.animations) {
         if (this.scene.anims.exists(anim.key)) continue;
-        
+
+        const texture = this.scene.textures.get(sprite.key);
+        const available = texture
+          .getFrameNames()
+          .map((name) => Number(name))
+          .filter((index) => Number.isInteger(index) && index >= 0);
+        const maxFrame = available.length ? Math.max(...available) : -1;
+        const start = maxFrame < 0 ? anim.frames.start : Math.min(anim.frames.start, maxFrame);
+        const end = maxFrame < 0 ? anim.frames.start : Math.min(anim.frames.end, maxFrame);
+
+        // Only reference frames the texture actually has. A single-frame
+        // placeholder (or a short sheet) still yields a working animation key.
+        const frames = maxFrame < 0
+          ? [{ key: sprite.key, frame: '__BASE' }]
+          : this.scene.anims.generateFrameNumbers(sprite.key, { start, end });
+
         this.scene.anims.create({
           key: anim.key,
-          frames: this.scene.anims.generateFrameNumbers(sprite.key, {
-            start: anim.frames.start,
-            end: anim.frames.end,
-          }),
+          frames,
           frameRate: anim.frameRate,
           repeat: anim.repeat,
         });
