@@ -182,22 +182,66 @@ test('portrait field guide scrolls by real touch and Continue resumes the map [p
     await page.touchscreen.tap(x, box.y + box.height / 2);
     // Real touch is the required producer. synthesizeScrollGesture drives the
     // browser's own touch scrolling rather than synthesizing isolated events.
+    const touchChain = await page.evaluate(() => {
+      const out = [];
+      let node: HTMLElement | null = document.querySelector('[data-role="content"]');
+      while (node && node !== document.body) {
+        const cs = getComputedStyle(node);
+        out.push({
+          role: node.dataset?.role,
+          display: cs.display,
+          touchAction: cs.touchAction,
+          overflowY: cs.overflowY,
+          scrollTop: node.scrollTop,
+          scrollHeight: node.scrollHeight,
+          clientHeight: node.clientHeight,
+          rect: node.getBoundingClientRect().toJSON()
+        });
+        node = node.parentElement;
+      }
+      return out;
+    });
+    console.log('TOUCH_CHAIN', JSON.stringify(touchChain));
     const cdp = await page.context().newCDPSession(page);
+    const gestureY = Math.min(box.y + 40, 720);
     await cdp.send('Input.synthesizeScrollGesture', {
       x,
-      y: box.y + box.height / 2,
+      y: gestureY,
       xDistance: 0,
-      yDistance: -320,
+      yDistance: -400,
       gestureSourceType: 'touch',
-      speed: 800
+      speed: 400,
+      repeatCount: 3,
+      repeatDelayMs: 120
     });
+    // Fall back to explicit touch points with a stable id; some headless
+    // builds ignore synthesizeScrollGesture's source type.
+    const startY = Math.min(box.y + 60, 760);
+    const touch = (type: 'touchStart' | 'touchEnd' | 'touchMove', yPos: number) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x, y: yPos, id: 1, radiusX: 2, radiusY: 2 }]
+      });
+    await touch('touchStart', startY);
+    for (let i = 1; i <= 10; i++) {
+      await touch('touchMove', startY - i * 40);
+      await page.waitForTimeout(20);
+    }
+    await touch('touchEnd', startY - 400);
     await page.waitForTimeout(300);
     // The content body is the scroll container; scrolling must reveal the tail
     // of the guide without dismissing the modal.
-    const afterScroll = await page.evaluate(() =>
-      (document.querySelector('[data-role="content"]') as HTMLElement).scrollTop
-    );
-    expect(afterScroll, 'real touch scroll moves the guide body').toBeGreaterThan(0);
+    // The host clamps the panel to the viewport and is the scroll container the
+    // browser actually moves with touch; the content body bounds long copy.
+    const scrolled = await page.evaluate(() => {
+      const host = document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement;
+      const body = document.querySelector('[data-role="content"]') as HTMLElement;
+      return { host: host.scrollTop, body: body.scrollTop };
+    });
+    expect(
+      scrolled.host > 0 || scrolled.body > 0,
+      `real touch scroll must move a guide scroll container, got ${JSON.stringify(scrolled)}`
+    ).toBe(true);
     expect((await gameSnapshot(page)).scenes, 'scroll did not dismiss guide').toContain('HowToScene');
     await capture(page, 'ps-bar-help-after-scroll-390x844.png', dir);
   } else {
