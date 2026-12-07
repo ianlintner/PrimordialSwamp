@@ -2,9 +2,11 @@ import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
-import { createTraitOfferUI } from '../utils/TraitOfferUI';
+import { createTraitOfferUI, type TraitOfferUI } from '../utils/TraitOfferUI';
+import { getTrait } from '../systems/TraitEffects';
 import { Sfx } from '../audio/Sfx';
 import { fadeInScene, fadeToScene } from '../utils/transition';
+import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
 
 interface RewardData {
   dinosaur: DinosaurType;
@@ -18,6 +20,7 @@ interface RewardData {
 
 export class RewardsScene extends Phaser.Scene {
   private rewardData!: RewardData;
+  private traitOffer?: TraitOfferUI;
 
   constructor() {
     super({ key: SCENE_KEYS.REWARDS });
@@ -26,6 +29,12 @@ export class RewardsScene extends Phaser.Scene {
   init(data: RewardData): void {
     this.rewardData = data;
   }
+
+  /** Shared by the canvas Continue button and the portrait panel action. */
+  private readonly continueExpedition = (): void => {
+    Sfx.getInstance().play('uiClick');
+    fadeToScene(this, SCENE_KEYS.MAP, { dinosaur: this.rewardData.dinosaur });
+  };
 
   create(): void {
     const { WIDTH, HEIGHT } = GAME_CONFIG;
@@ -121,10 +130,7 @@ export class RewardsScene extends Phaser.Scene {
       continueBtn.setBackgroundColor('#2a2a2a');
     });
 
-    continueBtn.on('pointerdown', () => {
-      Sfx.getInstance().play('uiClick');
-      fadeToScene(this, SCENE_KEYS.MAP, { dinosaur: this.rewardData.dinosaur });
-    });
+    continueBtn.on('pointerdown', () => this.continueExpedition());
 
     // Fun paleontology fact
     const facts = [
@@ -149,8 +155,50 @@ export class RewardsScene extends Phaser.Scene {
     const run = GameStateManager.getInstance().getCurrentRun();
     if (!run) return;
 
-    createTraitOfferUI(this, run, this.rewardData.nodeId ?? 'no-node', {
-      headerText: 'EVOLVE: CHOOSE A TRAIT (OPTIONAL)'
+    this.traitOffer = createTraitOfferUI(this, run, this.rewardData.nodeId ?? 'no-node', {
+      headerText: 'EVOLVE: CHOOSE A TRAIT (OPTIONAL)',
+      onChoose: () => refreshPortraitBinding()
     });
+  }
+
+  /**
+   * Portrait binding for the reward choice. The provider is re-read after a
+   * pick so the panel mirrors the earned reward, the chosen trait's permanent
+   * effect and the single-pick lock. Both trait picks and Continue call the
+   * same handlers as the canvas cards/button.
+   */
+  getPortraitBinding(): () => PortraitSceneBinding {
+    return () => {
+      const chosen = this.traitOffer?.chosenId;
+      const traits = this.traitOffer?.ids ?? [];
+      return {
+        scene: SCENE_KEYS.REWARDS,
+        title: 'VICTORY',
+        decision:
+          `Fossils Earned +${this.rewardData.fossilsEarned} · ` +
+          `Experience +${this.rewardData.experienceGained} · ` +
+          `Combat Turns ${this.rewardData.combatTurns} · ` +
+          (chosen
+            ? `Trait acquired: ${getTrait(chosen)?.name ?? chosen} — ${getTrait(chosen)?.description ?? ''}`
+            : 'Choose one trait to keep for the run (optional), then continue.'),
+        actions: [
+          ...traits.map((id, index) => {
+            const trait = getTrait(id);
+            return {
+              id: `trait_${index}_${id}`,
+              label: `${trait?.name ?? id} — ${trait?.description ?? ''}`,
+              enabled: !chosen,
+              activate: () => this.traitOffer?.choose(id)
+            };
+          }),
+          {
+            id: 'continue',
+            label: 'CONTINUE EXPEDITION',
+            enabled: true,
+            activate: this.continueExpedition
+          }
+        ]
+      };
+    };
   }
 }

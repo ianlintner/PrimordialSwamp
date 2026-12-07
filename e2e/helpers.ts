@@ -91,10 +91,36 @@ export async function waitForScene(page: Page, key: string, timeout = 15_000): P
  * A first-run HowToScene pauses the map. Dismiss it before driving the map;
  * later runs in the same browser context keep the persisted flag, so this is
  * a no-op when the card is not showing.
+ *
+ * No timing guess: wait for the map to reach a *settled* ready state. On a
+ * first run the map pauses and HowToScene becomes the only active scene (the
+ * launch happens in `maybeShowHowTo` before the map ever turns RUNNING, so a
+ * first run can never expose an active MapScene). On a returning run the
+ * `howToSeen` flag is already set, `maybeShowHowTo` returns early and MapScene
+ * itself becomes active. Whichever appears first is deterministic under the
+ * installed clock, so this observes real scene state instead of sleeping.
  */
 export async function dismissHowTo(page: Page): Promise<void> {
-  await page.waitForTimeout(500);
-  if (!(await gameSnapshot(page)).scenes.includes('HowToScene')) return;
+  const settled = () =>
+    page.evaluate(() => {
+      const game = (window as any).__psGame;
+      const active = (game.scene.getScenes(true) as any[]).map((s) => s.scene.key);
+      return active.includes('MapScene') || active.includes('HowToScene');
+    });
+
+  await expect
+    .poll(settled, {
+      timeout: 15_000,
+      message: 'map should settle to HowToScene (first run) or MapScene (returning run)'
+    })
+    .toBe(true);
+
+  const howToActive = await page.evaluate(() => {
+    const game = (window as any).__psGame;
+    return (game.scene.getScenes(true) as any[]).some((s) => s.scene.key === 'HowToScene');
+  });
+  if (!howToActive) return;
+
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => (await gameSnapshot(page)).scenes, {

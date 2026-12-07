@@ -26,19 +26,61 @@ export interface PortraitSceneBinding {
   actions: PortraitAction[];
 }
 
+/** A scene supplies a fresh binding whenever the panel asks for one. */
+export type PortraitBindingProvider = () => PortraitSceneBinding;
+
 export class PortraitPanel {
   private portrait = false;
   private binding: PortraitSceneBinding | null = null;
+  private provider: PortraitBindingProvider | null = null;
   private readonly card: HTMLDivElement;
   private readonly title: HTMLDivElement;
   private readonly decision: HTMLDivElement;
   private readonly actions: HTMLDivElement;
   private readonly buttons: HTMLButtonElement[] = [];
+  /**
+   * A touch that begins while an action is disabled must stay inert even if a
+   * live scene refreshes the binding and re-enables the button before the
+   * browser dispatches the click. Disabled buttons do not emit pointerdown
+   * themselves, so the host captures the gesture's start phase by action id.
+   */
+  private readonly blockedGestures = new Set<string>();
+  /**
+   * Monotonic record of gesture start phases. A CDP touchStart can take ~100ms
+   * to round-trip under CI load, so the transient blocked set may already be
+   * released by the unlock before E2E reads it. The history preserves the
+   * source-observed phase of each gesture for stable lock assertions. Each
+   * entry carries a monotonic sequence number so a test can assert a *fresh*
+   * gesture (a strictly later sequence) rather than a stale prior observation.
+   */
+  private readonly blockedGestureHistory: Array<{ seq: number; action: string }> = [];
+  private gestureSeq = 0;
 
   constructor(private readonly host: HTMLElement) {
     host.dataset.visible = 'false';
     host.setAttribute('role', 'region');
     host.setAttribute('aria-label', 'Portrait action panel');
+    host.addEventListener('pointerdown', (event) => {
+      const target = event.target as HTMLElement | null;
+      const id = target?.closest<HTMLElement>('button[data-action]')?.dataset.action;
+      if (!id) return;
+      const button = target?.closest('button[data-action]') as HTMLButtonElement | null;
+      if (button?.disabled) {
+        this.blockedGestures.add(id);
+        this.blockedGestureHistory.push({ seq: ++this.gestureSeq, action: id });
+      }
+      else this.blockedGestures.delete(id);
+    }, true);
+    // An aborted touch never produces a click, so release its phase latch.
+    // pointerup must NOT clear it: the browser dispatches click after pointerup.
+    host.addEventListener('pointercancel', (event) => {
+      const target = event.target as HTMLElement | null;
+      const id = target?.closest<HTMLElement>('button[data-action]')?.dataset.action;
+      if (id) this.blockedGestures.delete(id);
+    }, true);
+    // A block is consumed by the click that follows this gesture, or cleared
+    // when a later gesture starts on an enabled button. Clearing on pointerup
+    // would let the browser's click (which follows pointerup) through.
 
     this.card = document.createElement('div');
     this.card.className = 'ps-portrait-card';
@@ -69,14 +111,28 @@ export class PortraitPanel {
       this.clear();
       return;
     }
+    if (this.provider) this.binding = this.provider();
     this.render();
   }
 
-  /** Bind the active scene's commands. Caller must rebind on scene change. */
-  bind(binding: PortraitSceneBinding): void {
+  /**
+   * Bind the active scene's commands. A provider lets live scenes (combat and
+   * rewards) refresh intent, vitals, costs and enabled state from game state
+   * on every state change without installing a second DOM subsystem.
+   * Caller must rebind on scene change.
+   */
+  bind(binding: PortraitSceneBinding | PortraitBindingProvider): void {
     // Detach every prior handler before installing the new set.
     this.clear();
-    this.binding = binding;
+    this.provider = typeof binding === 'function' ? binding : null;
+    this.binding = typeof binding === 'function' ? binding() : binding;
+    this.render();
+  }
+
+  /** Re-read a live scene's provider so the panel mirrors current state. */
+  refresh(): void {
+    if (!this.provider) return;
+    this.binding = this.provider();
     this.render();
   }
 
@@ -85,8 +141,19 @@ export class PortraitPanel {
     for (const button of this.buttons) button.remove();
     this.buttons.length = 0;
     this.binding = null;
+    this.provider = null;
     this.host.dataset.visible = 'false';
     this.host.style.display = 'none';
+  }
+
+  /** Read-only gesture-phase probe for E2E lock assertions. */
+  blockedGestureActions(): string[] {
+    return [...this.blockedGestures];
+  }
+
+  /** Monotonic history of gestures that began while an action was disabled. */
+  blockedGestureHistoryActions(): Array<{ seq: number; action: string }> {
+    return [...this.blockedGestureHistory];
   }
 
   get boundScene(): string | null {
@@ -98,7 +165,14 @@ export class PortraitPanel {
     if (!this.portrait) return;
     const rect = canvas?.getBoundingClientRect();
     if (!rect || !rect.height) return;
-    this.host.style.top = `${Math.ceil(rect.bottom + 12)}px`;
+    const panelTop = Math.ceil(rect.bottom + 8);
+    this.host.style.top = `${panelTop}px`;
+    // Reward choices can exceed the space below the canvas. Keep the panel
+    // within the viewport and let it scroll so every 44px action stays tappable.
+    const available = Math.max(0, window.innerHeight - panelTop - 8);
+    this.host.style.maxHeight = `${available}px`;
+    this.host.style.overflowY = 'auto';
+    this.host.style.overscrollBehavior = 'contain';
   }
 
   private render(): void {
@@ -123,10 +197,22 @@ export class PortraitPanel {
       button.style.minHeight = '44px';
       button.style.minWidth = '44px';
       button.style.fontSize = '17px';
+      button.addEventListener('pointerdown', () => {
+        // Native real clicks also carry pointerdown; a synthetic DOM click does
+        // not, so normal programmatic clicks keep working. Start-phase blocks
+        // set on the host take precedence.
+        if (this.blockedGestures.has(action.id)) return;
+        if (!button.disabled) this.blockedGestures.delete(action.id);
+      });
       button.addEventListener('click', () => {
-        // Only the currently bound scene's command may run. After a rebind or
-        // clear this button is detached and `binding` no longer exists.
+        // Only the currently bound scene's command may run, and the gesture
+        // that produced this click must not have begun while disabled. After a
+        // rebind or clear this button is detached and `binding` no longer exists.
         if (this.binding !== binding || !action.enabled) return;
+        if (this.blockedGestures.has(action.id)) {
+          this.blockedGestures.delete(action.id);
+          return;
+        }
         action.activate();
       });
       this.buttons.push(button);

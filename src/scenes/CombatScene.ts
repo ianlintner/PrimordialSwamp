@@ -15,6 +15,7 @@ import { createCombatRng } from '../utils/CombatRandom';
 import { Sfx } from '../audio/Sfx';
 import { damageNumberContent } from '../utils/damageNumbers';
 import { fadeInScene, fadeToScene } from '../utils/transition';
+import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
 import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
 import {
   abilityDamage,
@@ -98,6 +99,13 @@ export class CombatScene extends Phaser.Scene {
   private enemyDefending: boolean = false;
   /** Shared by buttons and hotkeys so neither can act during the enemy turn. */
   private playerCanAct: boolean = true;
+  /**
+   * Source-backed count of committed player actions in this fight. Incremented
+   * exactly once per accepted action (after the lock and cost guards), never
+   * by a disabled/duplicate click. Portrait/touch coverage reads this to prove
+   * that a locked-phase click cannot issue a second action.
+   */
+  public playerActionCount: number = 0;
   /**
    * One-shot E2E seam: the next enemy action is a telegraphed attack. Setting
    * it also rewrites the visible label, so the telegraph never lies.
@@ -203,8 +211,10 @@ export class CombatScene extends Phaser.Scene {
 
   create(): void {
     const { WIDTH, HEIGHT } = GAME_CONFIG;
-    // Phaser reuses scene instances; never inherit a lock from a prior fight.
+    // Phaser reuses scene instances; never inherit a lock or action count from
+    // a prior fight.
     this.playerCanAct = true;
+    this.playerActionCount = 0;
     this.combatLog = [];
     
     // Fade in (kept short so clickable controls stay above the helper's alpha cut-off).
@@ -348,6 +358,7 @@ export class CombatScene extends Phaser.Scene {
       rest: '#73d99a'
     };
     this.enemyIntentText.setColor(threatColors[this.intent]);
+    refreshPortraitBinding();
   }
 
   private createVsSeparator(width: number, height: number): void {
@@ -971,6 +982,7 @@ export class CombatScene extends Phaser.Scene {
       return;
     }
     this.playerCanAct = false;
+    this.playerActionCount++;
 
     this.playAttackAnimation('player');
     
@@ -1013,6 +1025,7 @@ export class CombatScene extends Phaser.Scene {
   private playerDefend(): void {
     if (!this.playerCanAct) return;
     this.playerCanAct = false;
+    this.playerActionCount++;
     this.playerDefending = true;
     Sfx.getInstance().play('block');
     this.addLog('You brace for impact! (Defense UP)');
@@ -1037,6 +1050,7 @@ export class CombatScene extends Phaser.Scene {
       return;
     }
     this.playerCanAct = false;
+    this.playerActionCount++;
     Sfx.getInstance().play('ability');
 
     // Ability: 1.5x attack through half defense, via the shared pure rules.
@@ -1083,6 +1097,7 @@ export class CombatScene extends Phaser.Scene {
       return;
     }
     this.playerCanAct = false;
+    this.playerActionCount++;
 
     // Chance based on speed difference
     const speedDiff = this.player.speed - this.enemy.speed;
@@ -1134,6 +1149,9 @@ export class CombatScene extends Phaser.Scene {
     } else {
       // Player can act
       this.playerCanAct = true;
+      // The lock just released: refresh the portrait panel so its actions
+      // re-enable. Without this the touch panel would stay disabled forever.
+      refreshPortraitBinding();
     }
   }
 
@@ -1228,6 +1246,61 @@ export class CombatScene extends Phaser.Scene {
     });
   }
 
+  /**
+   * Portrait companion binding. The provider is re-read on every state change,
+   * so intent, vitals, costs and enabled actions always mirror the same live
+   * game state the canvas buttons use. Every action calls the same handler as
+   * the desktop button/keyboard — no duplicate decision pipeline.
+   */
+  getPortraitBinding(): () => PortraitSceneBinding {
+    return () => {
+      const intent = formatIntentLabel(
+        this.intent,
+        this.enemy.attack,
+        this.player.defense,
+        this.playerDefending
+      );
+      const canAct = this.playerCanAct && this.player.hp > 0 && this.enemy.hp > 0;
+      return {
+        scene: SCENE_KEYS.COMBAT,
+        title: 'COMBAT',
+        decision:
+          `T${this.turn} · ${intent} · ` +
+          `You ${this.player.hp}/${this.player.maxHp} HP ${this.player.stamina}/${this.player.maxStamina} STA · ` +
+          `Enemy ${this.enemy.hp}/${this.enemy.maxHp} HP`,
+        actions: [
+          {
+            id: 'attack',
+            label: `ATTACK (${ATTACK_STAMINA_COST} STA)`,
+            enabled: canAct && this.player.stamina >= ATTACK_STAMINA_COST,
+            activate: () => this.actionCallbacks.attack()
+          },
+          {
+            id: 'defend',
+            label: `DEFEND (+${DEFEND_STAMINA_RECOVERY} STA)`,
+            enabled: canAct,
+            activate: () => this.actionCallbacks.defend()
+          },
+          {
+            id: 'ability',
+            label: `ABILITY (${ABILITY_STAMINA_COST} STA)`,
+            enabled:
+              canAct &&
+              this.player.abilityCooldown === 0 &&
+              this.player.stamina >= ABILITY_STAMINA_COST,
+            activate: () => this.actionCallbacks.ability()
+          },
+          {
+            id: 'flee',
+            label: this.nodeType === NodeType.BOSS ? 'FLEE (BLOCKED)' : 'FLEE',
+            enabled: canAct && this.nodeType !== NodeType.BOSS,
+            activate: () => this.actionCallbacks.flee()
+          }
+        ]
+      };
+    };
+  }
+
   private updateCombatUI(): void {
     // Update health bars and text
     const playerHealthFill = this.children.getByName('playerHealthFill') as Phaser.GameObjects.Rectangle;
@@ -1282,6 +1355,7 @@ export class CombatScene extends Phaser.Scene {
     // cannot resume the exact turn, but the map must not silently roll back the
     // HP/stamina the player actually spent getting here.
     GameStateManager.getInstance().updatePlayerStats(this.player.hp, this.player.stamina);
+    refreshPortraitBinding();
   }
 
   private victory(): void {

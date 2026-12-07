@@ -84,6 +84,36 @@ describe('PortraitPanel', () => {
     expect(sceneBinding.actions[0].activate).not.toHaveBeenCalled();
   });
 
+  it('does not let a touch that began while disabled fire after a refresh re-enables the action', () => {
+    const { panel, host } = mount();
+    const onAttack = vi.fn();
+    let enabled = false;
+    const sceneBinding = binding({
+      scene: 'CombatScene',
+      actions: [{
+        id: 'attack', label: 'ATTACK',
+        get enabled() { return enabled; },
+        activate: onAttack
+      }] as PortraitSceneBinding['actions']
+    });
+    panel.setPortrait(true);
+    panel.bind(() => sceneBinding);
+    let button = host.querySelector('[data-action="attack"]') as HTMLButtonElement;
+
+    // A finger goes down while the action is disabled. The live combat scene
+    // refreshes the provider before the touch ends and re-enables the button.
+    expect(button.disabled).toBe(true);
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(panel.blockedGestureActions(), 'gesture began in the locked phase').toContain('attack');
+    enabled = true;
+    panel.refresh();
+    button = host.querySelector('[data-action="attack"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    button.click();
+
+    expect(onAttack, 'a gesture begun in the locked phase cannot commit later').not.toHaveBeenCalled();
+  });
+
   it('does not duplicate game state: it only renders what the active scene supplied', () => {
     const { panel, host } = mount();
     panel.setPortrait(true);
