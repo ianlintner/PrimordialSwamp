@@ -1,7 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   capture,
   clickWhere,
@@ -11,6 +9,7 @@ import {
   tapWhere,
   waitForScene
 } from './helpers';
+import { resolveArtifactDir } from './artifactDir';
 
 /**
  * PS-BAR encounter slice: at 390x844 the active portrait panel must mirror the
@@ -23,8 +22,11 @@ const SEED = 'ps-bar-encounter-2';
 const PORTRAIT = { width: 390, height: 844 };
 const LANDSCAPE = { width: 844, height: 390 };
 const DESKTOP = { width: 1280, height: 720 };
-const ARTIFACT_DIR =
-  process.env.PS_ARTIFACT_DIR || join(homedir(), 'lab/artifacts/primordial-swamp/ps-bar-t2e9e6efa');
+
+/** Default artifacts go into Playwright's per-test outputDir; PS_ARTIFACT_DIR still wins. */
+function artifactDir(testInfo: TestInfo): string {
+  return resolveArtifactDir(testInfo.outputDir);
+}
 
 async function boot(page: Page, viewport: { width: number; height: number }): Promise<void> {
   await page.setViewportSize(viewport);
@@ -127,8 +129,9 @@ function expectReadableAndTappable(
 
 test('portrait combat panel shows live intent/vitals and a real attack changes vitals and turn [phone]', async ({
   page
-}) => {
-  mkdirSync(ARTIFACT_DIR, { recursive: true });
+}, testInfo: TestInfo) => {
+  const dir = artifactDir(testInfo);
+  mkdirSync(dir, { recursive: true });
   await boot(page, PORTRAIT);
   await startRunToMap(page);
   await enterFirstFight(page);
@@ -144,7 +147,7 @@ test('portrait combat panel shows live intent/vitals and a real attack changes v
   );
   expect(before.actions.find((a) => a.id === 'attack')?.label, 'cost is shown').toMatch(/STA/i);
 
-  await capture(page, 'ps-bar-combat-before-390x844.png', ARTIFACT_DIR);
+  await capture(page, 'ps-bar-combat-before-390x844.png', dir);
   const beforeCombat = await combatSnapshot(page);
   const beforeEnabled = (await panelMetrics(page)).actions.find((a) => a.id === 'attack')?.enabled;
 
@@ -160,7 +163,7 @@ test('portrait combat panel shows live intent/vitals and a real attack changes v
     expect(afterCombat.enemyHp, 'attack reduces enemy HP').toBeLessThan(beforeCombat.enemyHp);
     expect(afterCombat.playerStamina, 'attack spends stamina').toBeLessThan(beforeCombat.playerStamina);
     expectReadableAndTappable(await panelMetrics(page) as PanelMetrics & { canvasBottom: number }, true);
-    await capture(page, 'ps-bar-combat-after-390x844.png', ARTIFACT_DIR);
+    await capture(page, 'ps-bar-combat-after-390x844.png', dir);
   } else {
     // Not enough stamina: the ability/attack must be disabled and a tap on the
     // disabled DOM button cannot fire a second action.
@@ -300,8 +303,9 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
 
 test('portrait rewards show trait effects and Continue returns to the map with the trait persisted [phone]', async ({
   page
-}) => {
-  mkdirSync(ARTIFACT_DIR, { recursive: true });
+}, testInfo: TestInfo) => {
+  const dir = artifactDir(testInfo);
+  mkdirSync(dir, { recursive: true });
   await boot(page, PORTRAIT);
   await startRunToMap(page);
   await enterFirstFight(page);
@@ -334,7 +338,7 @@ test('portrait rewards show trait effects and Continue returns to the map with t
   expect(rewards.actions.some((a) => a.id.startsWith('trait_')), 'trait choices are listed').toBe(true);
   expect(rewards.actions.find((a) => a.id === 'continue')).toBeTruthy();
 
-  await capture(page, 'ps-bar-rewards-390x844.png', ARTIFACT_DIR);
+  await capture(page, 'ps-bar-rewards-390x844.png', dir);
 
   const traitActions = rewards.actions.filter((a) => a.id.startsWith('trait_'));
   const traitLabel = traitActions[0].label;
@@ -358,7 +362,7 @@ test('portrait rewards show trait effects and Continue returns to the map with t
   await waitForScene(page, 'MapScene');
   const boundAfterContinue = await page.evaluate(() => (window as any).__psPortraitPanel?.boundScene ?? null);
   expect(boundAfterContinue ?? '').not.toMatch(/Combat|Rewards/);
-  await capture(page, 'ps-bar-rewards-continue-map-390x844.png', ARTIFACT_DIR);
+  await capture(page, 'ps-bar-rewards-continue-map-390x844.png', dir);
 });
 
 test('landscape and desktop keep the canvas-only path without a portrait panel [phone]', async ({ page }) => {
