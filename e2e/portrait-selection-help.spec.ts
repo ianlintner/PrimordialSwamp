@@ -240,27 +240,27 @@ test('portrait field guide scrolls by real touch and Continue resumes the map [p
     ).toBe(true);
     expect((await gameSnapshot(page)).scenes, 'scroll did not dismiss guide').toContain('HowToScene');
 
-    // The tail section (LOSING) must actually be visible in the viewport after
-    // scrolling, not merely present in the DOM.
-    const losingVisible = await page.evaluate(() => {
+    // Repeat swipes until the final LOSING section is fully readable above the
+    // pinned footer; prove the scroll is repeatable and never dismisses modal.
+    const losingVisible = () => page.evaluate(() => {
       const sections = Array.from(document.querySelectorAll('[data-role="content-section"]')) as HTMLElement[];
       const losing = sections.find((s) => s.textContent?.includes('LOSING'));
       if (!losing) return false;
+      const actions = document.querySelector('.ps-portrait-actions') as HTMLElement;
+      const footerTop = actions.getBoundingClientRect().top;
       const r = losing.getBoundingClientRect();
-      return r.top < window.innerHeight && r.bottom > 0;
+      // The full LOSING section must fit in the readable area above the pinned
+      // footer, not merely intersect the viewport behind it.
+      return r.top >= 0 && r.bottom <= footerTop;
     });
-    expect(losingVisible, 'LOSING copy must be visible after real-touch scroll').toBe(true);
+    let visible = await losingVisible();
+    for (let attempt = 0; attempt < 5 && !visible; attempt++) {
+      await swipe();
+      visible = await losingVisible();
+    }
+    expect(visible, 'LOSING copy must be fully readable after real-touch scroll').toBe(true);
+    expect((await gameSnapshot(page)).scenes, 'repeated scroll did not dismiss guide').toContain('HowToScene');
     await capture(page, 'ps-bar-help-after-scroll-390x844.png', dir);
-
-    // Repeat the gesture to prove scrolling is repeatable and the modal stays up.
-    const bodyBeforeRepeat = first.body;
-    await swipe();
-    const second = await page.evaluate(() => ({
-      host: (document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement).scrollTop,
-      body: (document.querySelector('[data-role="content"]') as HTMLElement).scrollTop
-    }));
-    expect(second.body, 'repeat swipe must not reset the guide').toBeGreaterThanOrEqual(bodyBeforeRepeat);
-    expect((await gameSnapshot(page)).scenes, 'repeat scroll did not dismiss guide').toContain('HowToScene');
   } else {
     throw new Error(`guide content missing/overflow: exists=${metrics.content.text.length > 0} scrollHeight=${metrics.content.scrollHeight} clientHeight=${metrics.content.clientHeight} maxHeight=${metrics.content.maxHeight}`);
   }

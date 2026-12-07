@@ -244,6 +244,12 @@
       padding: 4px 0 2px;
     }
 
+    /* Reserve room for the pinned footer so the final guide section can be
+       scrolled into the readable area instead of hiding behind CONTINUE. */
+    #portrait-panel[data-bound-scene='HowToScene'] .ps-portrait-content {
+      padding-bottom: 148px;
+    }
+
     #portrait-panel[data-bound-scene='CharacterSelectScene'] .ps-portrait-actions {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
