@@ -1,0 +1,77 @@
+import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import { NodeType } from '../types/Encounter.types';
+
+/** Minimal, Phaser-free view of a map node supplied by MapScene. */
+export interface MapBindingNode {
+  id: string;
+  type: NodeType | string;
+  available: boolean;
+  column: number;
+}
+
+/** Minimal, Phaser-free view of the map's live state supplied by MapScene. */
+export interface MapBindingState {
+  sceneActive: boolean;
+  depth: number;
+  biome: string;
+  health: number;
+  maxHealth: number;
+  stamina: number;
+  maxStamina: number;
+  fossils: number;
+  nodes: MapBindingNode[];
+}
+
+const NODE_LABELS: Record<string, string> = {
+  [NodeType.COMBAT]: 'COMBAT',
+  [NodeType.RESOURCE]: 'FOSSIL SITE',
+  [NodeType.EVENT]: 'EVENT',
+  [NodeType.ELITE]: 'ELITE ENEMY',
+  [NodeType.REST]: 'REST SITE',
+  [NodeType.BOSS]: 'BOSS FIGHT'
+};
+
+/**
+ * Portrait binding for MapScene. The factory owns no game state: it reads the
+ * live state from the scene on every refresh and routes each action to the
+ * exact scene handler used by the canvas. The scene's `selectNode` carries its
+ * own transition latch, so repeated taps cannot run node side effects twice.
+ */
+export function portraitMapBinding(
+  readState: () => MapBindingState,
+  selectNode: (id: string) => void,
+  back: () => void = () => undefined
+): () => PortraitSceneBinding {
+  return () => {
+    const state = readState();
+    const available = state.nodes.filter((node) => node.available);
+    return {
+      scene: 'MapScene',
+      title: 'EXPEDITION MAP',
+      decision:
+        `Depth ${state.depth}/5 · ${state.biome} · HP ${state.health}/${state.maxHealth}` +
+        ` · Stamina ${state.stamina}/${state.maxStamina} · ${state.fossils} fossils. ` +
+        `Choose one of ${available.length} lit routes below.`,
+      content: [{
+        heading: 'MAP LEGEND',
+        text: 'Combat = fight · Fossil = gather · Event = surprise · ' +
+          'Elite = dangerous · Rest = recover · Boss = biome exit. ' +
+          'Tap a route button to travel.'
+      }],
+      actions: [
+        ...available.map((node) => ({
+          id: `node_${node.id}`,
+          label: `${NODE_LABELS[node.type] ?? String(node.type).toUpperCase()} · COLUMN ${node.column + 1}`,
+          enabled: state.sceneActive,
+          activate: () => { if (state.sceneActive) selectNode(node.id); }
+        })),
+        {
+          id: 'back',
+          label: 'BACK TO MENU',
+          enabled: state.sceneActive,
+          activate: () => { if (state.sceneActive) back(); }
+        }
+      ]
+    };
+  };
+}

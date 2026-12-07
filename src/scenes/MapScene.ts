@@ -12,6 +12,8 @@ import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import { fadeInScene, fadeToScene } from '../utils/transition';
 import { generateMapLayout, getNodeData, SerializableMapNode } from '../utils/mapLayout';
+import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
+import { portraitMapBinding } from '../utils/portraitMapBinding';
 
 // The right sidebar is three fixed bands inside y=16..704. Keeping the bands
 // fixed (rather than growing with the trait list) is what stops a long run
@@ -58,6 +60,33 @@ export class MapScene extends Phaser.Scene {
 
   constructor() {
     super({ key: SCENE_KEYS.MAP });
+  }
+
+  /** Portrait panel reads the live map state and routes through selectNode. */
+  getPortraitBinding(): () => PortraitSceneBinding {
+    return portraitMapBinding(
+      () => ({
+        sceneActive: this.scene.isActive() && !this.transitioning,
+        depth: this.currentColumn + 1,
+        biome: 'Swamp',
+        health: this.playerHealth,
+        maxHealth: this.playerMaxHealth,
+        stamina: this.playerStamina,
+        maxStamina: this.playerMaxStamina,
+        fossils: this.fossils,
+        nodes: this.nodes.flat().map((node) => ({
+          id: node.id,
+          type: node.type,
+          available: node.available && !node.visited,
+          column: Number(node.id.split('-')[0])
+        }))
+      }),
+      (id) => {
+        const node = this.nodes.flat().find((candidate) => candidate.id === id);
+        if (node?.available && !node.visited) this.selectNode(node);
+      },
+      () => this.leaveMap(SCENE_KEYS.MENU)
+    );
   }
 
   init(data: { dinosaur: DinosaurType }): void {
@@ -126,6 +155,7 @@ export class MapScene extends Phaser.Scene {
     // The HUD is built before the map is loaded, so refresh it with the
     // restored column/HP/stamina/fossils (otherwise a resumed run shows depth 1).
     this.updateStatsPanel();
+    refreshPortraitBinding();
 
     // Boss defeated with no playable node left: finish the run instead of idling.
     if (isRunComplete(this.nodes)) {
@@ -757,6 +787,7 @@ export class MapScene extends Phaser.Scene {
       this.saveMapState();
       // Re-light the edges reachable from the node just visited.
       this.drawConnections();
+      refreshPortraitBinding();
     }
 
     // Handle node type
@@ -845,6 +876,7 @@ export class MapScene extends Phaser.Scene {
     
     this.showMessage(event.text, '#9d7a4a');
     this.updateStatsPanel();
+    refreshPortraitBinding();
   }
   
   private handleRestNode(node: MapNodeUI): void {

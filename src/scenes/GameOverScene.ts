@@ -2,6 +2,9 @@ import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
+import { fadeToScene } from '../utils/transition';
+import { portraitEndBinding } from '../utils/portraitEndBinding';
+import type { PortraitSceneBinding } from '../ui/portraitShell';
 
 interface GameOverData {
   enemyName: string;
@@ -14,6 +17,7 @@ interface GameOverData {
 
 export class GameOverScene extends Phaser.Scene {
   private gameOverData!: GameOverData;
+  private transitioning = false;
 
   constructor() {
     super({ key: SCENE_KEYS.GAME_OVER });
@@ -23,7 +27,36 @@ export class GameOverScene extends Phaser.Scene {
     this.gameOverData = data;
   }
 
+  /** Portrait panel reads the exact canvas summary and reuses its handlers. */
+  getPortraitBinding(): () => PortraitSceneBinding {
+    return portraitEndBinding('defeat', () => ({
+      outcome: 'defeat',
+      detail: `Defeated by ${this.gameOverData?.enemyName ?? 'an unknown foe'}`,
+      depth: this.gameOverData?.depth ?? 0,
+      combatsWon: this.gameOverData?.combatsWon ?? 0,
+      fossils: this.gameOverData?.fossilsCollected ?? 0,
+      duration: this.formatDuration(this.gameOverData?.runDuration ?? 0),
+      sceneActive: this.scene.isActive() && !this.transitioning
+    }), () => this.retry(), () => this.toMenu());
+  }
+
+  private retry(): void {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    Sfx.getInstance().play('uiClick');
+    Sfx.getInstance().play('uiConfirm');
+    fadeToScene(this, SCENE_KEYS.CHARACTER_SELECT);
+  }
+
+  private toMenu(): void {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    Sfx.getInstance().play('uiClick');
+    fadeToScene(this, SCENE_KEYS.MENU);
+  }
+
   create(): void {
+    this.transitioning = false;
     const { WIDTH, HEIGHT } = GAME_CONFIG;
 
     // Dark background
@@ -118,11 +151,7 @@ export class GameOverScene extends Phaser.Scene {
       tryAgainBtn.setBackgroundColor('#2a2a2a');
     });
 
-    tryAgainBtn.on('pointerdown', () => {
-      Sfx.getInstance().play('uiClick');
-      Sfx.getInstance().play('uiConfirm');
-      this.scene.start(SCENE_KEYS.CHARACTER_SELECT);
-    });
+    tryAgainBtn.on('pointerdown', () => this.retry());
 
     // Return to Menu button
     const menuBtn = this.add.text(WIDTH / 2 + 150, buttonY, '🏠 MAIN MENU', {
@@ -143,10 +172,7 @@ export class GameOverScene extends Phaser.Scene {
       menuBtn.setBackgroundColor('#2a2a2a');
     });
 
-    menuBtn.on('pointerdown', () => {
-      Sfx.getInstance().play('uiClick');
-      this.scene.start(SCENE_KEYS.MENU);
-    });
+    menuBtn.on('pointerdown', () => this.toMenu());
 
     // Educational fact about extinction
     const extinctionFacts = [
