@@ -57,8 +57,19 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
         if (providesBinding(scene)) panel.bind(scene.getPortraitBinding());
         syncOrientation();
       });
+      // A paused scene resumes without another CREATE. Rebind the panel to the
+      // scene that is actually active so a closed modal cannot leave stale
+      // commands behind, and a reopened guide gets a fresh binding.
+      scene.events.on(Phaser.Scenes.Events.RESUME, () => {
+        if (!media.matches || !scene.scene.isActive()) return;
+        if (providesBinding(scene)) panel.bind(scene.getPortraitBinding());
+        syncOrientation();
+      });
       scene.events.on(Phaser.Scenes.Events.SHUTDOWN, () => {
-        if (panel.boundScene === scene.scene.key) panel.clear();
+        if (panel.boundScene === scene.scene.key) {
+          panel.clear();
+          bindActive();
+        }
       });
     }
     syncOrientation();

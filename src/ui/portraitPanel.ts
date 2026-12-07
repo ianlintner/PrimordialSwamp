@@ -19,11 +19,21 @@ export interface PortraitAction {
   activate: () => void;
 }
 
+/** A labeled, readable block of upright text used by the field guide. */
+export interface PortraitContentSection {
+  heading: string;
+  text: string;
+}
+
 export interface PortraitSceneBinding {
   scene: string;
   title: string;
   decision: string;
   actions: PortraitAction[];
+  /** Optional long-form copy. Scrolls independently of the fixed actions. */
+  content?: PortraitContentSection[];
+  /** Id of the action that is currently selected (non-color-only marker). */
+  selectedAction?: string;
 }
 
 /** A scene supplies a fresh binding whenever the panel asks for one. */
@@ -36,6 +46,7 @@ export class PortraitPanel {
   private readonly card: HTMLDivElement;
   private readonly title: HTMLDivElement;
   private readonly decision: HTMLDivElement;
+  private readonly content: HTMLDivElement;
   private readonly actions: HTMLDivElement;
   private readonly buttons: HTMLButtonElement[] = [];
   /**
@@ -102,10 +113,20 @@ export class PortraitPanel {
     // Guarantees the readable floor even if the stylesheet fails to load.
     this.decision.style.fontSize = '16px';
 
+    this.content = document.createElement('div');
+    this.content.className = 'ps-portrait-content';
+    this.content.dataset.role = 'content';
+    this.content.style.fontSize = '16px';
+    this.content.style.lineHeight = '1.4';
+    this.content.style.overflowY = 'auto';
+    this.content.style.overscrollBehavior = 'contain';
+    this.content.style.maxHeight = '32vh';
+    this.content.style.touchAction = 'pan-y';
+
     this.actions = document.createElement('div');
     this.actions.className = 'ps-portrait-actions';
 
-    this.card.append(this.title, this.decision, this.actions);
+    this.card.append(this.title, this.decision, this.content, this.actions);
     host.appendChild(this.card);
     this.clear();
   }
@@ -198,6 +219,21 @@ export class PortraitPanel {
     this.title.textContent = binding.title;
     this.decision.textContent = binding.decision;
     this.actions.replaceChildren();
+    this.content.replaceChildren();
+
+    for (const section of binding.content ?? []) {
+      const block = document.createElement('section');
+      block.dataset.role = 'content-section';
+      const heading = document.createElement('div');
+      heading.className = 'ps-portrait-content-heading';
+      heading.textContent = section.heading;
+      const text = document.createElement('div');
+      text.className = 'ps-portrait-content-text';
+      text.textContent = section.text;
+      block.append(heading, text);
+      this.content.appendChild(block);
+    }
+    this.content.style.display = binding.content?.length ? 'block' : 'none';
 
     for (const action of binding.actions) {
       const button = document.createElement('button');
@@ -205,6 +241,15 @@ export class PortraitPanel {
       button.dataset.action = action.id;
       button.dataset.testid = `ps-portrait-action-${action.id}`;
       button.textContent = action.label;
+      const selected = binding.selectedAction === action.id;
+      if (selected) {
+        button.dataset.selected = 'true';
+        button.setAttribute('aria-pressed', 'true');
+        button.textContent = `✓ ${action.label}`;
+      } else {
+        button.dataset.selected = 'false';
+        button.setAttribute('aria-pressed', 'false');
+      }
       button.disabled = !action.enabled;
       button.style.minHeight = '44px';
       button.style.minWidth = '44px';
@@ -230,6 +275,11 @@ export class PortraitPanel {
       this.buttons.push(button);
       this.actions.appendChild(button);
     }
+
+    // The species panel keeps a fixed 44px action row inside a 296px host, so
+    // its detail copy scrolls in a small readable window instead of pushing
+    // Start/Back off the bottom of the screen. The guide keeps the full 32vh.
+    this.content.style.maxHeight = binding.scene === 'CharacterSelectScene' ? '72px' : '32vh';
 
     this.host.dataset.visible = 'true';
     this.host.dataset.boundScene = binding.scene;
