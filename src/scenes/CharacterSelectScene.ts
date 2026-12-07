@@ -57,6 +57,10 @@ export class CharacterSelectScene extends Phaser.Scene {
     // Fade in
     this.cameras.main.fadeIn(300);
     this.starting = false;
+    // Phaser reuses scene instances. A previous selection must not leak into
+    // the rebuilt canvas or the portrait companion panel.
+    this.selectedDinosaur = null;
+    this.dinosaurCards.clear();
     
     // Atmospheric background
     this.createBackground(WIDTH, HEIGHT);
@@ -332,7 +336,10 @@ export class CharacterSelectScene extends Phaser.Scene {
   }
 
   private selectDinosaur(dinosaur: DinosaurType): void {
-    // Deselect previous
+    // Once the run is starting the saved species and the scene-start payload
+    // are fixed; a late tap must not change either during the fade.
+    if (this.starting) return;
+
     if (this.selectedDinosaur) {
       const prevCard = this.dinosaurCards.get(this.selectedDinosaur);
       if (prevCard) {
@@ -425,20 +432,25 @@ export class CharacterSelectScene extends Phaser.Scene {
   }
 
   private startRun(): void {
+    // Back already guards against a fade in progress; Start must do the same
+    // so the two cannot both fire a scene start off one transition.
+    if (this.cameras.main.fadeEffect?.isRunning) return;
     if (!this.selectedDinosaur || this.starting) return;
     this.starting = true;
+
+    // Capture the species now: scene.start runs after the fade and must not
+    // observe a later change even if selection locking is bypassed.
+    const dinosaur = this.selectedDinosaur;
     Sfx.getInstance().play('uiConfirm');
     
     // Initialize game state
     const seed = new URLSearchParams(window.location.search).get('seed')
       || Math.random().toString(36).substring(7);
-    GameStateManager.getInstance().startNewRun(this.selectedDinosaur, seed);
-    
+    GameStateManager.getInstance().startNewRun(dinosaur, seed);
+
     this.cameras.main.fadeOut(300);
     this.cameras.main.once('camerafadeoutcomplete', () => {
-      this.scene.start(SCENE_KEYS.MAP, {
-        dinosaur: this.selectedDinosaur
-      });
+      this.scene.start(SCENE_KEYS.MAP, { dinosaur });
     });
   }
 }
