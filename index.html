@@ -233,6 +233,17 @@
       overflow-wrap: anywhere;
     }
 
+    /* Long-form copy (the field guide) makes the card taller than the host.
+       Pin the actions to the host's bottom edge so every 44px control stays
+       visible and tappable while the guide text scrolls inside its own body. */
+    #portrait-panel[data-bound-scene='HowToScene'] .ps-portrait-actions {
+      position: sticky;
+      bottom: 0;
+      z-index: 2;
+      background: #18301c;
+      padding: 4px 0 2px;
+    }
+
     #portrait-panel[data-bound-scene='CharacterSelectScene'] .ps-portrait-actions {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));

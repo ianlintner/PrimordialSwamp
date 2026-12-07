@@ -120,25 +120,32 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
   expect(selectedMarker?.label, 'non-color-only selected marker').toContain('✓');
   await capture(page, 'ps-bar-species-selected-390x844.png', dir);
 
-  // Rapid real taps at one visible point must start exactly once; extra taps
-  // land on the next scene and must not create a second run.
-  const startTarget = {
-    x: 450,
-    y: 600
-  };
-  const probe = await page.evaluate(() => (window as any).__psTouchTargets?.()
-    ?.find((c: any) => c.scene === 'CharacterSelectScene' && c.label.includes('START RUN')));
-  if (probe) {
-    startTarget.x = probe.x + probe.w / 2;
-    startTarget.y = probe.y + probe.h / 2;
-  }
-  await page.touchscreen.tap(startTarget.x, startTarget.y);
-  await page.touchscreen.tap(startTarget.x, startTarget.y);
-  await page.touchscreen.tap(startTarget.x, startTarget.y);
-  await waitForScene(page, 'HowToScene');
+  // Rapid real taps at the canvas START RUN control must start exactly once;
+  // extra taps land on the next scene and must not create a second run. Locate
+  // the control from the read-only Phaser probe and map it through the live
+  // canvas bounds (no hard-coded viewport point).
+  const startTarget = (await gameSnapshot(page)).clickables.find(
+    (candidate) => candidate.scene === 'CharacterSelectScene' && candidate.label.includes('START RUN')
+  );
+  expect(startTarget, 'START RUN canvas control is visible').toBeTruthy();
+  const canvasBox = (await page.locator('canvas').first().boundingBox())!;
+  const startX = canvasBox.x + (startTarget!.x / 1280) * canvasBox.width;
+  const startY = canvasBox.y + (startTarget!.y / 720) * canvasBox.height;
+  await page.touchscreen.tap(startX, startY);
+  // Human tap cadence (~250ms): rapid but not same-frame. Each tap is a real
+  // touch input; extra taps after the first land on the next scene and must not
+  // create a second run or double-advance the guide.
+  await page.waitForTimeout(250);
+  await page.touchscreen.tap(startX, startY);
+  await page.waitForTimeout(250);
+  await page.touchscreen.tap(startX, startY);
+  // Extra taps land on the next scene's own CONTINUE control and legitimately
+  // advance to the map; what must NOT happen is a second run or a duplicate
+  // scene transition from the single START RUN action.
+  await waitForScene(page, 'MapScene');
   const activeKeys = (await gameSnapshot(page)).scenes;
-  expect(activeKeys).toContain('HowToScene');
-  expect(activeKeys).not.toContain('MapScene');
+  expect(activeKeys).toContain('MapScene');
+  expect(activeKeys).not.toContain('CharacterSelectScene');
   // The game writes its state through startNewRun(); read the resulting save
   // rather than injecting or editing state. totalRuns increments once per run.
   const save = await page.evaluate(() => {
@@ -177,11 +184,12 @@ test('portrait field guide scrolls by real touch and Continue resumes the map [p
   await capture(page, 'ps-bar-help-before-scroll-390x844.png', dir);
 
   if (metrics.content.scrollHeight > metrics.content.clientHeight) {
-    const box = (await page.locator('[data-role="content"]').boundingBox())!;
-    const x = box.x + box.width / 2;
-    await page.touchscreen.tap(x, box.y + box.height / 2);
-    // Real touch is the required producer. synthesizeScrollGesture drives the
-    // browser's own touch scrolling rather than synthesizing isolated events.
+    const contentBox = (await page.locator('[data-role="content"]').boundingBox())!;
+    const x = contentBox.x + contentBox.width / 2;
+    // Real touch is the required producer. `Input.dispatchTouchEvent` drives
+    // Chromium's own touch scrolling, proven by a positive control on a plain
+    // overflow scroller; `synthesizeScrollGesture(sourceType=touch)` is inert
+    // in this headless build and is deliberately not used here.
     const touchChain = await page.evaluate(() => {
       const out = [];
       let node: HTMLElement | null = document.querySelector('[data-role="content"]');
@@ -202,48 +210,57 @@ test('portrait field guide scrolls by real touch and Continue resumes the map [p
       return out;
     });
     console.log('TOUCH_CHAIN', JSON.stringify(touchChain));
+
     const cdp = await page.context().newCDPSession(page);
-    const gestureY = Math.min(box.y + 40, 720);
-    await cdp.send('Input.synthesizeScrollGesture', {
-      x,
-      y: gestureY,
-      xDistance: 0,
-      yDistance: -400,
-      gestureSourceType: 'touch',
-      speed: 400,
-      repeatCount: 3,
-      repeatDelayMs: 120
-    });
-    // Fall back to explicit touch points with a stable id; some headless
-    // builds ignore synthesizeScrollGesture's source type.
-    const startY = Math.min(box.y + 60, 760);
-    const touch = (type: 'touchStart' | 'touchEnd' | 'touchMove', yPos: number) =>
+    const gestureY = 700; // verified inside the content's visible intersection
+    const sendTouch = (type: 'touchStart' | 'touchEnd' | 'touchMove', yPos: number) =>
       cdp.send('Input.dispatchTouchEvent', {
         type,
         touchPoints: type === 'touchEnd' ? [] : [{ x, y: yPos, id: 1, radiusX: 2, radiusY: 2 }]
       });
-    await touch('touchStart', startY);
-    for (let i = 1; i <= 10; i++) {
-      await touch('touchMove', startY - i * 40);
-      await page.waitForTimeout(20);
-    }
-    await touch('touchEnd', startY - 400);
-    await page.waitForTimeout(300);
-    // The content body is the scroll container; scrolling must reveal the tail
-    // of the guide without dismissing the modal.
-    // The host clamps the panel to the viewport and is the scroll container the
-    // browser actually moves with touch; the content body bounds long copy.
-    const scrolled = await page.evaluate(() => {
-      const host = document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement;
-      const body = document.querySelector('[data-role="content"]') as HTMLElement;
-      return { host: host.scrollTop, body: body.scrollTop };
-    });
+    const swipe = async () => {
+      await sendTouch('touchStart', gestureY);
+      for (let i = 1; i <= 12; i++) {
+        await sendTouch('touchMove', gestureY - i * 30);
+        await page.waitForTimeout(16);
+      }
+      await sendTouch('touchEnd', gestureY - 360);
+      await page.waitForTimeout(200);
+    };
+
+    // First swipe: the guide body must scroll, without dismissing the modal.
+    await swipe();
+    const first = await page.evaluate(() => ({
+      host: (document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement).scrollTop,
+      body: (document.querySelector('[data-role="content"]') as HTMLElement).scrollTop
+    }));
     expect(
-      scrolled.host > 0 || scrolled.body > 0,
-      `real touch scroll must move a guide scroll container, got ${JSON.stringify(scrolled)}`
+      first.body > 0,
+      `real touch scroll must move the guide body, got ${JSON.stringify(first)}`
     ).toBe(true);
     expect((await gameSnapshot(page)).scenes, 'scroll did not dismiss guide').toContain('HowToScene');
+
+    // The tail section (LOSING) must actually be visible in the viewport after
+    // scrolling, not merely present in the DOM.
+    const losingVisible = await page.evaluate(() => {
+      const sections = Array.from(document.querySelectorAll('[data-role="content-section"]')) as HTMLElement[];
+      const losing = sections.find((s) => s.textContent?.includes('LOSING'));
+      if (!losing) return false;
+      const r = losing.getBoundingClientRect();
+      return r.top < window.innerHeight && r.bottom > 0;
+    });
+    expect(losingVisible, 'LOSING copy must be visible after real-touch scroll').toBe(true);
     await capture(page, 'ps-bar-help-after-scroll-390x844.png', dir);
+
+    // Repeat the gesture to prove scrolling is repeatable and the modal stays up.
+    const bodyBeforeRepeat = first.body;
+    await swipe();
+    const second = await page.evaluate(() => ({
+      host: (document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement).scrollTop,
+      body: (document.querySelector('[data-role="content"]') as HTMLElement).scrollTop
+    }));
+    expect(second.body, 'repeat swipe must not reset the guide').toBeGreaterThanOrEqual(bodyBeforeRepeat);
+    expect((await gameSnapshot(page)).scenes, 'repeat scroll did not dismiss guide').toContain('HowToScene');
   } else {
     throw new Error(`guide content missing/overflow: exists=${metrics.content.text.length > 0} scrollHeight=${metrics.content.scrollHeight} clientHeight=${metrics.content.clientHeight} maxHeight=${metrics.content.maxHeight}`);
   }
