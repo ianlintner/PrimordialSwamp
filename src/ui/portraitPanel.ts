@@ -38,11 +38,36 @@ export class PortraitPanel {
   private readonly decision: HTMLDivElement;
   private readonly actions: HTMLDivElement;
   private readonly buttons: HTMLButtonElement[] = [];
+  /**
+   * A touch that begins while an action is disabled must stay inert even if a
+   * live scene refreshes the binding and re-enables the button before the
+   * browser dispatches the click. Disabled buttons do not emit pointerdown
+   * themselves, so the host captures the gesture's start phase by action id.
+   */
+  private readonly blockedGestures = new Set<string>();
 
   constructor(private readonly host: HTMLElement) {
     host.dataset.visible = 'false';
     host.setAttribute('role', 'region');
     host.setAttribute('aria-label', 'Portrait action panel');
+    host.addEventListener('pointerdown', (event) => {
+      const target = event.target as HTMLElement | null;
+      const id = target?.closest<HTMLElement>('button[data-action]')?.dataset.action;
+      if (!id) return;
+      const button = target?.closest('button[data-action]') as HTMLButtonElement | null;
+      if (button?.disabled) this.blockedGestures.add(id);
+      else this.blockedGestures.delete(id);
+    }, true);
+    // An aborted touch never produces a click, so release its phase latch.
+    // pointerup must NOT clear it: the browser dispatches click after pointerup.
+    host.addEventListener('pointercancel', (event) => {
+      const target = event.target as HTMLElement | null;
+      const id = target?.closest<HTMLElement>('button[data-action]')?.dataset.action;
+      if (id) this.blockedGestures.delete(id);
+    }, true);
+    // A block is consumed by the click that follows this gesture, or cleared
+    // when a later gesture starts on an enabled button. Clearing on pointerup
+    // would let the browser's click (which follows pointerup) through.
 
     this.card = document.createElement('div');
     this.card.className = 'ps-portrait-card';
@@ -108,6 +133,11 @@ export class PortraitPanel {
     this.host.style.display = 'none';
   }
 
+  /** Read-only gesture-phase probe for E2E lock assertions. */
+  blockedGestureActions(): string[] {
+    return [...this.blockedGestures];
+  }
+
   get boundScene(): string | null {
     return this.binding?.scene ?? null;
   }
@@ -149,10 +179,22 @@ export class PortraitPanel {
       button.style.minHeight = '44px';
       button.style.minWidth = '44px';
       button.style.fontSize = '17px';
+      button.addEventListener('pointerdown', () => {
+        // Native real clicks also carry pointerdown; a synthetic DOM click does
+        // not, so normal programmatic clicks keep working. Start-phase blocks
+        // set on the host take precedence.
+        if (this.blockedGestures.has(action.id)) return;
+        if (!button.disabled) this.blockedGestures.delete(action.id);
+      });
       button.addEventListener('click', () => {
-        // Only the currently bound scene's command may run. After a rebind or
-        // clear this button is detached and `binding` no longer exists.
+        // Only the currently bound scene's command may run, and the gesture
+        // that produced this click must not have begun while disabled. After a
+        // rebind or clear this button is detached and `binding` no longer exists.
         if (this.binding !== binding || !action.enabled) return;
+        if (this.blockedGestures.has(action.id)) {
+          this.blockedGestures.delete(action.id);
+          return;
+        }
         action.activate();
       });
       this.buttons.push(button);

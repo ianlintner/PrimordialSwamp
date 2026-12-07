@@ -197,6 +197,9 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
     return scene?.playerActionCount ?? null;
   });
+  const readBlockedGestures = () => page.evaluate(() =>
+    (window as any).__psPortraitPanel?.blockedActions ?? []
+  );
   const countBefore = await readActionCount();
   expect(countBefore, 'combat exposes a player-action count').not.toBeNull();
 
@@ -206,10 +209,30 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
   const lockedCount = await readActionCount();
   expect(lockedCount, 'exactly one player action committed').toBe(countBefore! + 1);
 
-  // Both a forced DOM click and a real touch on the same coordinates must be
-  // inert while the lock is held — no second attack, even if the scene ends.
+  // A forced DOM click on the locked button stays inert.
   await attack.dispatchEvent('click');
-  await page.touchscreen.tap(x, y);
+  expect(await readActionCount(), 'disabled DOM click did not fire').toBe(lockedCount);
+
+  // Press again with explicit touch events while the lock is held. The panel's
+  // start-phase probe proves this gesture began on a disabled action; the
+  // enemy turn may re-enable the button before release, which must NOT commit
+  // a second attack. This is the exact race CI found at this step.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x, y }]
+  });
+  expect(await readBlockedGestures(), 'the second gesture began while locked').toContain('attack');
+  // Hold the finger down through the enemy turn's unlock and observe the
+  // source-backed lock state, not a fixed delay. The button can re-enable
+  // before the browser dispatches the click on touchEnd.
+  await expect
+    .poll(async () => page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('CombatScene');
+      return scene?.playerCanAct === true;
+    }), { timeout: 8_000 })
+    .toBe(true);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.waitForTimeout(400);
   expect(await readActionCount(), 'no extra player action fired').toBe(lockedCount);
 

@@ -79,8 +79,12 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
   window.addEventListener('orientationchange', syncOrientation);
 
   // Read-only probe for regression tests: no game state is exposed, only the
-  // scene key whose commands the panel currently holds.
-  const probe = { get boundScene(): string | null { return panel.boundScene; } };
+  // scene key whose commands the panel currently holds, and whether a touch
+  // that began on a disabled action is currently blocked until its click.
+  const probe = {
+    get boundScene(): string | null { return panel.boundScene; },
+    get blockedActions(): string[] { return panel.blockedGestureActions(); }
+  };
   (window as Window & { __psPortraitPanel?: typeof probe }).__psPortraitPanel = probe;
 
   return panel;
