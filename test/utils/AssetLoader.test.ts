@@ -42,8 +42,9 @@ describe('AssetLoader', () => {
       generateTexture: vi.fn(),
       destroy: vi.fn(),
     };
+    const texture = { getFrameNames: () => ['__BASE'], add: vi.fn() };
     const scene = {
-      textures: { exists: () => false },
+      textures: { exists: () => false, get: () => texture },
       add: { graphics: () => graphics },
     } as unknown as LoaderScene;
 
