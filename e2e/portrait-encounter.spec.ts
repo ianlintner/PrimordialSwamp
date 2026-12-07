@@ -194,9 +194,10 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
     return scene?.playerActionCount ?? null;
   });
-  const readGestureHistory = () => page.evaluate(() =>
-    (window as any).__psPortraitPanel?.blockedGestureHistory ?? []
-  );
+  const readGestureHistory = (): Promise<Array<{ seq: number; action: string }>> =>
+    page.evaluate(
+      () => (window as any).__psPortraitPanel?.blockedGestureHistory ?? ([] as Array<{ seq: number; action: string }>)
+    );
   const readCanAct = () => page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
     return scene?.playerCanAct ?? null;
@@ -233,11 +234,19 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
   // Press again with explicit touch events while the lock is held. The panel's
   // start-phase probe proves this gesture began on a disabled action. The
   // finger stays down while we advance the clock through the enemy turn.
+  const historyBefore = await readGestureHistory();
+  const lastSeqBefore = historyBefore.reduce((max, entry) => Math.max(max, entry.seq), -1);
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
     touchPoints: [{ x, y }]
   });
-  expect(await readGestureHistory(), 'the second gesture began while locked').toContain('attack');
+  // Fresh per-gesture identity: this exact touchStart must record exactly one
+  // NEW history entry (a sequence strictly later than any prior observation),
+  // not reuse a stale 'attack' already present from an earlier gesture.
+  const historyAfter = await readGestureHistory();
+  const newEntries = historyAfter.filter((entry) => entry.seq > lastSeqBefore);
+  expect(newEntries.length, 'the second gesture began while locked').toBe(1);
+  expect(newEntries[0].action, 'the new gesture began on the attack action').toBe('attack');
 
   // Advance the virtual clock through the enemy turn's 500ms delayedCall while
   // the finger is still held. This deterministically re-enables the panel

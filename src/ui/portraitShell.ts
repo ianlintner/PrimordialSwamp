@@ -84,7 +84,9 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
   const probe = {
     get boundScene(): string | null { return panel.boundScene; },
     get blockedActions(): string[] { return panel.blockedGestureActions(); },
-    get blockedGestureHistory(): string[] { return panel.blockedGestureHistoryActions(); }
+    get blockedGestureHistory(): Array<{ seq: number; action: string }> {
+      return panel.blockedGestureHistoryActions();
+    }
   };
   (window as Window & { __psPortraitPanel?: typeof probe }).__psPortraitPanel = probe;
 
