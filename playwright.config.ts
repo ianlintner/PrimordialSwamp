@@ -45,7 +45,12 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: ['**/phone-layout.spec.ts', '**/look-captures.spec.ts'],
+      testMatch: [
+        '**/phone-layout.spec.ts',
+        '**/look-captures.spec.ts',
+        '**/portrait-panel.spec.ts',
+        '**/bar-capture.spec.ts'
+      ],
       grep: PHONE_ONLY
     }
   ],

@@ -12,6 +12,7 @@ import { SettingsScene } from './scenes/SettingsScene';
 import { HowToScene } from './scenes/HowToScene';
 import { RestScene } from './scenes/RestScene';
 import { enablePhoneTouchTargets } from './input/touchTargets';
+import { enablePortraitShell } from './ui/portraitShell';
 import { Sfx } from './audio/Sfx';
 import { GameStateManager } from './managers/GameStateManager';
 
@@ -107,6 +108,7 @@ window.addEventListener('load', () => {
   initPhoneShell();
   const game = new Phaser.Game(config);
   (window as Window & { __psGame?: Phaser.Game }).__psGame = game;
+  enablePortraitShell(game);
   window.__psAudio = Sfx.getInstance().getProbe();
 
   // Autoplay policy: create/resume the context only from a real gesture.

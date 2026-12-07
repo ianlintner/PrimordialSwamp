@@ -1,0 +1,140 @@
+/**
+ * Portrait companion panel.
+ *
+ * The Phaser canvas keeps its 1280x720 design art and FIT scale mode. On a
+ * portrait phone the canvas is only ~219 CSS px tall inside an ~844 px screen;
+ * this module uses the unused space below it for upright HTML text and touch
+ * controls. It never mirrors game state: the active scene supplies the title,
+ * decision text and actions, and the panel only renders what it was given.
+ *
+ * A single `current` binding owns all callbacks. Rebinding, scene exit or an
+ * orientation change clears that binding and detaches its DOM, so a stale
+ * command can never fire after the scene that created it has gone away.
+ */
+
+export interface PortraitAction {
+  id: string;
+  label: string;
+  enabled: boolean;
+  activate: () => void;
+}
+
+export interface PortraitSceneBinding {
+  scene: string;
+  title: string;
+  decision: string;
+  actions: PortraitAction[];
+}
+
+export class PortraitPanel {
+  private portrait = false;
+  private binding: PortraitSceneBinding | null = null;
+  private readonly card: HTMLDivElement;
+  private readonly title: HTMLDivElement;
+  private readonly decision: HTMLDivElement;
+  private readonly actions: HTMLDivElement;
+  private readonly buttons: HTMLButtonElement[] = [];
+
+  constructor(private readonly host: HTMLElement) {
+    host.dataset.visible = 'false';
+    host.setAttribute('role', 'region');
+    host.setAttribute('aria-label', 'Portrait action panel');
+
+    this.card = document.createElement('div');
+    this.card.className = 'ps-portrait-card';
+
+    this.title = document.createElement('div');
+    this.title.className = 'ps-portrait-title';
+    this.title.dataset.role = 'title';
+
+    this.decision = document.createElement('div');
+    this.decision.className = 'ps-portrait-decision';
+    this.decision.dataset.role = 'decision';
+    // Guarantees the readable floor even if the stylesheet fails to load.
+    this.decision.style.fontSize = '16px';
+
+    this.actions = document.createElement('div');
+    this.actions.className = 'ps-portrait-actions';
+
+    this.card.append(this.title, this.decision, this.actions);
+    host.appendChild(this.card);
+    this.clear();
+  }
+
+  /** Driven by CSS `(orientation: portrait) and (max-width: 600px)` and resize. */
+  setPortrait(value: boolean): void {
+    if (this.portrait === value) return;
+    this.portrait = value;
+    if (!value) {
+      this.clear();
+      return;
+    }
+    this.render();
+  }
+
+  /** Bind the active scene's commands. Caller must rebind on scene change. */
+  bind(binding: PortraitSceneBinding): void {
+    // Detach every prior handler before installing the new set.
+    this.clear();
+    this.binding = binding;
+    this.render();
+  }
+
+  /** Called on scene shutdown/exit, or when leaving portrait. */
+  clear(): void {
+    for (const button of this.buttons) button.remove();
+    this.buttons.length = 0;
+    this.binding = null;
+    this.host.dataset.visible = 'false';
+    this.host.style.display = 'none';
+  }
+
+  get boundScene(): string | null {
+    return this.binding?.scene ?? null;
+  }
+
+  /** Position below the live canvas; never moves or resizes the canvas itself. */
+  positionBelowCanvas(canvas: HTMLCanvasElement | null): void {
+    if (!this.portrait) return;
+    const rect = canvas?.getBoundingClientRect();
+    if (!rect || !rect.height) return;
+    this.host.style.top = `${Math.ceil(rect.bottom + 12)}px`;
+  }
+
+  private render(): void {
+    const binding = this.binding;
+    if (!this.portrait || !binding) {
+      this.host.dataset.visible = 'false';
+      this.host.style.display = 'none';
+      return;
+    }
+
+    this.title.textContent = binding.title;
+    this.decision.textContent = binding.decision;
+    this.actions.replaceChildren();
+
+    for (const action of binding.actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.action = action.id;
+      button.dataset.testid = `ps-portrait-action-${action.id}`;
+      button.textContent = action.label;
+      button.disabled = !action.enabled;
+      button.style.minHeight = '44px';
+      button.style.minWidth = '44px';
+      button.style.fontSize = '17px';
+      button.addEventListener('click', () => {
+        // Only the currently bound scene's command may run. After a rebind or
+        // clear this button is detached and `binding` no longer exists.
+        if (this.binding !== binding || !action.enabled) return;
+        action.activate();
+      });
+      this.buttons.push(button);
+      this.actions.appendChild(button);
+    }
+
+    this.host.dataset.visible = 'true';
+    this.host.dataset.boundScene = binding.scene;
+    this.host.style.display = '';
+  }
+}

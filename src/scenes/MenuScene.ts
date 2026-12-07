@@ -3,6 +3,7 @@ import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
+import type { PortraitSceneBinding } from '../ui/portraitPanel';
 
 export class MenuScene extends Phaser.Scene {
   private titleText!: Phaser.GameObjects.Text;
@@ -14,6 +15,30 @@ export class MenuScene extends Phaser.Scene {
 
   constructor() {
     super({ key: SCENE_KEYS.MENU });
+  }
+
+  /**
+   * PS-BAR shell example: expose the title scene's existing start command to
+   * the portrait companion panel. No game state is duplicated and no Phaser
+   * pointer events are synthesised — the command is the same one the canvas
+   * button uses. Only this scene opts in; other scenes keep their own path.
+   */
+  getPortraitBinding(): PortraitSceneBinding {
+    return {
+      scene: SCENE_KEYS.MENU,
+      title: 'PRIMORDIAL SWAMP',
+      decision: 'Begin a new expedition through the primordial swamp.',
+      actions: [
+        {
+          id: 'start',
+          label: 'START NEW RUN',
+          enabled: true,
+          activate: () => {
+            if (this.scene.isActive()) this.startGame();
+          }
+        }
+      ]
+    };
   }
 
   create(): void {
