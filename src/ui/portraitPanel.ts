@@ -52,9 +52,13 @@ export class PortraitPanel {
    * source-observed phase of each gesture for stable lock assertions. Each
    * entry carries a monotonic sequence number so a test can assert a *fresh*
    * gesture (a strictly later sequence) rather than a stale prior observation.
+   * Bounded to a small fixed cap: this is a diagnostic probe, not an audit log,
+   * so an unbounded history would grow for the life of the panel.
    */
   private readonly blockedGestureHistory: Array<{ seq: number; action: string }> = [];
   private gestureSeq = 0;
+  /** Fixed cap for the gesture-phase diagnostic history (see field above). */
+  private static readonly GESTURE_HISTORY_CAP = 8;
 
   constructor(private readonly host: HTMLElement) {
     host.dataset.visible = 'false';
@@ -68,6 +72,9 @@ export class PortraitPanel {
       if (button?.disabled) {
         this.blockedGestures.add(id);
         this.blockedGestureHistory.push({ seq: ++this.gestureSeq, action: id });
+        if (this.blockedGestureHistory.length > PortraitPanel.GESTURE_HISTORY_CAP) {
+          this.blockedGestureHistory.splice(0, this.blockedGestureHistory.length - PortraitPanel.GESTURE_HISTORY_CAP);
+        }
       }
       else this.blockedGestures.delete(id);
     }, true);
@@ -142,6 +149,11 @@ export class PortraitPanel {
     this.buttons.length = 0;
     this.binding = null;
     this.provider = null;
+    // Per-binding gesture latches/history belong to the binding that created
+    // them: a new scene must not inherit a stale disabled-start block. Keep
+    // gestureSeq monotonic so a fresh gesture still has a strictly later seq.
+    this.blockedGestures.clear();
+    this.blockedGestureHistory.length = 0;
     this.host.dataset.visible = 'false';
     this.host.style.display = 'none';
   }

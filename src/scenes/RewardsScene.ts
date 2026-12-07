@@ -39,6 +39,11 @@ export class RewardsScene extends Phaser.Scene {
   create(): void {
     const { WIDTH, HEIGHT } = GAME_CONFIG;
 
+    // A RewardsScene instance can be reused after a no-run state (save cleared
+    // between fights). Drop any prior offer so stale trait buttons never leak
+    // into the portrait binding when createTraitOffers() early-returns.
+    this.traitOffer = undefined;
+
     fadeInScene(this, 300);
 
     // Background
