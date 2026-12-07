@@ -174,6 +174,11 @@ test('portrait combat panel shows live intent/vitals and a real attack changes v
 });
 
 test('portrait combat disabled actions cannot double-fire [phone]', async ({ page }) => {
+  // Install the virtual clock BEFORE any navigation/timers so Phaser's RAF
+  // loop and `time.delayedCall` are driven by Playwright's clock, not wall
+  // time. This makes the enemy-turn unlock deterministic: the second trusted
+  // touch can be held across the unlock without racing a ~1.17s CDP round-trip.
+  await page.clock.install();
   await boot(page, PORTRAIT);
   await startRunToMap(page);
   await enterFirstFight(page);
@@ -182,14 +187,6 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
   expect(snapshot.active).toBe(true);
   const attack = page.locator('[data-testid="ps-portrait-panel"] [data-action="attack"]');
   await expect(attack).toBeVisible();
-
-  // Capture a stable tap point while the fight is still live. A first attack
-  // can end the fight and rebind the panel to RewardsScene, so re-reading the
-  // box after the transition races the re-render (the CI failure at line 193).
-  const box = await attack.boundingBox();
-  expect(box, 'attack has a tappable box before the transition').not.toBeNull();
-  const x = box!.x + box!.width / 2;
-  const y = box!.y + box!.height / 2;
 
   // Source-backed player-action count: one successful action per committed
   // turn lock, independent of stamina/turn allowances or scene transitions.
@@ -200,45 +197,63 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
   const readGestureHistory = () => page.evaluate(() =>
     (window as any).__psPortraitPanel?.blockedGestureHistory ?? []
   );
+  const readCanAct = () => page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return scene?.playerCanAct ?? null;
+  });
+
+  // Pre-create the CDP session and read every stable handle BEFORE the first
+  // action, so no control round-trip can consume the lock window later.
+  const cdp = await page.context().newCDPSession(page);
+  const box = await attack.boundingBox();
+  expect(box, 'attack has a tappable box before the transition').not.toBeNull();
+  const x = box!.x + box!.width / 2;
+  const y = box!.y + box!.height / 2;
   const countBefore = await readActionCount();
   expect(countBefore, 'combat exposes a player-action count').not.toBeNull();
+  expect(await readCanAct(), 'player can act before the first touch').toBe(true);
 
-  // A real touch starts one attack and holds the lock.
+  // Pause the game clock while the player is still enabled. The first real
+  // touch must naturally enter the existing lock (not be assigned one).
+  const virtualNow = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(virtualNow + 1000);
+
+  // A real touch starts one attack and holds the lock. With the clock paused
+  // the enemy turn's 500ms delayedCall cannot fire, so the lock stays held.
   await page.touchscreen.tap(x, y);
   await expect(attack).toBeDisabled();
   const lockedCount = await readActionCount();
   expect(lockedCount, 'exactly one player action committed').toBe(countBefore! + 1);
+  expect(await readCanAct(), 'first touch locked the player').toBe(false);
 
   // A forced DOM click on the locked button stays inert.
   await attack.dispatchEvent('click');
   expect(await readActionCount(), 'disabled DOM click did not fire').toBe(lockedCount);
 
   // Press again with explicit touch events while the lock is held. The panel's
-  // start-phase probe proves this gesture began on a disabled action; the
-  // enemy turn may re-enable the button before release, which must NOT commit
-  // a second attack. This is the exact race CI found at this step.
-  const cdp = await page.context().newCDPSession(page);
-  // The CDP round-trip can take ~100ms under CI load; wait for it fully so the
-  // browser has processed pointerdown. The monotonic history preserves the
-  // source-observed start phase even if the enemy turn re-enables the panel
-  // before we read it (the transient `blockedActions` set cannot be relied on).
+  // start-phase probe proves this gesture began on a disabled action. The
+  // finger stays down while we advance the clock through the enemy turn.
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
     touchPoints: [{ x, y }]
   });
   expect(await readGestureHistory(), 'the second gesture began while locked').toContain('attack');
-  // Hold the finger down through the enemy turn's unlock and observe the
-  // source-backed lock state, not a fixed delay. The button can re-enable
-  // before the browser dispatches the click on touchEnd.
-  await expect
-    .poll(async () => page.evaluate(() => {
-      const scene = (window as any).__psGame.scene.getScene('CombatScene');
-      return scene?.playerCanAct === true;
-    }), { timeout: 8_000 })
-    .toBe(true);
+
+  // Advance the virtual clock through the enemy turn's 500ms delayedCall while
+  // the finger is still held. This deterministically re-enables the panel
+  // (real production unlock) before the browser dispatches the click on
+  // touchEnd — the exact race CI found, now under test control.
+  await page.clock.runFor(2000);
+  expect(await readCanAct(), 'enemy turn re-enabled the player while finger held').toBe(true);
+
+  // Release the finger. The click that follows must be consumed by the
+  // start-phase latch: the gesture began while disabled, so no second action.
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.waitForTimeout(400);
   expect(await readActionCount(), 'no extra player action fired').toBe(lockedCount);
+
+  // Restore the real clock and prove subsequent ordinary enabled input works.
+  await page.clock.resume();
 
   // The lock must release and the panel re-enable, or the touch path is dead.
   // If the first attack ended the fight, the panel is legitimately bound to
@@ -257,6 +272,14 @@ test('portrait combat disabled actions cannot double-fire [phone]', async ({ pag
     await expect(attack).toBeEnabled({ timeout: 8_000 });
     const enabled = (await panelMetrics(page)).actions.filter((a) => !a.enabled);
     expect(enabled, 'all combat actions re-enabled after the lock').toEqual([]);
+
+    // A subsequent ordinary enabled tap must commit a real second action,
+    // proving the touch path is alive after the held-through-unlock gesture.
+    const beforeSecond = await readActionCount();
+    await page.touchscreen.tap(x, y);
+    await expect
+      .poll(async () => (await readActionCount()), { timeout: 8_000 })
+      .toBe(beforeSecond! + 1);
   } else {
     // The fight resolved to a terminal scene; accept either outcome a real
     // attack can produce (victory → rewards, or a lethal counter → game over).
