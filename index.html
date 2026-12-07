@@ -233,6 +233,27 @@
       overflow-wrap: anywhere;
     }
 
+    /* MapScene: routes and Back to Menu come first and stay pinned. The legend
+       is secondary copy and scrolls inside its own bounded box, so no action
+       depends on scrolling the host. */
+    #portrait-panel[data-bound-scene='MapScene'] .ps-portrait-card {
+      display: flex;
+      flex-direction: column;
+    }
+
+    #portrait-panel[data-bound-scene='MapScene'] .ps-portrait-actions {
+      order: 1;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #18301c;
+    }
+
+    #portrait-panel[data-bound-scene='MapScene'] .ps-portrait-content {
+      order: 2;
+      max-height: 88px !important;
+    }
+
     /* Long-form copy (the field guide) makes the card taller than the host.
        Pin the actions to the host's bottom edge so every 44px control stays
        visible and tappable while the guide text scrolls inside its own body. */

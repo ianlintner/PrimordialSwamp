@@ -4,7 +4,10 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
 import { fadeToScene } from '../utils/transition';
 import { portraitEndBinding } from '../utils/portraitEndBinding';
+import { END_SCREEN_BUTTON_COLORS, END_SCREEN_DEFEAT_BG } from '../utils/endScreenColors';
 import type { PortraitSceneBinding } from '../ui/portraitShell';
+
+const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
 interface GameOverData {
   enemyName: string;
@@ -60,7 +63,7 @@ export class GameOverScene extends Phaser.Scene {
     const { WIDTH, HEIGHT } = GAME_CONFIG;
 
     // Dark background
-    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x1a1a1a);
+    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, END_SCREEN_DEFEAT_BG);
     
     // Defeat banner
     this.add.text(WIDTH / 2, 80, '💀 EXPEDITION FAILED 💀', {
@@ -133,43 +136,45 @@ export class GameOverScene extends Phaser.Scene {
     const buttonY = HEIGHT - 120;
     
     // Try Again button
+    const tryAgainColors = END_SCREEN_BUTTON_COLORS.retry;
     const tryAgainBtn = this.add.text(WIDTH / 2 - 150, buttonY, '🔄 TRY AGAIN', {
       fontSize: '24px',
-      color: '#4a9d5f',
+      color: hex(tryAgainColors.label),
       fontFamily: 'Courier New, monospace',
-      backgroundColor: '#2a2a2a',
+      backgroundColor: hex(tryAgainColors.fill),
       padding: { x: 25, y: 12 }
     }).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
     tryAgainBtn.on('pointerover', () => {
-      tryAgainBtn.setColor('#ffffff');
-      tryAgainBtn.setBackgroundColor('#4a9d5f');
+      tryAgainBtn.setColor(hex(tryAgainColors.hoverLabel));
+      tryAgainBtn.setBackgroundColor(hex(tryAgainColors.hoverFill));
     });
 
     tryAgainBtn.on('pointerout', () => {
-      tryAgainBtn.setColor('#4a9d5f');
-      tryAgainBtn.setBackgroundColor('#2a2a2a');
+      tryAgainBtn.setColor(hex(tryAgainColors.label));
+      tryAgainBtn.setBackgroundColor(hex(tryAgainColors.fill));
     });
 
     tryAgainBtn.on('pointerdown', () => this.retry());
 
     // Return to Menu button
+    const menuColors = END_SCREEN_BUTTON_COLORS.menu;
     const menuBtn = this.add.text(WIDTH / 2 + 150, buttonY, '🏠 MAIN MENU', {
       fontSize: '24px',
-      color: '#888888',
+      color: hex(menuColors.label),
       fontFamily: 'Courier New, monospace',
-      backgroundColor: '#2a2a2a',
+      backgroundColor: hex(menuColors.fill),
       padding: { x: 25, y: 12 }
     }).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
     menuBtn.on('pointerover', () => {
-      menuBtn.setColor('#ffffff');
-      menuBtn.setBackgroundColor('#555555');
+      menuBtn.setColor(hex(menuColors.hoverLabel));
+      menuBtn.setBackgroundColor(hex(menuColors.hoverFill));
     });
 
     menuBtn.on('pointerout', () => {
-      menuBtn.setColor('#888888');
-      menuBtn.setBackgroundColor('#2a2a2a');
+      menuBtn.setColor(hex(menuColors.label));
+      menuBtn.setBackgroundColor(hex(menuColors.fill));
     });
 
     menuBtn.on('pointerdown', () => this.toMenu());

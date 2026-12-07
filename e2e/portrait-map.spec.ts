@@ -34,7 +34,7 @@ async function reachMap(page: Page): Promise<void> {
 }
 
 async function panelMetrics(page: Page): Promise<{
-  fontSize: number; decisions: string; buttons: Array<{ id: string; label: string; width: number; height: number; overlapsCanvas: boolean; inViewport: boolean }>;
+  fontSize: number; decisions: string; buttons: Array<{ id: string; label: string; width: number; height: number; overlapsCanvas: boolean; inViewport: boolean; reachable: boolean; centerX: number; centerY: number }>;
 }> {
   return page.evaluate(() => {
     const panel = document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement;
@@ -43,13 +43,33 @@ async function panelMetrics(page: Page): Promise<{
     const buttons = [...panel.querySelectorAll('button[data-action]')].map((el) => {
       const button = el as HTMLButtonElement;
       const b = button.getBoundingClientRect();
+      const inViewport = b.top >= 0 && b.bottom <= window.innerHeight && b.left >= 0 && b.right <= window.innerWidth;
+      // A button is reachable only if its whole rect survives every clipping
+      // ancestor (overflow != visible); scroll containers must not hide it.
+      let reach: DOMRect = b;
+      for (let node: HTMLElement | null = button.parentElement; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+          const clip = node.getBoundingClientRect();
+          reach = new DOMRect(
+            Math.max(reach.left, clip.left),
+            Math.max(reach.top, clip.top),
+            Math.min(reach.right, clip.right) - Math.max(reach.left, clip.left),
+            Math.min(reach.bottom, clip.bottom) - Math.max(reach.top, clip.top)
+          );
+        }
+      }
+      const reachable = inViewport && reach.width >= b.width - 0.5 && reach.height >= b.height - 0.5;
       return {
         id: button.dataset.action ?? '',
         label: button.textContent ?? '',
         width: b.width,
         height: b.height,
         overlapsCanvas: b.left < canvas.right && b.right > canvas.left && b.top < canvas.bottom && b.bottom > canvas.top,
-        inViewport: b.top >= 0 && b.bottom <= window.innerHeight && b.left >= 0 && b.right <= window.innerWidth
+        inViewport,
+        reachable,
+        centerX: b.left + b.width / 2,
+        centerY: b.top + b.height / 2
       };
     });
     return {
@@ -78,6 +98,8 @@ test('portrait map panel is readable and tap advances the real node once [phone]
     expect(button.width, `${button.id} width >= 44`).toBeGreaterThanOrEqual(44);
     expect(button.height, `${button.id} height >= 44`).toBeGreaterThanOrEqual(44);
     expect(button.overlapsCanvas, `${button.id} clear of canvas`).toBe(false);
+    expect(button.inViewport, `${button.id} inside initial viewport`).toBe(true);
+    expect(button.reachable, `${button.id} not clipped by an overflow ancestor`).toBe(true);
   }
 
   const nodeButton = metrics.buttons.find((button) => button.id.startsWith('node_'));
@@ -92,8 +114,7 @@ test('portrait map panel is readable and tap advances the real node once [phone]
       game.scene.getScene(key)?.events.on('create', () => { (window as any).__psMapNodeTransitions++; });
     }
   });
-  const nodeAction = page.locator('[data-action^="node_"]').first();
-  await nodeAction.tap();
+  await page.touchscreen.tap(nodeButton!.centerX, nodeButton!.centerY);
 
   await expect.poll(async () => page.evaluate(() => (window as any).__psMapNodeTransitions), { timeout: 10_000 })
     .toBe(1);
@@ -101,6 +122,38 @@ test('portrait map panel is readable and tap advances the real node once [phone]
   expect(after.scenes.some((key) => key !== 'MapScene' && key !== 'HowToScene')).toBe(true);
   const afterPath = await capture(page, 'ps-bar-portrait-map-after.png');
   console.log(`capture=${afterPath}`);
+});
+
+test('map actions are reachable without scrolling on small phones [phone]', async ({ page }) => {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 360, height: 740 }]) {
+    await boot(page, viewport);
+    await reachMap(page);
+    const metrics = await panelMetrics(page);
+    expect(metrics.buttons.length, `${viewport.width} action count`).toBeGreaterThanOrEqual(2);
+    for (const button of metrics.buttons) {
+      expect(button.inViewport, `${viewport.width}: ${button.id} in initial viewport`).toBe(true);
+      expect(button.reachable, `${viewport.width}: ${button.id} not clipped`).toBe(true);
+      expect(button.height, `${viewport.width}: ${button.id} height`).toBeGreaterThanOrEqual(44);
+    }
+    const scroll = await page.evaluate(() => {
+      const panel = document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement;
+      return { host: panel.scrollTop, body: document.scrollingElement?.scrollTop ?? 0 };
+    });
+    expect(scroll.host, 'host did not scroll').toBe(0);
+    expect(scroll.body, 'document did not scroll').toBe(0);
+  }
+});
+
+test('tapping Back to Menu from the initial viewport returns to MenuScene [phone]', async ({ page }) => {
+  await boot(page, PORTRAIT);
+  await reachMap(page);
+  const metrics = await panelMetrics(page);
+  const back = metrics.buttons.find((button) => button.id === 'back');
+  expect(back, 'Back to Menu exists').toBeDefined();
+  expect(back!.inViewport, 'Back to Menu in initial viewport').toBe(true);
+  expect(back!.reachable, 'Back to Menu not clipped').toBe(true);
+  await page.touchscreen.tap(back!.centerX, back!.centerY);
+  await waitForScene(page, 'MenuScene');
 });
 
 test('portrait map panel survives rotation without stale actions [phone]', async ({ page }) => {

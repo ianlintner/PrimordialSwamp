@@ -6,7 +6,10 @@ import dinosaursData from '../data/dinosaurs.json';
 import { Sfx } from '../audio/Sfx';
 import { fadeToScene } from '../utils/transition';
 import { portraitEndBinding } from '../utils/portraitEndBinding';
+import { END_SCREEN_BUTTON_COLORS, END_SCREEN_VICTORY_BG } from '../utils/endScreenColors';
 import type { PortraitSceneBinding } from '../ui/portraitShell';
+
+const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
 /**
  * Terminal success scene. Mirrors GameOverScene's layout so victory and defeat
@@ -69,7 +72,7 @@ export class VictoryScene extends Phaser.Scene {
     const summary = this.summary;
 
     // Dark background
-    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x1a2a1a);
+    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, END_SCREEN_VICTORY_BG);
 
     // Victory banner
     this.add.text(WIDTH / 2, 80, '🏆 EXPEDITION COMPLETE 🏆', {
@@ -153,39 +156,41 @@ export class VictoryScene extends Phaser.Scene {
     // Buttons
     const buttonY = HEIGHT - 120;
 
+    const newRunColors = END_SCREEN_BUTTON_COLORS.retry;
     const newRunBtn = this.add.text(WIDTH / 2 - 150, buttonY, '🔄 NEW RUN', {
       fontSize: '24px',
-      color: '#51cf66',
+      color: hex(newRunColors.label),
       fontFamily: 'Courier New, monospace',
-      backgroundColor: '#2a2a2a',
+      backgroundColor: hex(newRunColors.fill),
       padding: { x: 25, y: 12 },
     }).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
     newRunBtn.on('pointerover', () => {
-      newRunBtn.setColor('#ffffff');
-      newRunBtn.setBackgroundColor('#4a9d5f');
+      newRunBtn.setColor(hex(newRunColors.hoverLabel));
+      newRunBtn.setBackgroundColor(hex(newRunColors.hoverFill));
     });
     newRunBtn.on('pointerout', () => {
-      newRunBtn.setColor('#51cf66');
-      newRunBtn.setBackgroundColor('#2a2a2a');
+      newRunBtn.setColor(hex(newRunColors.label));
+      newRunBtn.setBackgroundColor(hex(newRunColors.fill));
     });
     newRunBtn.on('pointerdown', () => this.newRun());
 
+    const menuColors = END_SCREEN_BUTTON_COLORS.menu;
     const menuBtn = this.add.text(WIDTH / 2 + 150, buttonY, '🏠 MAIN MENU', {
       fontSize: '24px',
-      color: '#888888',
+      color: hex(menuColors.label),
       fontFamily: 'Courier New, monospace',
-      backgroundColor: '#2a2a2a',
+      backgroundColor: hex(menuColors.fill),
       padding: { x: 25, y: 12 },
     }).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
     menuBtn.on('pointerover', () => {
-      menuBtn.setColor('#ffffff');
-      menuBtn.setBackgroundColor('#555555');
+      menuBtn.setColor(hex(menuColors.hoverLabel));
+      menuBtn.setBackgroundColor(hex(menuColors.hoverFill));
     });
     menuBtn.on('pointerout', () => {
-      menuBtn.setColor('#888888');
-      menuBtn.setBackgroundColor('#2a2a2a');
+      menuBtn.setColor(hex(menuColors.label));
+      menuBtn.setBackgroundColor(hex(menuColors.fill));
     });
     menuBtn.on('pointerdown', () => this.toMenu());
 
