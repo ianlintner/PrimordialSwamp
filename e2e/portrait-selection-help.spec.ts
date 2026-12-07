@@ -118,6 +118,9 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
   expect(selected.actions.find((a) => a.id === 'start')?.enabled, 'Start enabled after selection').toBe(true);
   const selectedMarker = selected.actions.find((a) => a.id === firstSpecies.id);
   expect(selectedMarker?.label, 'non-color-only selected marker').toContain('✓');
+  for (const action of selected.actions) {
+    expect(action.top >= 0 && action.bottom <= 844, `${action.id} stays reachable in the 844px viewport after selection`).toBe(true);
+  }
   await capture(page, 'ps-bar-species-selected-390x844.png', dir);
 
   // Rapid real taps at the canvas START RUN control must start exactly once;
@@ -154,6 +157,23 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
   });
   expect(save?.currentRun?.dinosaur).toBe(firstSpecies.id.replace('species_', ''));
   expect(save?.metaProgress?.totalRuns).toBe(1);
+});
+
+test('portrait panel Start starts exactly one run by real touch [phone]', async ({ page }) => {
+  await freshMenu(page, PORTRAIT);
+  await openSpecies(page);
+  await tapPanel(page, (await panelMetrics(page)).actions.find((a) => a.id.startsWith('species_'))!.id);
+  const before = (await panelMetrics(page)).actions.find((a) => a.id === 'start');
+  expect(before?.enabled, 'Start enabled after selection').toBe(true);
+  await tapPanel(page, 'start');
+  await waitForScene(page, 'HowToScene');
+  await tapPanel(page, 'continue');
+  await waitForScene(page, 'MapScene');
+  const save = await page.evaluate(() => {
+    const raw = localStorage.getItem('primordial_swamp_save_v1');
+    return raw ? JSON.parse(raw) : null;
+  });
+  expect(save?.metaProgress?.totalRuns, 'panel Start creates one run').toBe(1);
 });
 
 test('portrait field guide scrolls by real touch and Continue resumes the map [phone]', async ({ page }, testInfo: TestInfo) => {

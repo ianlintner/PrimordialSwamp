@@ -276,6 +276,11 @@ export class PortraitPanel {
       this.actions.appendChild(button);
     }
 
+    // The species panel keeps a fixed 44px action row inside a 296px host, so
+    // its detail copy scrolls in a small readable window instead of pushing
+    // Start/Back off the bottom of the screen. The guide keeps the full 32vh.
+    this.content.style.maxHeight = binding.scene === 'CharacterSelectScene' ? '72px' : '32vh';
+
     this.host.dataset.visible = 'true';
     this.host.dataset.boundScene = binding.scene;
     this.host.style.display = '';

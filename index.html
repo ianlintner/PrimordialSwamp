@@ -250,9 +250,17 @@
       padding-bottom: 148px;
     }
 
+    /* Species copy is intentionally compact: the panel's 296px host must keep
+       every 44px control in the viewport. The copy scrolls inside its own body
+       with touch-action:pan-y so all stat text remains readable. */
     #portrait-panel[data-bound-scene='CharacterSelectScene'] .ps-portrait-actions {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      position: sticky;
+      bottom: 0;
+      z-index: 2;
+      background: #18301c;
+      padding: 4px 0 2px;
     }
 
     #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='start'] {

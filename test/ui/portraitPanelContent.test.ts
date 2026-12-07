@@ -57,6 +57,18 @@ describe('PortraitPanel rich reading content', () => {
     expect(body.style.maxHeight, 'guide body capped to a scrollable area').toBe('32vh');
   });
 
+  it('caps species copy so every action stays in the portrait viewport', () => {
+    const { panel, host } = mount();
+    panel.setPortrait(true);
+    panel.bind(baseBinding({
+      scene: 'CharacterSelectScene',
+      content: [{ heading: 'DEINONYCHUS', text: 'ROLE: HUNTER' }],
+      actions: [{ id: 'start', label: 'START RUN', enabled: true, activate: () => {} }]
+    }));
+    const body = host.querySelector('[data-role="content"]') as HTMLElement;
+    expect(body.style.maxHeight, 'species detail stays compact above the fixed action row').toBe('72px');
+  });
+
   it('keeps actions outside the scroll body and never activates them from body touch gestures', () => {
     const { panel, host } = mount();
     const activate = vi.fn();
