@@ -238,6 +238,22 @@ describe('SpeciesAwards - only real progress awards species', () => {
       expect(manager.consumeNewSpecies()).toEqual([]);
       expect(unlocked).not.toContain(DinosaurType.THERIZINOSAURUS);
     });
+
+    it('leaves traits and achievements untouched while awarding species', () => {
+      const save = baseSave();
+      save.metaProgress.fossilFragments = 100;
+      save.metaProgress.unlockedTraits = ['thick_hide'];
+      save.metaProgress.achievements = [{
+        id: 'fact_finder', name: 'Fact Finder', description: '', unlocked: true
+      }];
+      writeSave(save);
+      const manager = GameStateManager.getInstance();
+      manager.endRun(false);
+      expect(manager.getMetaProgress().unlockedDinosaurs).toContain(DinosaurType.UTAHRAPTOR);
+      expect(manager.getMetaProgress().unlockedTraits).toEqual(['thick_hide']);
+      expect(manager.getMetaProgress().achievements).toHaveLength(1);
+      expect(manager.getMetaProgress().achievements[0].unlocked).toBe(true);
+    });
   });
 
   describe('load reconciliation', () => {
