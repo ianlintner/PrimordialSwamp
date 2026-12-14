@@ -18,6 +18,97 @@ describe('GameStateManager', () => {
     resetGameStateManager();
   });
 
+  describe('Run biome persistence', () => {
+    it('starts with Coastal by default and accepts a shipped Fern argument', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'biome-default-seed');
+      expect(manager.getCurrentRun()?.biome).toBe(BiomeType.COASTAL_WETLANDS);
+
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'biome-fern-seed', BiomeType.FERN_PRAIRIES);
+      expect(manager.getCurrentRun()?.biome).toBe(BiomeType.FERN_PRAIRIES);
+    });
+
+    it('normalizes malformed start arguments to Coastal', () => {
+      const manager = GameStateManager.getInstance();
+      for (const bad of [undefined, 'parked', BiomeType.TAR_PITS, 42, null]) {
+        manager.startNewRun(
+          DinosaurType.DEINONYCHUS,
+          `biome-${String(bad)}`,
+          bad as BiomeType
+        );
+        expect(manager.getCurrentRun()?.biome).toBe(BiomeType.COASTAL_WETLANDS);
+      }
+    });
+
+    it('round-trips a Fern run with its seed, progress, map, meta and settings', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.ANKYLOSAURUS, 'biome-round-trip', BiomeType.FERN_PRAIRIES);
+      manager.setMapNodes([[{ id: '0-0', visited: true, available: false }]]);
+      manager.visitNode('0-0');
+      manager.updatePlayerStats(41, 23);
+      manager.addFossils(17);
+      manager.recordCombatWin();
+      manager.setMuted(true);
+
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      const savedJson = calls[calls.length - 1][1];
+      const saved = JSON.parse(savedJson);
+      expect(saved.currentRun.biome).toBe(BiomeType.FERN_PRAIRIES);
+      vi.mocked(localStorage.getItem).mockReturnValue(savedJson);
+      resetGameStateManager();
+
+      const reloaded = GameStateManager.getInstance();
+      const run = reloaded.getCurrentRun();
+      expect(run?.biome).toBe(BiomeType.FERN_PRAIRIES);
+      expect(run?.seed).toBe('biome-round-trip');
+      expect(run?.dinosaur).toBe(DinosaurType.ANKYLOSAURUS);
+      expect(run?.depth).toBe(1);
+      expect(run?.health).toBe(41);
+      expect(run?.stamina).toBe(23);
+      expect(run?.fossilsCollected).toBe(17);
+      expect(run?.combatsWon).toBe(1);
+      expect(reloaded.getMapNodes()).toEqual(saved.currentRun.mapNodes);
+      expect(reloaded.getMetaProgress().fossilFragments).toBe(saved.metaProgress.fossilFragments);
+      expect(reloaded.isMuted()).toBe(true);
+      // Loading must not re-key or reset state.
+      expect(vi.mocked(localStorage.setItem).mock.calls.length).toBe(calls.length);
+    });
+
+    it('normalizes legacy and malformed biome values on load without clearing the run', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'biome-legacy-seed', BiomeType.FERN_PRAIRIES);
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      const saved = JSON.parse(calls[calls.length - 1][1]);
+      delete saved.currentRun.biome;
+      vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(saved));
+      resetGameStateManager();
+      expect(GameStateManager.getInstance().getCurrentRun()?.biome).toBe(
+        BiomeType.COASTAL_WETLANDS
+      );
+      expect(GameStateManager.getInstance().getCurrentRun()?.seed).toBe('biome-legacy-seed');
+
+      for (const bad of ['parked', BiomeType.VOLCANIC_HIGHLANDS, 5, null]) {
+        saved.currentRun.biome = bad;
+        vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(saved));
+        resetGameStateManager();
+        expect(GameStateManager.getInstance().getCurrentRun()?.biome, String(bad)).toBe(
+          BiomeType.COASTAL_WETLANDS
+        );
+      }
+    });
+
+    it('tolerates a null currentRun on load', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'biome-null-seed');
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      const saved = JSON.parse(calls[calls.length - 1][1]);
+      saved.currentRun = null;
+      vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(saved));
+      resetGameStateManager();
+      expect(GameStateManager.getInstance().getCurrentRun()).toBeNull();
+    });
+  });
+
   describe('Singleton Pattern', () => {
     it('should return the same instance', () => {
       const instance1 = GameStateManager.getInstance();

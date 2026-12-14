@@ -59,7 +59,22 @@ describe('headless full-run balance', () => {
       }
       console.log(formatBalanceTable(rows));
 
-      const legacy = PLAYABLE_DINOSAURS.map((dino) => evaluateDinosaur(dino, RUNS));
+      // Slice 3 controls: an omitted biome in the simulator must produce the
+      // exact same 400-run row as an explicit Coastal Wetlands argument.
+      const legacy = PLAYABLE_DINOSAURS.map((dino) => {
+        const explicit = evaluateDinosaur(
+          dino,
+          RUNS,
+          'ps-fun-balance',
+          BiomeType.COASTAL_WETLANDS
+        );
+        const omitted = evaluateDinosaur(dino, RUNS);
+        expect(
+          [omitted.awareWins, omitted.blindWins, omitted.meanDepth],
+          `${dino.id}: omitted biome equals explicit Coastal`
+        ).toEqual([explicit.awareWins, explicit.blindWins, explicit.meanDepth]);
+        return explicit;
+      });
       console.log(formatBalanceTable(legacy));
 
       for (const cell of cells) {

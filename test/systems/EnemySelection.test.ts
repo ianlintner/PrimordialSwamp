@@ -93,17 +93,35 @@ describe('depth-tiered enemy selection', () => {
   });
 });
 
-// Slice 1 keeps the omitted-biome argument on the legacy unfiltered path.
-describe('omitted biome is legacy unfiltered selection', () => {
-  it('matches the all-enemy pool at every depth and node type', () => {
+// Slice 3: omitting the biome is the shipped default, not an unfiltered path.
+describe('omitted biome equals explicit Coastal Wetlands', () => {
+  it('matches explicit Coastal at every depth and node type', () => {
     for (const depth of [1, 2, 3, 4, 5]) {
       for (const nodeType of [NodeType.COMBAT, NodeType.ELITE, NodeType.BOSS]) {
-        expect(enemyPool(depth, nodeType)).toEqual(enemyPool(depth, nodeType, undefined));
+        expect(enemyPool(depth, nodeType)).toEqual(
+          enemyPool(depth, nodeType, DEFAULT_BIOME)
+        );
+        expect(enemyPool(depth, nodeType, undefined)).toEqual(
+          enemyPool(depth, nodeType, DEFAULT_BIOME)
+        );
       }
     }
-    expect(enemyPool(1, NodeType.COMBAT)).toHaveLength(
-      ENEMIES.filter((enemy) => enemy.tier === 'basic').length
-    );
+    expect(enemyPool(1, NodeType.COMBAT).map((enemy: EncounterEnemy) => enemy.id)).toEqual([
+      'compsognathus_pack', 'dilophosaurus', 'meganeuropsis',
+    ]);
+  });
+
+  it('selects the same enemy with the omitted and explicit default biome', () => {
+    for (const nodeType of [NodeType.COMBAT, NodeType.ELITE, NodeType.BOSS]) {
+      for (const [index, depth] of [1, 3, 4, 5].entries()) {
+        const rng = () => createCombatRng('ps-fun-5', `${index}-0`);
+        expect(
+          selectEnemy(depth, nodeType, rng(), 'random').id
+        ).toBe(
+          selectEnemy(depth, nodeType, rng(), 'random', DEFAULT_BIOME).id
+        );
+      }
+    }
   });
 
   it('does not filter an explicit id when the biome is omitted', () => {

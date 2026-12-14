@@ -1,6 +1,7 @@
 import { GameState, MetaProgressState, SettingsState, GameStatistics } from '../types/GameState.types';
 import { CurrentRunState, BiomeType } from '../types/Encounter.types';
 import { DinosaurType } from '../types/Dinosaur.types';
+import { normalizeBiome, DEFAULT_BIOME } from '../systems/Biomes';
 import dinosaursData from '../data/dinosaurs.json';
 
 const STORAGE_KEY = 'primordial_swamp_save_v1';
@@ -76,7 +77,11 @@ export class GameStateManager {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        const state: GameState = JSON.parse(saved);
+        if (state.currentRun) {
+          state.currentRun.biome = normalizeBiome(state.currentRun.biome);
+        }
+        return state;
       }
     } catch (e) {
       console.error('Failed to load save data', e);
@@ -99,7 +104,11 @@ export class GameStateManager {
 
   // --- Run Management ---
 
-  public startNewRun(dinosaur: DinosaurType, seed: string): void {
+  public startNewRun(
+    dinosaur: DinosaurType,
+    seed: string,
+    biome: BiomeType = DEFAULT_BIOME
+  ): void {
     const dino = dinosaursData.find((d) => d.id === dinosaur);
     this.state.currentRun = {
       seed,
@@ -111,7 +120,7 @@ export class GameStateManager {
       stamina: dino?.baseStats.stamina ?? 100,
       traits: [], // Starter traits?
       inventory: [],
-      biome: BiomeType.COASTAL_WETLANDS,
+      biome: normalizeBiome(biome),
       depth: 0,
       fossilsCollected: 0,
       combatsWon: 0,

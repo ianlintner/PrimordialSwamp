@@ -1,7 +1,7 @@
 import enemiesData from '../data/enemies.json';
 import { BiomeType, NodeType, type CurrentRunState } from '../types/Encounter.types';
 import { DinosaurType, type Stats } from '../types/Dinosaur.types';
-import { isEligible, normalizeBiome, type Habitat } from './Biomes';
+import { isEligible, normalizeBiome, DEFAULT_BIOME, type Habitat } from './Biomes';
 import { SeededRandom } from '../utils/SeededRandom';
 import { DifficultyScaler, type ScalingFactors } from './DifficultyScaler';
 
@@ -47,7 +47,7 @@ const FALLBACK_RUN: CurrentRunState = {
   stamina: 100,
   traits: [],
   inventory: [],
-  biome: BiomeType.COASTAL_WETLANDS,
+  biome: DEFAULT_BIOME,
   depth: 1,
   fossilsCollected: 0,
   combatsWon: 0,
@@ -58,11 +58,11 @@ const FALLBACK_RUN: CurrentRunState = {
  * Depth-tiered enemy pools: 1-2 basic, 3 basic + advanced, 4+ advanced.
  * Elite and boss nodes always use their own tiers, regardless of depth.
  *
- * Omitting the biome keeps the legacy unfiltered path (slice 1 only). An
+ * Omitting the biome uses the shipped default (Coastal Wetlands). An
  * explicit biome filters by habitat, preserving enemies.json order per tier;
  * an empty eligible tier falls back to the global rows for that same tier.
  */
-export function enemyPool(depth: number, nodeType: NodeType, biome?: BiomeType): EncounterEnemy[] {
+export function enemyPool(depth: number, nodeType: NodeType, biome: BiomeType = DEFAULT_BIOME): EncounterEnemy[] {
   const eligible = eligibleEnemies(biome);
   // Emergency fallback is per tier: shipped data never needs it.
   const byTier = (tier: string) => {
@@ -79,8 +79,7 @@ export function enemyPool(depth: number, nodeType: NodeType, biome?: BiomeType):
   return depth === 3 ? [...basic, ...advanced] : advanced;
 }
 
-function eligibleEnemies(biome?: BiomeType): EncounterEnemy[] {
-  if (biome === undefined) return ENEMIES;
+function eligibleEnemies(biome: BiomeType = DEFAULT_BIOME): EncounterEnemy[] {
   const normalized = normalizeBiome(biome);
   return ENEMIES.filter((enemy) => isEligible(enemy.id, enemy.biome, normalized));
 }
@@ -95,7 +94,7 @@ export function selectEnemy(
   nodeType: NodeType,
   rng: SeededRandom,
   requestedId = 'random',
-  biome?: BiomeType
+  biome: BiomeType = DEFAULT_BIOME
 ): EncounterEnemy {
   if (requestedId && requestedId !== 'random' && requestedId !== 'boss') {
     const explicit = ENEMIES.find((enemy) => enemy.id === requestedId);
