@@ -289,6 +289,40 @@ describe('SpeciesAwards - only real progress awards species', () => {
     });
   });
 
+  describe('MapScene.goToVictory sequence', () => {
+    it('loads a committed boss visit and ends with exactly one victory', () => {
+      const save = baseSave();
+      save.currentRun.depth = 5;
+      save.currentRun.nodesVisited = ['0-0', '1-0', '2-0', '3-0', '4-0'];
+      save.currentRun.currentNodeId = '4-0';
+      save.currentRun.mapNodes = Array.from({ length: 5 }, (_, column) => [{
+        id: `${column}-0`,
+        type: column === 4 ? 'boss' : 'combat',
+        visited: true,
+        available: false,
+        connections: column < 4 ? [`${column + 1}-0`] : []
+      }]);
+      save.metaProgress.statistics.deepestDepth = 5;
+      vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(save));
+      const manager = GameStateManager.getInstance();
+      // Load reconciliation is silent and grants the depth species without a toast.
+      expect(manager.getMetaProgress().unlockedDinosaurs).toContain(DinosaurType.SPINOSAURUS);
+      expect(manager.getMetaProgress().unlockedDinosaurs).toContain(DinosaurType.TYRANNOSAURUS);
+      expect(manager.consumeNewSpecies()).toEqual([]);
+      const before = reads();
+      manager.endRun(true); // MapScene.goToVictory
+      expect(reads() - before).toBe(1);
+      expect(manager.getMetaProgress().victories).toBe(1);
+      expect(manager.consumeNewSpecies()).toEqual([]);
+      // Duplicate endRun with no run: no extra victory, deposit or grant.
+      const after = reads();
+      manager.endRun(true);
+      expect(reads()).toBe(after);
+      expect(manager.getMetaProgress().victories).toBe(1);
+      expect(manager.consumeNewSpecies()).toEqual([]);
+    });
+  });
+
   describe('CombatScene sequence', () => {
     it('mirrors CombatScene.victory: no duplicate saves or repeat toasts', () => {
       const save = baseSave();
