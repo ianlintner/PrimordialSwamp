@@ -209,9 +209,16 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
       (candidate) => candidate.scene === 'MapScene' && candidate.parentName === '0-0'
     );
     expect(node, 'the seeded depth-1 combat node is reachable').toBeTruthy();
-    await clickWhere(page, 'first combat node', (candidate) =>
-      candidate.scene === 'MapScene' && candidate.parentName === '0-0'
+    const clicked = await clickWhere(page, 'first combat node', (candidate) =>
+      candidate.scene === 'MapScene' && candidate.parentName === node!.parentName
     );
+    // The observed node constrains the actual click target, not just a
+    // parallel predicate that could point at a different clickable.
+    expect({ name: clicked.name, x: clicked.x, y: clicked.y }).toEqual({
+      name: node!.name,
+      x: node!.x,
+      y: node!.y,
+    });
     await waitForScene(page, 'CombatScene', 20_000);
     const before = await liveEnemy(page);
     expect(TIERS[biome].basic).toContain(before.id);
@@ -232,6 +239,29 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
 
     const unexpected = pageErrors.filter((error) => !error.includes('Unable to decode audio data'));
     expect(unexpected, `page errors: ${unexpected.join(' | ')}`).toEqual([]);
+  });
+  test(`biome combat: ${biome} explicit encounter id from the saved map is preserved through real controls`, async ({ page }) => {
+    // `stegosaurus` is a Fern basic: in Coastal it is not biome-eligible, so
+    // this also proves an explicit node id wins over the filtered pool.
+    await openWithFixture(page, { biome, enemyOverride: 'stegosaurus' });
+    await clickWhere(page, 'CONTINUE RUN', (candidate) =>
+      candidate.scene === 'MenuScene' && candidate.label === 'CONTINUE RUN'
+    );
+    await waitForScene(page, 'MapScene', 20_000);
+    const savedId = await page.evaluate((key) => {
+      const save = JSON.parse(localStorage.getItem(key) ?? '{}');
+      return save.currentRun.mapNodes[0][0].data.enemy;
+    }, SAVE_KEY);
+    expect(savedId).toBe('stegosaurus');
+    await clickWhere(page, 'first combat node', (candidate) =>
+      candidate.scene === 'MapScene' && candidate.parentName === '0-0'
+    );
+    await waitForScene(page, 'CombatScene', 20_000);
+    const expected = ENEMIES.find((enemy) => enemy.id === savedId)!;
+    expect(await liveEnemy(page), 'explicit id survives the live biome filter').toEqual({
+      id: expected.id,
+      tier: expected.tier,
+    });
   });
 }
 
