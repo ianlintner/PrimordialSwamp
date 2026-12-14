@@ -229,6 +229,29 @@ test('layout: CharacterSelectScene cards keep every stat inside their card', asy
   await capture(page, 'after-character-select-dinoart.png');
 });
 
+test('layout: CharacterSelectScene biome toggle is centered at 640,118 and 360x52', async ({ page }) => {
+  await openCharacterSelect(page);
+  const toggle = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    const bg = scene.children.list
+      .flatMap((child: any) => Array.isArray(child.list) ? child.list : [child])
+      .find((child: any) => child.name === 'biomeToggle');
+    if (!bg) return null;
+    const bounds = bg.getBounds();
+    const label = scene.children.list
+      .flatMap((child: any) => Array.isArray(child.list) ? child.list : [child])
+      .find((child: any) => child.name === 'biomeToggleLabel');
+    return { x: bounds.centerX, y: bounds.centerY, w: bounds.width, h: bounds.height, text: label?.text };
+  });
+  expect(toggle, 'the canvas toggle exists').toBeTruthy();
+  expect(toggle!.x).toBeCloseTo(640, 0);
+  expect(toggle!.y).toBeCloseTo(118, 0);
+  expect(toggle!.w).toBeCloseTo(360, 0);
+  expect(toggle!.h).toBeCloseTo(52, 0);
+  expect(toggle!.text).toBe('BIOME: Coastal Wetlands ↔');
+  await expectNoOffenders(page, ['CharacterSelectScene']);
+});
+
 test('layout: CharacterSelectScene leaves a gap between stat rows and the description', async ({ page }) => {
   await openCharacterSelect(page);
   const gaps = await page.evaluate(() => {

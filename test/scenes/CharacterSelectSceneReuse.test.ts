@@ -11,6 +11,10 @@ const play = vi.fn();
 vi.mock('../../src/audio/Sfx', () => ({
   Sfx: { getInstance: () => ({ play }) }
 }));
+const startNewRun = vi.fn();
+vi.mock('../../src/managers/GameStateManager', () => ({
+  GameStateManager: { getInstance: () => ({ startNewRun }) }
+}));
 vi.mock('../../src/utils/Constants', () => ({
   SCENE_KEYS: { CHARACTER_SELECT: 'CharacterSelectScene', MENU: 'MenuScene', MAP: 'MapScene' },
   GAME_CONFIG: { WIDTH: 1280, HEIGHT: 720 }
@@ -31,6 +35,7 @@ function stubObject(): any {
   const methods = [
     'setData', 'getData', 'setStrokeStyle', 'setFillStyle', 'setAlpha', 'setOrigin',
     'setInteractive', 'setName', 'setSize', 'setVisible', 'setScale',
+    'setText', 'setColor',
     'fillStyle', 'fillRect', 'lineStyle', 'lineBetween', 'add'
   ];
   for (const method of methods) obj[method] = vi.fn(() => obj);
@@ -55,11 +60,17 @@ function makeScene(): any {
   } };
   scene.input = { keyboard: { on: vi.fn() } };
   scene.tweens = { add: vi.fn() };
-  scene.children = { getByName: vi.fn(() => null), list: [] };
+  scene.children = { getByName: vi.fn(() => null), list: [], add: vi.fn() };
   const cards = new Map<string, any>();
+  const creationOrder: string[] = [];
+  scene.creationOrder = creationOrder;
   scene.add = {
     graphics: () => stubObject(),
-    rectangle: () => stubObject(),
+    rectangle: () => {
+      const obj = stubObject();
+      obj.setInteractive = vi.fn(() => { creationOrder.push('interactive:rectangle'); return obj; });
+      return obj;
+    },
     ellipse: () => stubObject(),
     text: () => stubObject(),
     container: () => {
@@ -122,5 +133,53 @@ describe('CharacterSelectScene reused-instance safety', () => {
     expect(scene.getPortraitBinding()().selectedAction, 'species locked while starting').toBe(saved);
     scene.finishFade();
     expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: available[0].id });
+  });
+
+  it('creates starter cards before any new interactive control and keeps Coastal preselected', () => {
+    const scene = makeScene();
+    scene.create();
+    // Every species card is interactive before the biome toggle, Back and Start.
+    const cardCount = scene.creationOrder.filter((entry: string) => entry === 'interactive:rectangle').length;
+    expect(cardCount, 'cards precede toggle/back/start').toBeGreaterThanOrEqual(available.length);
+    const binding = scene.getPortraitBinding()();
+    const ids = binding.actions.map((a: any) => a.id);
+    expect(ids.slice(0, available.length)).toEqual(available.map((d) => `species_${d.id}`));
+    expect(ids.indexOf('biome_toggle')).toBe(available.length);
+    expect(binding.decision).toContain('Coastal Wetlands');
+    expect(binding.actions.find((a: any) => a.id === 'biome_toggle')!.label).toBe('WETLANDS ↔');
+  });
+
+  it('starts once with the selected dinosaur, seed and live biome, leaving the scene payload unchanged', () => {
+    startNewRun.mockClear();
+    const scene = makeScene();
+    scene.create();
+    pickSpecies(scene, available[0].id);
+    const binding = scene.getPortraitBinding()();
+    binding.actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    expect(scene.getPortraitBinding()().decision).toContain('Fern Prairies');
+    startAction(scene).activate();
+    expect(startNewRun).toHaveBeenCalledTimes(1);
+    expect(startNewRun.mock.calls[0][0]).toBe(available[0].id);
+    expect(typeof startNewRun.mock.calls[0][1]).toBe('string');
+    expect(startNewRun.mock.calls[0][2]).toBe('fern_prairies');
+    scene.finishFade();
+    expect(scene.scene.start).toHaveBeenCalledTimes(1);
+    expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: available[0].id });
+  });
+
+  it('resets Coastal on every new selection entry and guards the toggle while starting or fading', () => {
+    const scene = makeScene();
+    scene.create();
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    expect(scene.getPortraitBinding()().decision).toContain('Fern Prairies');
+    scene.create();
+    expect(scene.getPortraitBinding()().decision).toContain('Coastal Wetlands');
+
+    // A fade in flight must freeze the choice as well as Start.
+    pickSpecies(scene, available[0].id);
+    scene.cameras.main.fadeOut(300);
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    expect(scene.getPortraitBinding()().decision).toContain('Coastal Wetlands');
+    scene.finishFade();
   });
 });

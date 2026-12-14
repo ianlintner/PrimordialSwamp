@@ -34,6 +34,8 @@ export interface PortraitSceneBinding {
   content?: PortraitContentSection[];
   /** Id of the action that is currently selected (non-color-only marker). */
   selectedAction?: string;
+  /** Optional live foreground accent, applied to the map title on every render. */
+  accent?: string;
 }
 
 /** A scene supplies a fresh binding whenever the panel asks for one. */
@@ -217,6 +219,8 @@ export class PortraitPanel {
     }
 
     this.title.textContent = binding.title;
+    // Apply on every render; a scene change with no accent clears the color.
+    this.title.style.color = binding.accent ?? '';
     this.decision.textContent = binding.decision;
     this.actions.replaceChildren();
     this.content.replaceChildren();

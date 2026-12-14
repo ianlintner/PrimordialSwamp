@@ -1,5 +1,6 @@
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import { speciesPortraitContent } from './portraitContent';
+import { biomeName } from '../systems/Biomes';
 
 interface SpeciesLike {
   id: string;
@@ -12,15 +13,18 @@ interface SpeciesLike {
 interface SceneCommands {
   isActive(): boolean;
   selectDinosaur(id: string): void;
+  /** Live scene-owned biome; the binding never stores an independent copy. */
+  selectedBiome(): string;
+  toggleBiome(): void;
   startRun(): void;
   back(): void;
 }
 
 /**
  * Portrait species binding for CharacterSelectScene. The factory owns no game
- * state: selection is read from the scene through `selected`, and every action
- * calls the very same scene method the canvas card/button uses. A latch in the
- * scene's startRun() guards repeated taps, so this factory needs no extra state.
+ * state: selection and biome are read from the scene on every refresh, and
+ * every action calls the very same scene method its canvas counterpart uses.
+ * A latch in the scene's startRun() guards repeated taps, so no extra state.
  */
 export function speciesSelectionBinding(
   scene: SceneCommands,
@@ -30,12 +34,14 @@ export function speciesSelectionBinding(
   return () => {
     const id = selected();
     const dino = available.find((candidate) => candidate.id === id);
+    const biome = biomeName(scene.selectedBiome());
+    const isFern = biome === 'Fern Prairies';
     return {
       scene: 'CharacterSelectScene',
       title: 'SELECT YOUR DINOSAUR',
       decision: id && dino
-        ? `${dino.name.toUpperCase()} selected. Start the run or pick another species.`
-        : 'Pick a species, then start your expedition. Use Back to return to the menu.',
+        ? `${biome} · ${dino.name.toUpperCase()} selected. Start the run or pick another species.`
+        : `${biome} · Pick a species, then start your expedition. Use Back to return to the menu.`,
       selectedAction: id ? `species_${id}` : undefined,
       content: dino ? speciesPortraitContent(dino) : undefined,
       actions: [
@@ -45,6 +51,12 @@ export function speciesSelectionBinding(
           enabled: true,
           activate: () => { if (scene.isActive()) scene.selectDinosaur(candidate.id); }
         })),
+        {
+          id: 'biome_toggle',
+          label: isFern ? 'PRAIRIE ↔' : 'WETLANDS ↔',
+          enabled: true,
+          activate: () => { if (scene.isActive()) scene.toggleBiome(); }
+        },
         {
           id: 'back',
           label: 'BACK',

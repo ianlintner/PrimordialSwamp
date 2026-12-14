@@ -125,7 +125,7 @@ async function expectCanvasCentred(page: Page, where: string): Promise<void> {
 }
 
 /** Primary actions only: decorative hit areas (e.g. the how-to backdrop) are not touch targets. */
-const PRIMARY = /START|CODEX|SETTINGS|BACK|ATTACK|DEFEND|ABILITY|FLEE|CONTINUE|REMOVE|TRAIN|STUDY|REST|node|^0-|^1-/i;
+const PRIMARY = /START|CODEX|SETTINGS|BACK|ATTACK|DEFEND|ABILITY|FLEE|CONTINUE|REMOVE|TRAIN|STUDY|REST|BIOME|node|^0-|^1-/i;
 
 async function expectPrimaryTouchTargets(page: Page, where: string): Promise<number> {
   const all = await touchTargets(page);
@@ -233,6 +233,11 @@ test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', asyn
   await waitForScene(page, 'CharacterSelectScene');
   await page.waitForTimeout(900); // entrance tweens raise alpha above 0.9
   await expect(await expectPrimaryTouchTargets(page, 'landscape CharacterSelect')).toBeGreaterThan(0);
+  const biomeToggle = (await touchTargets(page)).find((target) =>
+    target.scene === 'CharacterSelectScene' && /BIOME:/i.test(target.label) && target.name === 'biomeToggle'
+  );
+  expect(biomeToggle, 'landscape 844x390 exposes the BIOME toggle').toBeDefined();
+  expect(Math.min(biomeToggle!.cssWidth, biomeToggle!.cssHeight), 'BIOME toggle >= 44 CSS px').toBeGreaterThanOrEqual(MIN_TOUCH_CSS_PX);
   expect(formatOffenders(await layoutOffenders(page, ['CharacterSelectScene'])), 'CharacterSelect buttons inside canvas').toBe('');
 
   await clickWhere(page, 'a dinosaur card', (c) => c.scene === 'CharacterSelectScene' && /^panel:card-/.test(c.name));

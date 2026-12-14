@@ -274,9 +274,12 @@
     /* Species copy is intentionally compact: the panel's 296px host must keep
        every 44px control in the viewport. The copy scrolls inside its own body
        with touch-action:pan-y so all stat text remains readable. */
+    /* Two columns, exactly three rows: species, biome toggle, then Back/Start.
+       Every action is at least 44px and the species copy scrolls on its own. */
     #portrait-panel[data-bound-scene='CharacterSelectScene'] .ps-portrait-actions {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(3, minmax(44px, auto));
       position: sticky;
       bottom: 0;
       z-index: 2;
@@ -284,8 +287,25 @@
       padding: 4px 0 2px;
     }
 
+    #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='biome_toggle'] {
+      grid-row: 2;
+    }
+
+    #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='back'] {
+      grid-row: 3 / 4;
+      grid-column: 1 / 2;
+    }
+
     #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='start'] {
-      grid-column: span 2;
+      grid-row: 3 / 4;
+      grid-column: 2 / 3;
+    }
+
+    #portrait-panel[data-bound-scene='CharacterSelectScene'] .ps-portrait-content {
+      max-height: 72px !important;
+      overflow-y: auto !important;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
     }
 
     .ps-portrait-actions button {

@@ -90,6 +90,8 @@ test('portrait map panel is readable and tap advances the real node once [phone]
   const metrics = await panelMetrics(page);
   expect(metrics.fontSize).toBeGreaterThanOrEqual(16);
   expect(metrics.decisions).toMatch(/Depth 1\/5/);
+  expect(metrics.decisions).toContain('Coastal Wetlands');
+  expect(metrics.decisions).not.toMatch(/Swamp|next biome|biome exit/i);
   expect(metrics.decisions).toMatch(/HP \d+\/\d+/);
   expect(metrics.decisions).toMatch(/fossils/i);
   expect(metrics.buttons.length).toBeGreaterThanOrEqual(2);
@@ -124,10 +126,26 @@ test('portrait map panel is readable and tap advances the real node once [phone]
   console.log(`capture=${afterPath}`);
 });
 
+test('portrait map title carries the live biome accent and boss finale legend [phone]', async ({ page }) => {
+  await boot(page, PORTRAIT);
+  await reachMap(page);
+  const view = await page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement;
+    const title = panel.querySelector('[data-role="title"]') as HTMLElement;
+    const content = panel.querySelector('[data-role="content"]') as HTMLElement;
+    return { title: title.textContent, color: title.style.color, legend: content.textContent ?? '' };
+  });
+  expect(view.title).toBe('EXPEDITION MAP');
+  expect(view.color).toBe('rgb(89, 217, 202)');
+  expect(view.legend).toContain('Boss = expedition finale');
+  expect(view.legend).not.toMatch(/biome exit|next biome|next area/i);
+});
+
 test('map actions are reachable without scrolling on small phones [phone]', async ({ page }) => {
   for (const viewport of [{ width: 390, height: 844 }, { width: 360, height: 740 }]) {
     await boot(page, viewport);
     await reachMap(page);
+    await capture(page, `ps-content-map-${viewport.width}x${viewport.height}.png`);
     const metrics = await panelMetrics(page);
     expect(metrics.buttons.length, `${viewport.width} action count`).toBeGreaterThanOrEqual(2);
     for (const button of metrics.buttons) {

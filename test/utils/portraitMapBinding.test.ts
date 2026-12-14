@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { portraitMapBinding, type MapBindingNode, type MapBindingState } from '../../src/utils/portraitMapBinding';
+import { BiomeType } from '../../src/types/Encounter.types';
 
 function node(id: string, type: MapBindingNode['type'], column: number, available = true): MapBindingNode {
   return { id, type, available, column };
@@ -9,7 +10,7 @@ function state(overrides: Partial<MapBindingState> = {}): MapBindingState {
   return {
     sceneActive: true,
     depth: 1,
-    biome: 'Swamp',
+    biome: 'Coastal Wetlands',
     health: 42,
     maxHealth: 60,
     stamina: 30,
@@ -26,7 +27,8 @@ describe('portraitMapBinding', () => {
     const current = binding();
     expect(current.scene).toBe('MapScene');
     expect(current.decision).toMatch(/Depth 1\/5/);
-    expect(current.decision).toMatch(/Swamp/);
+    expect(current.decision).toMatch(/Coastal Wetlands/);
+    expect(current.decision).not.toMatch(/Swamp/);
     expect(current.decision).toMatch(/42\/60/);
     expect(current.decision).toMatch(/30\/70/);
     expect(current.decision).toMatch(/7 fossils/i);
@@ -43,6 +45,23 @@ describe('portraitMapBinding', () => {
     expect(current.actions[0].label).toMatch(/combat/i);
     expect(current.actions[0].label).toMatch(/column 2/i);
     expect(current.actions.every((action) => action.enabled)).toBe(true);
+  });
+
+  it('applies a live accent to the map title and never claims another biome or biome exit', () => {
+    for (const [id, name, accent] of [
+      [BiomeType.COASTAL_WETLANDS, 'Coastal Wetlands', '#59D9CA'],
+      [BiomeType.FERN_PRAIRIES, 'Fern Prairies', '#FFC15E']
+    ] as const) {
+      const binding = portraitMapBinding(() => state({ biome: name }), vi.fn(), undefined, accent);
+      const current = binding();
+      expect(current.title).toBe('EXPEDITION MAP');
+      expect(current.accent).toBe(accent);
+      expect(current.decision).toContain(name);
+      const legend = (current.content ?? []).map((s) => `${s.heading} ${s.text}`).join(' ');
+      expect(legend).toContain('Boss = expedition finale');
+      expect(legend).not.toMatch(/biome exit|next biome|next area/i);
+      expect(current.decision).not.toMatch(/next biome|next area/i);
+    }
   });
 
   it('routes node taps through the scene handler and refuses actions after exit', () => {

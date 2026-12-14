@@ -263,7 +263,7 @@ export const MAP_NODE_TOOLTIPS = {
   },
   boss: {
     title: 'Boss Encounter',
-    description: 'The guardian of this biome. Defeat it to advance to the next area!',
+    description: 'Defeat the boss to finish this expedition.',
     warning: 'Point of no return'
   }
 };
