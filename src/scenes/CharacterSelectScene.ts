@@ -17,6 +17,8 @@ const CARD_PADDING = 16;
 const PAGE_SIZE = 3;
 /** Four seconds of nonblocking award feedback on the next selection entry. */
 const BANNER_MS = 4000;
+/** Banner survives a reload within the same browser session until it is shown/expired. */
+const BANNER_STORAGE_KEY = 'primordial_swamp_unlock_banner';
 
 type DinoData = {
   id: string;
@@ -50,6 +52,8 @@ export class CharacterSelectScene extends Phaser.Scene {
   private pageText?: Phaser.GameObjects.Text;
   private bannerText?: Phaser.GameObjects.Text[];
   private titleTexts: Phaser.GameObjects.Text[] = [];
+  private titleShadow?: Phaser.GameObjects.Text;
+  private titleMain?: Phaser.GameObjects.Text;
 
   constructor() {
     super({ key: SCENE_KEYS.CHARACTER_SELECT });
@@ -152,25 +156,32 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.pagerObjects = [];
     this.bannerText = [];
     this.titleTexts = [];
+    this.titleShadow = undefined;
+    this.titleMain = undefined;
     this.bannerTimer?.remove();
     this.bannerTimer = null;
 
     // Meta is re-read here, on scene entry, never at class construction.
     const manager = GameStateManager.getInstance();
     this.unlockedIds = new Set(manager.getMetaProgress().unlockedDinosaurs as string[]);
-    // #5's session queue is consumed once on entry. Empty on every other entry.
+    // #5's session queue is consumed once on entry. Because the queue is
+    // session-only, keep the composed message in sessionStorage until the
+    // banner has actually been seen or expired: reloading inside the four
+    // second window must not silently discard the one-shot notification.
     const awarded = manager.consumeNewSpecies().map((id) => {
       const dino = ALL_SPECIES.find((candidate) => candidate.id === id);
       return dino?.name ?? String(id);
     });
-    this.unlockBanner = awarded.length ? `Unlocked: ${awarded.join(', ')}` : '';
+    let pending = awarded.length ? `Unlocked: ${awarded.join(', ')}` : '';
+    try {
+      if (pending) sessionStorage.setItem(BANNER_STORAGE_KEY, pending);
+      else pending = sessionStorage.getItem(BANNER_STORAGE_KEY) ?? '';
+    } catch {
+      // Storage may be disabled; the in-memory message still works.
+    }
+    this.unlockBanner = pending;
     if (this.unlockBanner) {
-      this.bannerTimer = this.time.delayedCall(BANNER_MS, () => {
-        this.unlockBanner = '';
-        this.bannerText?.forEach((text) => text.setVisible(true));
-        this.titleTexts.forEach((text) => text.setVisible(true));
-        refreshPortraitBinding();
-      });
+      this.bannerTimer = this.time.delayedCall(BANNER_MS, () => this.expireBanner());
     }
 
     // Atmospheric background
@@ -202,6 +213,38 @@ export class CharacterSelectScene extends Phaser.Scene {
 
     // Enter starts a run once a dinosaur is selected.
     this.input.keyboard?.on('keydown-ENTER', () => this.startRun());
+  }
+
+  /** Clear the banner, restore the normal title and forget the pending message. */
+  private expireBanner(): void {
+    this.unlockBanner = '';
+    try {
+      sessionStorage.removeItem(BANNER_STORAGE_KEY);
+    } catch {
+      // Storage may be disabled; nothing to forget.
+    }
+    this.restoreTitle();
+    refreshPortraitBinding();
+  }
+
+  private restoreTitle(): void {
+    this.titleShadow
+      ?.setText('SELECT YOUR DINOSAUR')
+      .setFontSize(42)
+      .setY(63)
+      .setColor('#1a1a1a')
+      .setStroke('#1a1a1a', 0);
+    this.titleMain
+      ?.setText('SELECT YOUR DINOSAUR')
+      .setFontSize(42)
+      .setY(60)
+      .setColor('#4a9d5f')
+      .setStroke('#2a5a3a', 2);
+  }
+
+  /** Read-only probe for the one-shot banner state (E2E and unit regressions). */
+  public getUnlockBanner(): string {
+    return this.unlockBanner;
   }
 
   /** Rebuild all cards and page controls for the current page. */
@@ -348,6 +391,8 @@ export class CharacterSelectScene extends Phaser.Scene {
     }).setOrigin(0.5, 0);
     this.bannerText?.push(shadow, main);
     this.titleTexts?.push(shadow, main);
+    this.titleShadow = shadow;
+    this.titleMain = main;
     if (!this.unlockBanner) {
       shadow.setFontSize(42).setY(63);
       main.setFontSize(42).setY(60).setColor('#4a9d5f').setStroke('#2a5a3a', 2);

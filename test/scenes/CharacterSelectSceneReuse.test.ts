@@ -64,6 +64,7 @@ const eligibleIds = (dinosaursData as any[])
 function withMeta(unlocked: string[], queue: string[] = []): void {
   savedUnlocked = unlocked;
   trackerQueue = [...queue];
+  sessionStorage.removeItem('primordial_swamp_unlock_banner');
 }
 
 function makeScene(): any {
@@ -81,8 +82,15 @@ function makeScene(): any {
   scene.tweens = { add: vi.fn((config: any) => ({ stop: vi.fn(), remove: vi.fn(), targets: config?.targets })), killTweensOf: vi.fn((t: any) => killed.push(t)) };
   scene.killedTweens = killed;
   scene.children = { getByName: vi.fn(() => null), list: [], add: vi.fn(), remove: vi.fn() };
-  scene.time = { delayedCall: vi.fn(() => ({ remove: vi.fn() })) };
+  const delayed: Array<{ ms: number; callback: () => void }> = [];
+  scene.time = { delayedCall: vi.fn((ms: number, callback: () => void) => {
+    delayed.push({ ms, callback });
+    return { remove: vi.fn() };
+  }) };
   scene.delayedCalls = () => scene.time.delayedCall.mock.calls;
+  scene.expireDelayedCalls = () => delayed.forEach((entry) => entry.callback());
+  const texts: any[] = [];
+  scene.textObjects = texts;
   const creationOrder: string[] = [];
   scene.creationOrder = creationOrder;
   scene.add = {
@@ -93,7 +101,11 @@ function makeScene(): any {
       return obj;
     },
     ellipse: () => stubObject(),
-    text: () => stubObject(),
+    text: () => {
+      const text = stubObject();
+      texts.push(text);
+      return text;
+    },
     container: () => stubObject(),
     existing: vi.fn()
   };
@@ -294,7 +306,7 @@ describe('CharacterSelectScene reused-instance safety', () => {
     expect(scene.getPortraitBinding()().decision).toContain('Coastal Wetlands');
   });
 
-  it('reads the award queue once on entry, shows the notification on next species selection and expires the banner', () => {
+  it('reads the award queue once on entry, survives a reload, expires on the timer and does not repeat', () => {
     withMeta(eligibleIds, ['spinosaurus', 'tyrannosaurus']);
     const scene = makeScene();
     scene.create();
@@ -303,13 +315,38 @@ describe('CharacterSelectScene reused-instance safety', () => {
     expect(banner?.text).toBe('Unlocked: Spinosaurus, Tyrannosaurus Rex');
     expect(banner?.heading, 'banner is the first content section').toBeTruthy();
     expect(scene.getPortraitBinding()().content?.[0]).toStrictEqual(banner);
-    expect(scene.delayedCalls().length, 'four-second expiry scheduled on entry').toBeGreaterThan(0);
+    expect(scene.delayedCalls()[0][0], 'four-second expiry scheduled on entry').toBe(4000);
     pickSpecies(scene, eligibleIds[0]);
     expect(scene.getPortraitBinding()().decision).toContain('Unlocked: Spinosaurus, Tyrannosaurus Rex');
-    // Re-entry consumes nothing and does not repeat the queue.
+
+    // A reload inside the four-second window must not silently lose the queue.
+    const reloaded = makeScene();
     withMeta(eligibleIds, []);
-    scene.create();
-    expect(scene.getPortraitBinding()().decision).not.toContain('Unlocked:');
+    sessionStorage.setItem('primordial_swamp_unlock_banner', 'Unlocked: Spinosaurus, Tyrannosaurus Rex');
+    reloaded.create();
+    expect(reloaded.getUnlockBanner(), 'pending banner survives a reload').toBe(
+      'Unlocked: Spinosaurus, Tyrannosaurus Rex'
+    );
+    expect(reloaded.delayedCalls().length, 'a fresh four-second window on reload').toBeGreaterThan(0);
+
+    // Invoking the delayed callback must actually clear the message and restore
+    // the normal title, not merely schedule a timer.
+    reloaded.expireDelayedCalls();
+    expect(reloaded.getUnlockBanner(), 'banner cleared on expiry').toBe('');
+    expect(reloaded.getPortraitBinding()().decision).not.toContain('Unlocked:');
+    expect(sessionStorage.getItem('primordial_swamp_unlock_banner'), 'pending message forgotten').toBeNull();
+    expect(
+      reloaded.textObjects.some((text: any) => text.setText.mock.calls.some(
+        (args: any[]) => args[0] === 'SELECT YOUR DINOSAUR'
+      )),
+      'canvas title restored after expiry'
+    ).toBe(true);
+
+    // Re-entry after expiry must not repeat the queue.
+    const again = makeScene();
+    withMeta(eligibleIds, []);
+    again.create();
+    expect(again.getUnlockBanner()).toBe('');
   });
 
   it('rebuilds cards on page change, cancelling prior tweens and handlers', () => {
