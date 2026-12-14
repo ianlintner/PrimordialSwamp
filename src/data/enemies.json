@@ -500,7 +500,7 @@
     "biome": "forest",
     "emoji": "🦖",
     "stats": {
-      "hp": 61,      "attack": 8,      "defense": 6,
+      "hp": 61,      "attack": 9,      "defense": 6,
       "speed": 6
     },
     "abilities": ["high_spined_attack", "grasping_claws", "pursuit_predator"],

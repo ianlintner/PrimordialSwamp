@@ -326,7 +326,7 @@
     },
     "baseStats": {
       "health": 150,
-      "attack": 15,
+      "attack": 8,
       "defense": 6,
       "speed": 5,
       "stamina": 100
@@ -419,7 +419,7 @@
     },
     "baseStats": {
       "health": 140,
-      "attack": 14,
+      "attack": 9,
       "defense": 5,
       "speed": 7,
       "stamina": 90
@@ -513,7 +513,7 @@
     "baseStats": {
       "health": 80,
       "attack": 9,
-      "defense": 6,
+      "defense": 5,
       "speed": 7,
       "stamina": 75
     },
@@ -791,7 +791,7 @@
     },
     "baseStats": {
       "health": 100,
-      "attack": 13,
+      "attack": 12,
       "defense": 4,
       "speed": 9,
       "stamina": 70
@@ -976,9 +976,9 @@
       "curiosity": 10
     },
     "baseStats": {
-      "health": 45,
-      "attack": 7,
-      "defense": 2,
+      "health": 50,
+      "attack": 15,
+      "defense": 5,
       "speed": 10,
       "stamina": 65
     },
@@ -1070,7 +1070,7 @@
     },
     "baseStats": {
       "health": 95,
-      "attack": 11,
+      "attack": 10,
       "defense": 5,
       "speed": 6,
       "stamina": 80
@@ -1162,8 +1162,8 @@
       "curiosity": 8
     },
     "baseStats": {
-      "health": 25,
-      "attack": 4,
+      "health": 50,
+      "attack": 15,
       "defense": 1,
       "speed": 10,
       "stamina": 60
