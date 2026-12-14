@@ -59,11 +59,12 @@ function speciesRequirement(dino: SpeciesLike): string {
  */
 export function speciesSelectionBinding(
   scene: SceneCommands,
-  available: SpeciesLike[],
+  sceneAvailable: SpeciesLike[] | (() => SpeciesLike[]),
   selected: () => string | null,
   pager?: PageCommands
 ): () => PortraitSceneBinding {
   return () => {
+    const available = typeof sceneAvailable === 'function' ? sceneAvailable() : sceneAvailable;
     const id = selected();
     const dino = available.find((candidate) => candidate.id === id);
     const biome = biomeName(scene.selectedBiome());

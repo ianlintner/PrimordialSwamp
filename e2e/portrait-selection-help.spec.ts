@@ -107,7 +107,8 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
   }
   const species = initial.actions.filter((a) => a.id.startsWith('species_'));
   expect(species.length).toBeGreaterThan(1);
-  expect(initial.actions[species.length]?.id, 'toggle follows the species').toBe('biome_toggle');
+  expect(initial.actions[species.length]?.id, 'pager follows the species').toBe('page_prev');
+  expect(initial.actions[species.length + 1]?.id, 'toggle follows the pager').toBe('biome_toggle');
   await capture(page, 'ps-bar-species-before-390x844.png', dir);
 
   // Toggling by stable id must change the full name in the decision, never

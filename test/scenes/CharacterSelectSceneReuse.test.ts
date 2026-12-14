@@ -43,7 +43,7 @@ function stubObject(): any {
   const obj: any = {};
   const methods = [
     'setData', 'getData', 'setStrokeStyle', 'setFillStyle', 'setAlpha', 'setOrigin',
-    'setInteractive', 'setName', 'setSize', 'setVisible', 'setScale', 'destroy',
+    'setInteractive', 'disableInteractive', 'setName', 'setSize', 'setVisible', 'setScale', 'destroy',
     'setText', 'setColor', 'setWordWrapWidth', 'setFontSize', 'setY', 'setStroke',
     'fillStyle', 'fillRect', 'lineStyle', 'lineBetween', 'add'
   ];

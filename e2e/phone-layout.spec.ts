@@ -253,6 +253,12 @@ test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', asyn
   expect(formatOffenders(await layoutOffenders(page, ['CharacterSelectScene'])), 'CharacterSelect page 2 inside canvas').toBe('');
   expect(formatOffenders(await layoutOffenders(page, ['CharacterSelectScene'])), 'CharacterSelect buttons inside canvas').toBe('');
 
+  // Page 2 is wholly locked on a fresh save; return to page 1 to pick a starter.
+  await clickWhere(page, 'PREV', (c) =>
+    c.scene === 'CharacterSelectScene' && c.parentName === 'pagePrev' && /PREV/.test(c.label)
+  );
+  await page.waitForTimeout(350);
+
   await clickWhere(page, 'a dinosaur card', (c) => c.scene === 'CharacterSelectScene' && /^panel:card-/.test(c.name));
   await clickWhere(page, 'START RUN', (c) => c.scene === 'CharacterSelectScene' && /START RUN/.test(c.label));
   await expect

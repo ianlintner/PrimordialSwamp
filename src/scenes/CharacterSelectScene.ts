@@ -94,11 +94,11 @@ export class CharacterSelectScene extends Phaser.Scene {
         startRun: () => this.startRun(),
         back: () => this.backToMenu()
       },
-      this.pageSpecies().map((dino) => ({
+      (() => this.pageSpecies().map((dino) => ({
         ...dino,
         selectable: this.isSelectable(dino),
         unavailable: !SUPPORTED_SPECIES.includes(dino.id as DinosaurType)
-      })) as any,
+      }))) as any,
       () => this.selectedDinosaur,
       {
         currentPage: () => ({ page: this.currentPage, total: this.pageCount }),
@@ -184,9 +184,10 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.rebuildCards();
 
     // Back button
-    this.createNavButton(100, HEIGHT - 60, 'BACK', 0x888888, () => {
+    const backButton = this.createNavButton(100, HEIGHT - 60, 'BACK', 0x888888, () => {
       this.backToMenu();
     });
+    backButton.setName('back');
 
     // Start button (disabled until selection)
     const startButton = this.createNavButton(
@@ -249,10 +250,11 @@ export class CharacterSelectScene extends Phaser.Scene {
 
     // Pager below the cards: PREV (400,660), page label, NEXT (880,660).
     const pagerY = 660;
-    const prev = this.createNavButton(400, pagerY, 'PREV', 0x888888, () => this.changePage(-1), this.currentPage > 0);
+    const hit = { width: 100, height: 100 }; // >=44 CSS px at 844x390 FIT
+    const prev = this.createNavButton(400, pagerY, 'PREV', 0x888888, () => this.changePage(-1), this.currentPage > 0, hit);
     prev.setName('pagePrev');
     prev.setSize(160, 52);
-    const next = this.createNavButton(880, pagerY, 'NEXT', 0x888888, () => this.changePage(1), this.currentPage < this.pageCount - 1);
+    const next = this.createNavButton(880, pagerY, 'NEXT', 0x888888, () => this.changePage(1), this.currentPage < this.pageCount - 1, hit);
     next.setName('pageNext');
     next.setSize(160, 52);
     this.pageText = this.add.text(WIDTH / 2, pagerY, `Page ${this.currentPage + 1}/${this.pageCount}`, {
@@ -583,7 +585,8 @@ export class CharacterSelectScene extends Phaser.Scene {
     text: string,
     color: number,
     callback: () => void,
-    enabled: boolean = true
+    enabled: boolean = true,
+    hitSize?: { width: number; height: number }
   ): Phaser.GameObjects.Container {
     const container = this.add.container(x, y);
     const buttonWidth = 140;
@@ -604,20 +607,29 @@ export class CharacterSelectScene extends Phaser.Scene {
     container.setSize(buttonWidth, buttonHeight);
 
     container.setData('enabled', enabled);
-    bg.setInteractive({ useHandCursor: true });
+    let inputTarget: Phaser.GameObjects.Rectangle = bg;
+    if (hitSize) {
+      // Landscape FIT scaling shrinks the 160x52 visual below 44 CSS px; a
+      // larger transparent hit target keeps the touch area reachable without
+      // changing the visible button geometry.
+      bg.disableInteractive();
+      inputTarget = this.add.rectangle(0, 0, hitSize.width, hitSize.height, 0x000000, 0);
+      container.add(inputTarget);
+    }
+    inputTarget.setInteractive({ useHandCursor: true });
 
     const isEnabled = () => container.getData('enabled') === true;
 
-    bg.on('pointerover', () => {
+    inputTarget.on('pointerover', () => {
       if (!isEnabled()) return;
       bg.setFillStyle(color, 0.2);
       label.setColor('#ffffff');
     });
-    bg.on('pointerout', () => {
+    inputTarget.on('pointerout', () => {
       bg.setFillStyle(0x1a1a1a, 1);
       label.setColor(`#${color.toString(16).padStart(6, '0')}`);
     });
-    bg.on('pointerdown', () => {
+    inputTarget.on('pointerdown', () => {
       if (isEnabled()) Sfx.getInstance().play('uiClick');
       if (isEnabled()) callback();
     });

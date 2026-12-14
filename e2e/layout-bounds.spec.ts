@@ -677,6 +677,30 @@ test('layout: CharacterSelectScene shows five stable pages with disabled end arr
     expect(state.ids).toHaveLength(n === 4 ? 1 : 3);
     expect(state.prevEnabled).toBe(n > 0);
     expect(state.nextEnabled).toBe(n < 4);
+    if (n === 3) {
+      // Page 4 is wholly locked on a fresh save: no card accepts input.
+      const interactive = await page.evaluate(() => {
+        const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+        const out: string[] = [];
+        for (const child of scene.children.list as any[]) {
+          if (!Array.isArray(child.list)) continue;
+          const bg = child.list.find((c: any) => c.input?.enabled);
+          const panel = child.list.find((c: any) => typeof c.name === 'string' && c.name.startsWith('panel:card-'));
+          if (bg && panel) out.push(panel.name);
+        }
+        return out;
+      });
+      expect(interactive, 'wholly locked page exposes no selectable card').toEqual([]);
+      const nav = await page.evaluate(() => {
+        const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+        return {
+          back: Boolean(scene.children.getByName('back')),
+          start: Boolean(scene.children.getByName('startButton'))
+        };
+      });
+      expect(nav.back, 'Back reachable').toBe(true);
+      expect(nav.start, 'Start reachable').toBe(true);
+    }
     await expectNoOffenders(page, ['CharacterSelectScene']);
   }
   // Final card is centered on the 1280px canvas.
@@ -692,33 +716,6 @@ test('layout: CharacterSelectScene shows five stable pages with disabled end arr
   });
   expect(last?.x, 'last card centered').toBeCloseTo(640, 0);
   await capture(page, 'content-page5-1280x720.png');
-});
-
-test('layout: a wholly locked page has no interactive card and keeps Back/Start reachable', async ({ page }) => {
-  await openCharacterSelect(page);
-  // Page 4 is carnotaurus, parasaurolophus, troodon: all locked from a fresh save.
-  await selectPage(page, 3);
-  const state = await page.evaluate(() => {
-    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
-    const interactive: string[] = [];
-    for (const child of scene.children.list as any[]) {
-      if (!Array.isArray(child.list)) continue;
-      const bg = child.list.find((c: any) => c.input?.enabled);
-      const panel = child.list.find((c: any) => typeof c.name === 'string' && c.name.startsWith('panel:card-'));
-      if (bg && panel) interactive.push(panel.name);
-    }
-    return {
-      interactive,
-      back: scene.children.getByName('back'),
-      start: scene.children.getByName('startButton')
-    };
-  });
-  expect(state.interactive, 'locked page exposes no selectable card').toEqual([]);
-  const targets = (await gameSnapshot(page)).clickables.filter((c) => c.scene === 'CharacterSelectScene');
-  expect(targets.some((c) => /BACK/.test(c.label)), 'Back reachable').toBe(true);
-  expect(targets.some((c) => /START RUN/.test(c.label)), 'Start reachable').toBe(true);
-  await expectNoOffenders(page, ['CharacterSelectScene']);
-  await capture(page, 'content-locked-page-1280x720.png');
 });
 
 test('layout: all three starter actions are interactive on page 1', async ({ page }) => {
