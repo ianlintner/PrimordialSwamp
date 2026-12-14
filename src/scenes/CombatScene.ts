@@ -17,6 +17,7 @@ import { damageNumberContent } from '../utils/damageNumbers';
 import { fadeInScene, fadeToScene } from '../utils/transition';
 import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
 import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
+import { normalizeBiome } from '../systems/Biomes';
 import {
   abilityDamage,
   chooseIntent,
@@ -77,7 +78,7 @@ interface Combatant {
 
 export class CombatScene extends Phaser.Scene {
   private playerDinosaur!: DinosaurType;
-  private enemyId!: string;
+  private enemyId?: string;
   private nodeType!: NodeType;
   private nodeId?: string;
   /** One-based encounter depth from the node id, used for pools and scaling. */
@@ -132,9 +133,11 @@ export class CombatScene extends Phaser.Scene {
     super({ key: SCENE_KEYS.COMBAT });
   }
 
-  init(data: { dinosaur: DinosaurType; enemy: string; nodeType?: NodeType; nodeId?: string; traits?: string[] }): void {
+  init(data: { dinosaur: DinosaurType; enemy?: string; nodeType?: NodeType; nodeId?: string; traits?: string[] }): void {
     this.playerDinosaur = data.dinosaur;
-    this.enemyId = data.enemy || 'allosaurus';
+    // A missing/empty id means the live node type, tier and biome decide the
+    // enemy; it must never imply a specific hard-coded species.
+    this.enemyId = data.enemy || 'random';
     this.nodeType = data.nodeType || NodeType.COMBAT;
     this.nodeId = data.nodeId;
     this.forceNextEnemyAttack = false;
@@ -175,7 +178,13 @@ export class CombatScene extends Phaser.Scene {
     // Depth-tiered pick + depth-only scaling. The old random-tier branch and
     // flat 5..14 fossil roll both lived here; selection and rewards now share
     // the fight's seeded stream and the enemy's own rewards.fossils.
-    const enemyData = selectEnemy(this.depth, this.nodeType, this.rng, this.enemyId);
+    const enemyData = selectEnemy(
+      this.depth,
+      this.nodeType,
+      this.rng,
+      this.enemyId,
+      normalizeBiome(run?.biome)
+    );
     const scaled = scaleEnemy(enemyData, run, this.depth);
     this.enemyFossilReward = scaled.fossilReward;
     this.difficultyLabel = scaled.description;
@@ -433,7 +442,7 @@ export class CombatScene extends Phaser.Scene {
 
   private createSpeciesArt(x: number, isPlayer: boolean): Phaser.GameObjects.Container {
     const fallback = isPlayer ? 'deinonychus' : 'allosaurus';
-    const id = isPlayer ? this.playerDinosaur : (this.enemy.id ?? this.enemyId);
+    const id = isPlayer ? this.playerDinosaur : (this.enemy.id ?? this.enemyId ?? 'random');
     let art: Phaser.GameObjects.Container;
     try {
       art = drawSpecies(this, id, { size: ART_SIZE, facing: isPlayer ? 'right' : 'left' });
