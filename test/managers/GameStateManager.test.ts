@@ -748,4 +748,63 @@ describe('GameStateManager', () => {
       expect(run?.mapNodes[1][0].available).toBe(true);
     });
   });
+
+  describe('Species awards from committed progress', () => {
+    it('banking, victory and new species share one save per endRun', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'award-save-count');
+      manager.addFossils(100);
+      manager.recordCombatWin();
+      const before = vi.mocked(localStorage.setItem).mock.calls.length;
+      manager.endRun(true);
+      expect(vi.mocked(localStorage.setItem).mock.calls.length - before).toBe(1);
+      expect(manager.getMetaProgress().victories).toBe(1);
+      expect(manager.getMetaProgress().fossilFragments).toBe(100);
+      expect(manager.getMetaProgress().unlockedDinosaurs).toContain(DinosaurType.UTAHRAPTOR);
+      expect(manager.consumeNewSpecies()).toEqual([DinosaurType.UTAHRAPTOR]);
+
+      // A second endRun with no run must not duplicate anything.
+      const after = vi.mocked(localStorage.setItem).mock.calls.length;
+      manager.endRun(true);
+      manager.endRun(false);
+      expect(vi.mocked(localStorage.setItem).mock.calls.length).toBe(after);
+      expect(manager.getMetaProgress().victories).toBe(1);
+      expect(manager.getMetaProgress().fossilFragments).toBe(100);
+      expect(manager.consumeNewSpecies()).toEqual([]);
+    });
+
+    it('does not replay already-earned awards as toasts after reload', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'award-reload');
+      manager.addFossils(100);
+      manager.endRun(true);
+      expect(manager.consumeNewSpecies()).toContain(DinosaurType.UTAHRAPTOR);
+
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      vi.mocked(localStorage.getItem).mockReturnValue(calls[calls.length - 1][1]);
+      resetGameStateManager();
+      const reloaded = GameStateManager.getInstance();
+      expect(reloaded.getMetaProgress().victories).toBe(1);
+      expect(reloaded.getMetaProgress().unlockedDinosaurs).toContain(DinosaurType.UTAHRAPTOR);
+      expect(reloaded.consumeNewSpecies()).toEqual([]);
+    });
+
+    it('keeps the boss recovery path at one victory and one deposit', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'award-boss-recovery');
+      manager.setMapNodes([
+        [{ id: '0-0', available: true }], [{ id: '1-0', available: false }],
+        [{ id: '2-0', available: false }], [{ id: '3-0', available: false }],
+        [{ id: '4-0', type: 'boss', available: false, connections: [] }]
+      ]);
+      for (let i = 0; i < 4; i++) manager.completeRestNode(`${i}-0`);
+      manager.completeCombatNode('4-0'); // committed boss visit, no award yet
+      manager.endRun(true);              // MapScene.goToVictory
+      expect(manager.getMetaProgress().victories).toBe(1);
+      expect(manager.getMetaProgress().statistics.deepestDepth).toBe(5);
+      expect(manager.getMetaProgress().unlockedDinosaurs).toContain(DinosaurType.SPINOSAURUS);
+      expect(manager.getMetaProgress().unlockedDinosaurs).toContain(DinosaurType.TYRANNOSAURUS);
+      expect(manager.getMetaProgress().unlockedDinosaurs).not.toContain(DinosaurType.THERIZINOSAURUS);
+    });
+  });
 });
