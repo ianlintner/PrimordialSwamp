@@ -14,7 +14,9 @@ export enum BiomeType {
   COASTAL_WETLANDS = 'coastal_wetlands',
   FERN_PRAIRIES = 'fern_prairies',
   VOLCANIC_HIGHLANDS = 'volcanic_highlands',
-  TAR_PITS = 'tar_pits'
+  TAR_PITS = 'tar_pits',
+  ANCIENT_FOREST = 'ancient_forest',
+  INLAND_SEA = 'inland_sea'
 }
 
 export interface MapNode {
