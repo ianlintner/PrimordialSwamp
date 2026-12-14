@@ -346,9 +346,9 @@
     "unlockCondition": {
       "type": "depth",
       "value": 5,
-      "description": "Reach swamp depth 5 to unlock the ultimate predator"
+      "description": "Log a visit at depth 5 in either biome to unlock the ultimate predator"
     },
-    "description": "The ultimate apex predator. Devastating damage output but slow and resource-intensive. Unlocked by reaching depth 5.",
+    "description": "The ultimate apex predator. Devastating damage output but slow and resource-intensive. Unlocked by visiting depth 5.",
     "scientificFacts": [
       "T. rex had the strongest bite force of any land animal, estimated at 12,800 pounds (57,000 Newtons).",
       "Recent discoveries suggest juveniles had proto-feathers for insulation, which may have been lost in adulthood.",
@@ -439,7 +439,7 @@
     "unlockCondition": {
       "type": "depth",
       "value": 3,
-      "description": "Navigate 3 swamp biomes to unlock the river titan"
+      "description": "Log a visit at depth 3 in either biome to unlock the river titan"
     },
     "description": "The largest known carnivorous dinosaur, specialized for aquatic hunting. Dominates water encounters with devastating ambush attacks.",
     "scientificFacts": [
@@ -532,7 +532,7 @@
     "unlockCondition": {
       "type": "wins",
       "value": 10,
-      "description": "Win 10 encounters using defensive strategies"
+      "description": "Complete 10 expeditions victoriously to unlock"
     },
     "description": "A headbutting specialist with a dome-shaped skull up to 25 cm thick. Excels at stunning enemies and breaking through defenses.",
     "scientificFacts": [
@@ -625,7 +625,7 @@
     "unlockCondition": {
       "type": "fossil_count",
       "value": 100,
-      "description": "Collect 100 fossil fragments to unlock the apex raptor"
+      "description": "Bank 100 cumulative fossil fragments to unlock the apex raptor"
     },
     "description": "The largest known dromaeosaurid with sickle claws up to 24 cm long. A devastating pack hunter that can lead coordinated assaults.",
     "scientificFacts": [
@@ -811,7 +811,7 @@
     "unlockCondition": {
       "type": "wins",
       "value": 5,
-      "description": "Win 5 encounters with a speed advantage"
+      "description": "Complete 5 expeditions victoriously to unlock"
     },
     "description": "The fastest large theropod with distinctive horns. Excels at blitz attacks and overwhelming enemies before they can react.",
     "scientificFacts": [
@@ -904,7 +904,7 @@
     "unlockCondition": {
       "type": "discoveries",
       "value": 15,
-      "description": "Discover 15 scientific facts to unlock"
+      "description": "Discover 15 distinct enemy codex ids to unlock"
     },
     "description": "A hadrosaur with a distinctive tubular crest used for communication. Excels at supporting allies with warning calls and herd coordination.",
     "scientificFacts": [
@@ -997,7 +997,7 @@
     "unlockCondition": {
       "type": "discoveries",
       "value": 30,
-      "description": "Discover 30 scientific facts to unlock the smartest dinosaur"
+      "description": "Discover 30 distinct enemy codex ids, including a boss, to unlock the smartest dinosaur"
     },
     "description": "The most intelligent dinosaur known, with large eyes for night hunting. Excels at tactical combat and exploiting enemy weaknesses.",
     "scientificFacts": [
@@ -1090,7 +1090,7 @@
     "unlockCondition": {
       "type": "wins",
       "value": 8,
-      "description": "Win 8 encounters in swamp biomes"
+      "description": "Complete 8 expeditions victoriously to unlock"
     },
     "description": "A spinosaurid with an enormous thumb claw up to 31 cm long. Specialized for hunting fish and ambushing prey near water.",
     "scientificFacts": [
@@ -1183,7 +1183,7 @@
     "unlockCondition": {
       "type": "discoveries",
       "value": 20,
-      "description": "Discover 20 educational facts"
+      "description": "Discover 20 distinct enemy codex ids to unlock"
     },
     "description": "One of the smallest known dinosaurs, about the size of a chicken. Controls a swarm of tiny predators for overwhelming numbers tactics.",
     "scientificFacts": [

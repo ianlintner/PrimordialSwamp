@@ -177,6 +177,64 @@ async function finishCombat(page: Page): Promise<void> {
   }
 }
 
+test('resume: committed boss visit awards exactly one victory after Continue', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+
+  await startSeededRun(page);
+  const seeded = await savedRun(page);
+  expect(seeded?.currentRun).toBeTruthy();
+
+  // Local fixture: mark every column committed, including the boss, without
+  // playing the fight. The save is a real game save with one committed boss
+  // visit; only the run's progress is rewritten to the finished-map shape.
+  await page.evaluate(() => {
+    const key = 'primordial_swamp_save_v1';
+    const save = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (!save?.currentRun) throw new Error('no saved run to fixture');
+    save.currentRun.mapNodes = Array.from({ length: 5 }, (_, column) => [
+      {
+        id: `${column}-0`, type: column === 4 ? 'boss' : 'combat',
+        visited: true, available: false, connections: column < 4 ? [`${column + 1}-0`] : []
+      }
+    ]);
+    save.currentRun.nodesVisited = ['0-0', '1-0', '2-0', '3-0', '4-0'];
+    save.currentRun.depth = 5;
+    save.currentRun.currentNodeId = '4-0';
+    save.metaProgress.statistics.deepestDepth = 5;
+    localStorage.setItem(key, JSON.stringify(save));
+  });
+
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await clickWhere(page, 'CONTINUE RUN', (candidate) =>
+    candidate.scene === 'MenuScene' && candidate.label === 'CONTINUE RUN'
+  );
+  await waitForScene(page, 'VictoryScene', 20_000);
+  await page.waitForTimeout(900);
+
+  const after = await page.evaluate(() => {
+    const raw = localStorage.getItem('primordial_swamp_save_v1');
+    const save = raw ? JSON.parse(raw) : null;
+    return {
+      victories: save?.metaProgress?.victories,
+      unlocked: save?.metaProgress?.unlockedDinosaurs ?? [],
+      run: save?.currentRun
+    };
+  });
+  expect(after.victories).toBe(1);
+  expect(after.run).toBeNull();
+  expect(after.unlocked).toContain('spinosaurus');
+  expect(after.unlocked).toContain('tyrannosaurus');
+  expect(after.unlocked).not.toContain('therizinosaurus');
+
+  const unexpectedErrors = pageErrors.filter(
+    (error) => !error.includes('Unable to decode audio data')
+  );
+  expect(unexpectedErrors, `page errors: ${unexpectedErrors.join(' | ')}`).toEqual([]);
+});
+
 test('resume: reload shows CONTINUE RUN and the saved map, depth and HP', async ({ page }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));

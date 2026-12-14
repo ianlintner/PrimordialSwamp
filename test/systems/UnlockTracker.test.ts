@@ -75,12 +75,13 @@ describe('UnlockTracker', () => {
       expect(tracker.checkCondition({ type: 'depth', value: 6 }, metaProgress)).toBe(false);
     });
 
-    it('should check wins condition correctly', () => {
+    it('should check wins condition correctly against victories, never combats', () => {
       const metaProgress = createTestMetaProgress({
+        victories: 10,
         statistics: {
           totalPlayTime: 0,
           totalEncounters: 0,
-          totalCombats: 10,
+          totalCombats: 0,
           deepestDepth: 0,
           mostFossilsInRun: 0,
           fastestVictory: 0,
@@ -92,15 +93,38 @@ describe('UnlockTracker', () => {
 
       expect(tracker.checkCondition({ type: 'wins', value: 10 }, metaProgress)).toBe(true);
       expect(tracker.checkCondition({ type: 'wins', value: 15 }, metaProgress)).toBe(false);
+
+      const combatOnly = createTestMetaProgress({
+        statistics: {
+          totalPlayTime: 0,
+          totalEncounters: 0,
+          totalCombats: 100,
+          deepestDepth: 0,
+          mostFossilsInRun: 0,
+          fastestVictory: 0,
+          longestRun: 0,
+          encountersByType: {},
+          deathsByEnemy: {},
+        },
+      });
+      expect(tracker.checkCondition({ type: 'wins', value: 5 }, combatOnly)).toBe(false);
+      expect(tracker.getUnlockProgress('carnotaurus', combatOnly).current).toBe(0);
+      expect(tracker.getUnlockProgress('carnotaurus', metaProgress).current).toBe(10);
     });
 
-    it('should check discoveries condition correctly', () => {
+    it('should check discoveries condition correctly against unique enemy ids', () => {
       const metaProgress = createTestMetaProgress({
-        codexEntries: ['entry1', 'entry2', 'entry3'],
+        codexEntries: ['velociraptor', 'oviraptor', 'dilophosaurus'],
       });
 
       expect(tracker.checkCondition({ type: 'discoveries', value: 3 }, metaProgress)).toBe(true);
       expect(tracker.checkCondition({ type: 'discoveries', value: 5 }, metaProgress)).toBe(false);
+
+      const duplicates = createTestMetaProgress({
+        codexEntries: ['velociraptor', 'velociraptor', 'not_an_enemy'],
+      });
+      expect(tracker.checkCondition({ type: 'discoveries', value: 2 }, duplicates)).toBe(false);
+      expect(tracker.getUnlockProgress('parasaurolophus', duplicates).current).toBe(1);
     });
 
     it('should check fossil_count condition correctly', () => {

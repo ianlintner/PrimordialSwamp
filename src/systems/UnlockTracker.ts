@@ -9,6 +9,18 @@ import {
 } from '../types/Meta.types';
 import dinosaursData from '../data/dinosaurs.json';
 import traitsData from '../data/traits.json';
+import enemiesData from '../data/enemies.json';
+
+/** Only real codex ids from the shipped enemy catalog count as discoveries. */
+const ENEMY_IDS = new Set<string>((enemiesData as { id: string }[]).map((enemy) => enemy.id));
+
+export function countValidCodexEntries(codexEntries: string[]): number {
+  const unique = new Set<string>();
+  for (const id of codexEntries) {
+    if (ENEMY_IDS.has(id)) unique.add(id);
+  }
+  return unique.size;
+}
 
 /**
  * Trait data interface for JSON parsing
@@ -90,11 +102,13 @@ export class UnlockTracker {
 
       case UnlockType.WINS:
       case 'wins':
-        return stats.totalCombats >= (condition.value as number);
+        // Expeditions won, not fights fought: totalCombats/combatsWon are
+        // deliberately ignored here (and in getUnlockProgress below).
+        return (metaProgress.victories ?? 0) >= (condition.value as number);
 
       case UnlockType.DISCOVERIES:
       case 'discoveries':
-        return metaProgress.codexEntries.length >= (condition.value as number);
+        return countValidCodexEntries(metaProgress.codexEntries ?? []) >= (condition.value as number);
 
       case UnlockType.ACHIEVEMENT:
       case 'achievement':
@@ -232,11 +246,11 @@ export class UnlockTracker {
         break;
       case UnlockType.WINS:
       case 'wins':
-        current = metaProgress.statistics.totalCombats;
+        current = metaProgress.victories ?? 0;
         break;
       case UnlockType.DISCOVERIES:
       case 'discoveries':
-        current = metaProgress.codexEntries.length;
+        current = countValidCodexEntries(metaProgress.codexEntries ?? []);
         break;
       case UnlockType.FOSSIL_COUNT:
       case 'fossil_count':

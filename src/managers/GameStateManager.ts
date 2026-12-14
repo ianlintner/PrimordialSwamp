@@ -1,10 +1,17 @@
-import { GameState, MetaProgressState, SettingsState, GameStatistics } from '../types/GameState.types';
+import { GameState, MetaProgressState, SettingsState } from '../types/GameState.types';
 import { CurrentRunState, BiomeType } from '../types/Encounter.types';
 import { DinosaurType } from '../types/Dinosaur.types';
+import { UnlockType, UnlockCondition } from '../types/Meta.types';
 import { normalizeBiome, DEFAULT_BIOME } from '../systems/Biomes';
+import { SUPPORTED_SPECIES } from '../systems/Species';
+import { getUnlockTracker } from '../systems/UnlockTracker';
 import dinosaursData from '../data/dinosaurs.json';
 
 const STORAGE_KEY = 'primordial_swamp_save_v1';
+
+function freshDefaults<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
 
 const DEFAULT_META_PROGRESS: MetaProgressState = {
   fossilFragments: 0,
@@ -61,6 +68,8 @@ const DEFAULT_SETTINGS: SettingsState = {
 export class GameStateManager {
   private static instance: GameStateManager;
   private state: GameState;
+  /** Session-only feedback queue; never persisted, never replayed on load. */
+  private newSpecies: DinosaurType[] = [];
 
   private constructor() {
     this.state = this.loadState();
@@ -73,15 +82,78 @@ export class GameStateManager {
     return GameStateManager.instance;
   }
 
+  /** Drain the species awarded since the last call (one-shot feedback). */
+  public consumeNewSpecies(): DinosaurType[] {
+    return this.newSpecies.splice(0);
+  }
+
+  /**
+   * Award every supported species whose real-progress condition now holds.
+   * Uses the dinosaur conditions in dinosaurs.json through UnlockTracker only;
+   * achievements, traits and the tracker's pending list stay untouched.
+   */
+  private reconcileSpecies(notify: boolean): boolean {
+    const meta = this.state.metaProgress;
+    const tracker = getUnlockTracker();
+    let changed = false;
+    for (const id of SUPPORTED_SPECIES) {
+      if (meta.unlockedDinosaurs.includes(id)) continue;
+      const condition = (dinosaursData as { id: string; unlockCondition?: UnlockCondition }[])
+        .find((dino) => dino.id === id)?.unlockCondition;
+      if (!condition || !tracker.checkCondition(condition, meta)) continue;
+      if (this.unlockDinosaur(id, false)) {
+        changed = true;
+        if (notify && !this.isStarter(id)) this.newSpecies.push(id);
+      }
+    }
+    return changed;
+  }
+
+  private isStarter(id: DinosaurType): boolean {
+    const condition = (dinosaursData as { id: string; unlockCondition?: { type?: string } }[])
+      .find((dino) => dino.id === id)?.unlockCondition;
+    return condition?.type === 'always' || condition?.type === UnlockType.ALWAYS;
+  }
+
   private loadState(): GameState {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        const state: GameState = JSON.parse(saved);
+        const parsed = JSON.parse(saved) as Partial<GameState>;
+        // Deep-clone defaults so nested merges can never mutate the templates.
+        const defaults = freshDefaults(DEFAULT_META_PROGRESS);
+        const savedMeta = parsed.metaProgress ?? ({} as Partial<MetaProgressState>);
+        const meta: MetaProgressState = {
+          ...defaults,
+          ...savedMeta,
+          victories: savedMeta.victories ?? 0,
+          statistics: { ...defaults.statistics, ...(savedMeta.statistics ?? {}) },
+          codexEntries: Array.isArray(savedMeta.codexEntries)
+            ? [...savedMeta.codexEntries] : [],
+          unlockedTraits: Array.isArray(savedMeta.unlockedTraits)
+            ? [...savedMeta.unlockedTraits] : defaults.unlockedTraits,
+          achievements: Array.isArray(savedMeta.achievements)
+            ? [...savedMeta.achievements] : defaults.achievements,
+          unlockedDinosaurs: Array.isArray(savedMeta.unlockedDinosaurs)
+            ? [...savedMeta.unlockedDinosaurs] : []
+        };
+        // Starters are always available, even on saves written before them.
+        // Unsupported ids (e.g. therizinosaurus) stay out of playable results.
+        meta.unlockedDinosaurs = SUPPORTED_SPECIES
+          .filter((id) => this.isStarter(id) || meta.unlockedDinosaurs.includes(id))
+          .map((id) => id as DinosaurType);
+        const state: GameState = {
+          currentRun: parsed.currentRun ?? null,
+          metaProgress: meta,
+          settings: { ...freshDefaults(DEFAULT_SETTINGS), ...(parsed.settings ?? {}) }
+        };
         if (state.currentRun) {
           state.currentRun.biome = normalizeBiome(state.currentRun.biome);
         }
-        return state;
+        this.state = state;
+        // Reconcile committed progress on load, silently and at most once.
+        if (this.reconcileSpecies(false)) this.saveState();
+        return this.state;
       }
     } catch (e) {
       console.error('Failed to load save data', e);
@@ -89,8 +161,8 @@ export class GameStateManager {
 
     return {
       currentRun: null,
-      metaProgress: { ...DEFAULT_META_PROGRESS },
-      settings: { ...DEFAULT_SETTINGS }
+      metaProgress: freshDefaults(DEFAULT_META_PROGRESS),
+      settings: freshDefaults(DEFAULT_SETTINGS)
     };
   }
 
@@ -139,7 +211,7 @@ export class GameStateManager {
 
     // Update meta progress
     this.state.metaProgress.fossilFragments += this.state.currentRun.fossilsCollected;
-    
+
     if (victory) {
       this.state.metaProgress.victories++;
       if (this.state.currentRun.fossilsCollected > this.state.metaProgress.statistics.mostFossilsInRun) {
@@ -149,8 +221,10 @@ export class GameStateManager {
       this.state.metaProgress.totalDeaths++;
     }
 
-    // Clear current run
+    // Clear current run, then award from the committed progress. One coherent
+    // snapshot covers banking, victory/death and any new species.
     this.state.currentRun = null;
+    this.reconcileSpecies(true);
     this.saveState();
   }
 
@@ -261,16 +335,19 @@ export class GameStateManager {
 
   // --- Meta Progress ---
 
-  public unlockDinosaur(dinosaur: DinosaurType): void {
-    if (!this.state.metaProgress.unlockedDinosaurs.includes(dinosaur)) {
-      this.state.metaProgress.unlockedDinosaurs.push(dinosaur);
-      this.saveState();
-    }
+  /** Returns true only when the id was newly inserted. */
+  public unlockDinosaur(dinosaur: DinosaurType, persist = true): boolean {
+    if (this.state.metaProgress.unlockedDinosaurs.includes(dinosaur)) return false;
+    this.state.metaProgress.unlockedDinosaurs.push(dinosaur);
+    if (persist) this.saveState();
+    return true;
   }
 
   public unlockCodexEntry(entryId: string): void {
-    if (!this.state.metaProgress.codexEntries.includes(entryId)) {
-      this.state.metaProgress.codexEntries.push(entryId);
+    const codex = this.state.metaProgress.codexEntries;
+    if (!codex.includes(entryId)) {
+      codex.push(entryId);
+      this.reconcileSpecies(true);
       this.saveState();
     }
   }
@@ -293,28 +370,41 @@ export class GameStateManager {
   }
 
   public visitNode(nodeId: string): void {
+    if (!this.state.currentRun) return;
+    this.applyVisit(nodeId);
+    this.saveState();
+  }
+
+  /** Depth and visit mutation only; the caller decides when to persist. */
+  private applyVisit(nodeId: string): void {
     const run = this.state.currentRun;
     if (!run) return;
 
     // Node ids are "<column>-<row>"; the column is the one-based depth shown
-    // on the HUD, on Game Over and in the victory summary.
+    // on the HUD, on Game Over and in the victory summary. Combat entry never
+    // calls visitNode: only a committed visit advances permanent depth.
     const column = Number.parseInt(nodeId.split('-')[0], 10);
     if (Number.isInteger(column) && column >= 0) {
-      run.depth = Math.max(run.depth, column + 1);
+      const depth = column + 1;
+      run.depth = Math.max(run.depth, depth);
+      this.state.metaProgress.statistics.deepestDepth = Math.max(
+        this.state.metaProgress.statistics.deepestDepth ?? 0,
+        run.depth
+      );
     }
 
     if (!run.nodesVisited.includes(nodeId)) {
       run.nodesVisited.push(nodeId);
     }
     run.currentNodeId = nodeId;
-    this.saveState();
+    this.reconcileSpecies(true);
   }
 
   private commitNode(nodeId: string): void {
     const run = this.state.currentRun;
     if (!run) return;
 
-    this.visitNode(nodeId);
+    this.applyVisit(nodeId);
 
     const nodes = this.getMapNodes();
     for (const column of nodes) {
@@ -331,8 +421,7 @@ export class GameStateManager {
       }
       break;
     }
-
-    this.saveState();
+    // No save here: public callers persist once after all mutations.
   }
 
   /**
