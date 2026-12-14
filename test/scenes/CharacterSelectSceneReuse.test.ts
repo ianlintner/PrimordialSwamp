@@ -12,8 +12,17 @@ vi.mock('../../src/audio/Sfx', () => ({
   Sfx: { getInstance: () => ({ play }) }
 }));
 const startNewRun = vi.fn();
+let savedUnlocked: string[] = [];
+let trackerQueue: string[] = [];
+const consumeNewSpecies = vi.fn(() => trackerQueue.splice(0));
 vi.mock('../../src/managers/GameStateManager', () => ({
-  GameStateManager: { getInstance: () => ({ startNewRun }) }
+  GameStateManager: {
+    getInstance: () => ({
+      startNewRun,
+      consumeNewSpecies,
+      getMetaProgress: () => ({ unlockedDinosaurs: [...savedUnlocked] })
+    })
+  }
 }));
 vi.mock('../../src/utils/Constants', () => ({
   SCENE_KEYS: { CHARACTER_SELECT: 'CharacterSelectScene', MENU: 'MenuScene', MAP: 'MapScene' },
@@ -34,19 +43,28 @@ function stubObject(): any {
   const obj: any = {};
   const methods = [
     'setData', 'getData', 'setStrokeStyle', 'setFillStyle', 'setAlpha', 'setOrigin',
-    'setInteractive', 'setName', 'setSize', 'setVisible', 'setScale',
-    'setText', 'setColor',
+    'setInteractive', 'setName', 'setSize', 'setVisible', 'setScale', 'destroy',
+    'setText', 'setColor', 'setWordWrapWidth', 'setFontSize', 'setY', 'setStroke',
     'fillStyle', 'fillRect', 'lineStyle', 'lineBetween', 'add'
   ];
   for (const method of methods) obj[method] = vi.fn(() => obj);
   obj.on = vi.fn();
+  obj.removeAllListeners = vi.fn();
   obj.getAt = vi.fn(() => obj);
   obj.toJSON = () => ({});
   return obj;
 }
 
 import dinosaursData from '../../src/data/dinosaurs.json';
-const available = (dinosaursData as any[]).filter((d) => d.unlockCondition?.type === 'always');
+const starters = (dinosaursData as any[]).filter((d) => d.unlockCondition?.type === 'always');
+const eligibleIds = (dinosaursData as any[])
+  .filter((d) => ['always', 'depth', 'wins', 'discoveries', 'fossil_count'].includes(d.unlockCondition?.type ?? ''))
+  .map((d) => d.id);
+
+function withMeta(unlocked: string[], queue: string[] = []): void {
+  savedUnlocked = unlocked;
+  trackerQueue = [...queue];
+}
 
 function makeScene(): any {
   const scene: any = new CharacterSelectScene();
@@ -59,9 +77,12 @@ function makeScene(): any {
     get fadeEffect() { return { get isRunning() { return fadeRunning; } }; }
   } };
   scene.input = { keyboard: { on: vi.fn() } };
-  scene.tweens = { add: vi.fn() };
-  scene.children = { getByName: vi.fn(() => null), list: [], add: vi.fn() };
-  const cards = new Map<string, any>();
+  const killed: any[] = [];
+  scene.tweens = { add: vi.fn((config: any) => ({ stop: vi.fn(), remove: vi.fn(), targets: config?.targets })), killTweensOf: vi.fn((t: any) => killed.push(t)) };
+  scene.killedTweens = killed;
+  scene.children = { getByName: vi.fn(() => null), list: [], add: vi.fn(), remove: vi.fn() };
+  scene.time = { delayedCall: vi.fn(() => ({ remove: vi.fn() })) };
+  scene.delayedCalls = () => scene.time.delayedCall.mock.calls;
   const creationOrder: string[] = [];
   scene.creationOrder = creationOrder;
   scene.add = {
@@ -73,13 +94,8 @@ function makeScene(): any {
     },
     ellipse: () => stubObject(),
     text: () => stubObject(),
-    container: () => {
-      const container = stubObject();
-      // create() stores each species card in dinosaurCards via container objects;
-      // selectDinosaur() reads getAt(1), which our stub already provides.
-      void cards;
-      return container;
-    }
+    container: () => stubObject(),
+    existing: vi.fn()
   };
   scene.scene = { isActive: () => true, start: vi.fn() };
   scene.finishFade = () => {
@@ -101,9 +117,10 @@ function startAction(scene: any): any {
 
 describe('CharacterSelectScene reused-instance safety', () => {
   it('resets the previous selection when create() runs again so Start is disabled', () => {
+    withMeta(starters.map((d) => d.id));
     const scene = makeScene();
     scene.create();
-    pickSpecies(scene, available[0].id);
+    pickSpecies(scene, starters[0].id);
     expect(startAction(scene).enabled).toBe(true);
 
     // Phaser reuses the instance when the player returns from a run or menu.
@@ -115,9 +132,10 @@ describe('CharacterSelectScene reused-instance safety', () => {
   });
 
   it('refuses Start while a fade is already running and locks selection once starting', () => {
+    withMeta(starters.map((d) => d.id));
     const scene = makeScene();
     scene.create();
-    pickSpecies(scene, available[0].id);
+    pickSpecies(scene, starters[0].id);
     // Mimic Back's fade being in progress (backToMenu already guards this).
     scene.cameras.main.fadeOut(300);
     startAction(scene).activate();
@@ -126,48 +144,51 @@ describe('CharacterSelectScene reused-instance safety', () => {
     scene.finishFade();
     // A fresh scene entry, then start and attempt to change species mid-fade.
     scene.create();
-    pickSpecies(scene, available[0].id);
+    pickSpecies(scene, starters[0].id);
     startAction(scene).activate();
     const saved = scene.getPortraitBinding()().selectedAction;
-    if (available.length > 1) pickSpecies(scene, available[1].id);
+    pickSpecies(scene, starters[1].id);
     expect(scene.getPortraitBinding()().selectedAction, 'species locked while starting').toBe(saved);
     scene.finishFade();
-    expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: available[0].id });
+    expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: starters[0].id });
   });
 
   it('creates starter cards before any new interactive control and keeps Coastal preselected', () => {
+    withMeta(starters.map((d) => d.id));
     const scene = makeScene();
     scene.create();
     // Every species card is interactive before the biome toggle, Back and Start.
     const cardCount = scene.creationOrder.filter((entry: string) => entry === 'interactive:rectangle').length;
-    expect(cardCount, 'cards precede toggle/back/start').toBeGreaterThanOrEqual(available.length);
+    expect(cardCount, 'cards precede toggle/back/start').toBeGreaterThanOrEqual(starters.length);
     const binding = scene.getPortraitBinding()();
     const ids = binding.actions.map((a: any) => a.id);
-    expect(ids.slice(0, available.length)).toEqual(available.map((d) => `species_${d.id}`));
-    expect(ids.indexOf('biome_toggle')).toBe(available.length);
+    expect(ids.slice(0, starters.length)).toEqual(starters.map((d) => `species_${d.id}`));
+    expect(ids.indexOf('page_prev')).toBe(starters.length);
+    expect(ids.indexOf('biome_toggle')).toBe(starters.length + 1);
     expect(binding.decision).toContain('Coastal Wetlands');
     expect(binding.actions.find((a: any) => a.id === 'biome_toggle')!.label).toBe('WETLANDS ↔');
   });
 
   it('starts once with the selected dinosaur, seed and live biome, leaving the scene payload unchanged', () => {
     startNewRun.mockClear();
+    withMeta(starters.map((d) => d.id));
     const scene = makeScene();
     scene.create();
-    pickSpecies(scene, available[0].id);
-    const binding = scene.getPortraitBinding()();
-    binding.actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    pickSpecies(scene, starters[0].id);
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
     expect(scene.getPortraitBinding()().decision).toContain('Fern Prairies');
     startAction(scene).activate();
     expect(startNewRun).toHaveBeenCalledTimes(1);
-    expect(startNewRun.mock.calls[0][0]).toBe(available[0].id);
+    expect(startNewRun.mock.calls[0][0]).toBe(starters[0].id);
     expect(typeof startNewRun.mock.calls[0][1]).toBe('string');
     expect(startNewRun.mock.calls[0][2]).toBe('fern_prairies');
     scene.finishFade();
     expect(scene.scene.start).toHaveBeenCalledTimes(1);
-    expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: available[0].id });
+    expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: starters[0].id });
   });
 
   it('resets Coastal on every new selection entry and guards the toggle while starting or fading', () => {
+    withMeta(starters.map((d) => d.id));
     const scene = makeScene();
     scene.create();
     scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
@@ -176,10 +197,126 @@ describe('CharacterSelectScene reused-instance safety', () => {
     expect(scene.getPortraitBinding()().decision).toContain('Coastal Wetlands');
 
     // A fade in flight must freeze the choice as well as Start.
-    pickSpecies(scene, available[0].id);
+    pickSpecies(scene, starters[0].id);
     scene.cameras.main.fadeOut(300);
     scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
     expect(scene.getPortraitBinding()().decision).toContain('Coastal Wetlands');
     scene.finishFade();
+  });
+
+  it('pages five non-wrapping groups of 3/3/3/3/1 with disabled end arrows and a centered last card', () => {
+    withMeta(starters.map((d) => d.id));
+    const scene = makeScene();
+    scene.create();
+    const pageOf = () => scene.getPortraitBinding()().decision.match(/Page (\d)\/5/)?.[1];
+    expect(pageOf()).toBe('1');
+    const first = scene.getPortraitBinding()().actions.filter((a: any) => a.id.startsWith('species_')).map((a: any) => a.id);
+    expect(first).toHaveLength(3);
+    expect(first).toEqual(starters.map((d) => `species_${d.id}`));
+    const idsOnPage = () => scene.getPortraitBinding()().actions.filter((a: any) => a.id.startsWith('species_')).map((a: any) => a.id);
+    expect(scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_prev')!.enabled).toBe(false);
+    for (let n = 2; n <= 5; n++) {
+      scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+      expect(pageOf()).toBe(String(n));
+      expect(idsOnPage().length).toBe(n === 5 ? 1 : 3);
+      expect(scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_prev')!.enabled).toBe(true);
+    }
+    expect(scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.enabled).toBe(false);
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    expect(pageOf(), 'next is non-wrapping').toBe('5');
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_prev')!.activate();
+    expect(pageOf()).toBe('4');
+  });
+
+  it('shows all 13 species with truthful requirements; only supported saved unlocks are selectable', () => {
+    withMeta([starters[0].id, 'spinosaurus']);
+    const scene = makeScene();
+    scene.create();
+    const seen: any[] = [];
+    for (let n = 1; n <= 5; n++) {
+      seen.push(...scene.getPortraitBinding()().actions.filter((a: any) => a.id.startsWith('species_')));
+      if (n < 5) scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    }
+    expect(seen.map((a) => a.id)).toEqual(dinosaursData.map((d: any) => `species_${d.id}`));
+    const selectable = seen.filter((a) => a.enabled).map((a) => a.id);
+    expect(selectable).toEqual([...starters.map((d) => `species_${d.id}`), 'species_spinosaurus'].sort());
+    const locked = seen.find((a) => a.id === 'species_tyrannosaurus')!;
+    expect(locked.label).toContain('LOCK');
+    expect(locked.enabled).toBe(false);
+    const deferred = seen.find((a) => a.id === 'species_therizinosaurus')!;
+    expect(deferred.label).toContain('UNAVAILABLE');
+    expect(deferred.enabled).toBe(false);
+    expect(JSON.stringify(seen)).toContain('depth 3');
+    expect(JSON.stringify(seen)).toContain('Bank 100');
+  });
+
+  it('selectable union on a fully earned fixture is the 12 gated ids', () => {
+    withMeta(eligibleIds);
+    const scene = makeScene();
+    scene.create();
+    const selectable: string[] = [];
+    for (let n = 1; n <= 5; n++) {
+      selectable.push(...scene.getPortraitBinding()().actions
+        .filter((a: any) => a.id.startsWith('species_') && a.enabled)
+        .map((a: any) => a.id.replace('species_', '')));
+      if (n < 5) scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    }
+    expect(selectable.sort()).toEqual([...eligibleIds].sort());
+    expect(selectable).toHaveLength(12);
+  });
+
+  it('clears stale selection on paging but keeps the biome; Back exits and the next entry resets Coastal', () => {
+    withMeta(eligibleIds);
+    const scene = makeScene();
+    scene.create();
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    pickSpecies(scene, eligibleIds[0]);
+    expect(startAction(scene).enabled).toBe(true);
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    const binding = scene.getPortraitBinding()();
+    expect(binding.selectedAction).toBeUndefined();
+    expect(startAction(scene).enabled, 'stale selection cleared').toBe(false);
+    expect(binding.decision, 'biome kept while paging').toContain('Fern Prairies');
+    expect(binding.decision).toContain('Page 2/5');
+    // Stale locked handler cannot select even if a caller retained the action.
+    const locked = scene.getPortraitBinding()().actions.find((a: any) => a.id.startsWith('species_') && !a.enabled);
+    if (locked) {
+      locked.activate();
+      expect(scene.getPortraitBinding()().selectedAction).toBeUndefined();
+    }
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'back')!.activate();
+    scene.finishFade();
+    expect(scene.scene.start).toHaveBeenCalledWith('MenuScene');
+    scene.create();
+    expect(scene.getPortraitBinding()().decision).toContain('Coastal Wetlands');
+  });
+
+  it('reads the award queue once on entry, shows the notification on next species selection and expires the banner', () => {
+    withMeta(eligibleIds, ['spinosaurus', 'tyrannosaurus']);
+    const scene = makeScene();
+    scene.create();
+    expect(consumeNewSpecies).toHaveBeenCalledTimes(1);
+    const banner = scene.getPortraitBinding()().content?.find((s: any) => /Unlocked:/.test(s.text));
+    expect(banner?.text).toBe('Unlocked: Spinosaurus, Tyrannosaurus Rex');
+    expect(banner?.heading, 'banner is the first content section').toBeTruthy();
+    expect(scene.getPortraitBinding()().content?.[0]).toStrictEqual(banner);
+    expect(scene.delayedCalls().length, 'four-second expiry scheduled on entry').toBeGreaterThan(0);
+    pickSpecies(scene, eligibleIds[0]);
+    expect(scene.getPortraitBinding()().decision).toContain('Unlocked: Spinosaurus, Tyrannosaurus Rex');
+    // Re-entry consumes nothing and does not repeat the queue.
+    withMeta(eligibleIds, []);
+    scene.create();
+    expect(scene.getPortraitBinding()().decision).not.toContain('Unlocked:');
+  });
+
+  it('rebuilds cards on page change, cancelling prior tweens and handlers', () => {
+    withMeta(eligibleIds);
+    const scene = makeScene();
+    scene.create();
+    const before = scene.tweens.add.mock.calls.length;
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    expect(scene.tweens.killTweensOf, 'prior card tweens cancelled').toHaveBeenCalled();
+    expect(scene.tweens.add.mock.calls.length, 'new cards animated').toBeGreaterThan(before);
+    expect(scene.children.remove, 'old cards removed').toHaveBeenCalled();
   });
 });

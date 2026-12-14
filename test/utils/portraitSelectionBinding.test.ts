@@ -11,7 +11,9 @@ function makeScene() {
     selected: null as string | null,
     biome: BiomeType.COASTAL_WETLANDS,
     transitions: 0,
-    active: true
+    active: true,
+    page: 0,
+    banner: 'Unlocked: Spinosaurus'
   };
   const scene = {
     isActive: () => state.active,
@@ -26,13 +28,20 @@ function makeScene() {
       if (state.transitions > 0) return;
       state.transitions++;
     },
-    back: () => {}
+    back: () => {},
+    currentPage: () => state.page,
+    pageNext: () => { state.page++; },
+    pagePrev: () => { if (state.page > 0) state.page--; },
+    unlockBanner: () => state.banner
   };
   return { scene, state };
 }
 
 const ALPHA = { id: 'a', name: 'Alpha', role: 'hunter', description: 'First', baseStats: { health: 1, attack: 2, defense: 3, speed: 4, stamina: 5 } };
 const BETA = { id: 'b', name: 'Beta', role: 'tank', description: 'Second', baseStats: { health: 6, attack: 7, defense: 8, speed: 9, stamina: 10 } };
+const GAMMA = { id: 'c', name: 'Gamma', role: 'scout', description: 'Third', baseStats: { health: 6, attack: 7, defense: 8, speed: 9, stamina: 10 } };
+const LOCKED = { ...BETA, id: 'locked', name: 'Locked', unlockText: 'Complete 5 expeditions victoriously to unlock' };
+const DEFERRED = { ...BETA, id: 'deferred', name: 'Therizinosaurus', unavailable: true };
 
 describe('species selection portrait binding', () => {
   it('start is disabled until a species is picked, then enabled with live details', () => {
@@ -97,5 +106,58 @@ describe('species selection portrait binding', () => {
     expect(current.selectedAction).toBe('species_b');
     expect(current.actions.filter((a) => a.id === 'biome_toggle')).toHaveLength(1);
     expect(current.actions[2].id).toBe('biome_toggle');
+  });
+
+  it('renders the live page in the decision and wires PREV/NEXT after the toggle', () => {
+    const { scene, state } = makeScene();
+    const binding = speciesSelectionBinding(scene as any, [ALPHA, BETA, GAMMA] as any, () => state.selected, {
+      currentPage: () => ({ page: state.page, total: 3 }),
+      pagePrev: scene.pagePrev,
+      pageNext: scene.pageNext
+    });
+    let current = binding();
+    const ids = current.actions.map((a) => a.id);
+    expect(ids).toEqual(['species_a', 'species_b', 'species_c', 'page_prev', 'biome_toggle', 'page_next', 'back', 'start']);
+    expect(current.decision).toContain('Page 1/3');
+    expect(current.actions.find((a) => a.id === 'page_prev')!.enabled).toBe(false);
+    current.actions.find((a) => a.id === 'page_next')!.activate();
+    current = binding();
+    expect(state.page).toBe(1);
+    expect(current.decision).toContain('Page 2/3');
+    expect(current.actions.find((a) => a.id === 'page_prev')!.enabled).toBe(true);
+    current.actions.find((a) => a.id === 'page_prev')!.activate();
+    expect(binding().decision).toContain('Page 1/3');
+  });
+
+  it('uppercases the first five name letters and marks lock/check in the button label', () => {
+    const { scene, state } = makeScene();
+    const binding = speciesSelectionBinding(scene as any, [ALPHA, LOCKED, DEFERRED] as any, () => state.selected);
+    let current = binding();
+    expect(current.actions[0].label).toBe('ALPHA');
+    expect(current.actions[1].label).toContain('LOCK');
+    expect(current.actions[2].label).toContain('UNAVAILABLE');
+    expect(current.actions.find((a) => a.id === 'species_locked')!.enabled).toBe(false);
+    expect(current.actions.find((a) => a.id === 'species_deferred')!.enabled).toBe(false);
+    // A retained stale handler must be inert: the binding re-checks eligibility.
+    current.actions.find((a) => a.id === 'species_locked')!.activate();
+    expect(state.selected).toBeNull();
+    current.actions[0].activate();
+    current = binding();
+    expect(binding().selectedAction, 'selection marker').toBe('species_a');
+  });
+
+  it('puts the unlock banner first in the portrait content and keeps the full decision', () => {
+    const { scene, state } = makeScene();
+    state.selected = 'a';
+    const binding = speciesSelectionBinding(scene as any, [ALPHA] as any, () => state.selected, {
+      currentPage: () => ({ page: state.page, total: 1 }),
+      pagePrev: scene.pagePrev,
+      pageNext: scene.pageNext,
+      unlockBanner: scene.unlockBanner
+    });
+    const current = binding();
+    expect(current.content?.[0].text).toBe('Unlocked: Spinosaurus');
+    expect(current.content?.[1].heading).toBe('ALPHA');
+    expect(current.content?.map((s) => s.text).join(' ')).toContain('Page 1/1');
   });
 });
