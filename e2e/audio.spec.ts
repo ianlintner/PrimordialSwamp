@@ -26,6 +26,17 @@ async function probe(page: Page): Promise<AudioProbeSnapshot> {
   });
 }
 
+async function selectDinosaurAndStart(page: Page): Promise<void> {
+  await waitForScene(page, 'CharacterSelectScene');
+  // The biome toggle is already clickable while the dinosaur cards fade in.
+  await waitAndClickWhere(page, 'a dinosaur card', (c) =>
+    c.scene === 'CharacterSelectScene' && c.name.startsWith('panel:card-')
+  );
+  await waitAndClickWhere(page, 'START RUN', (c) =>
+    c.scene === 'CharacterSelectScene' && c.label === 'START RUN'
+  );
+}
+
 /** Real canvas clicks are the gestures the audio layer needs to unlock. */
 async function playToCombat(page: Page): Promise<void> {
   await page.goto(`/?seed=${SEED}`);
@@ -35,15 +46,7 @@ async function playToCombat(page: Page): Promise<void> {
   await clickWhere(page, 'START NEW RUN', (c) =>
     c.scene === 'MenuScene' && c.label.includes('START NEW RUN')
   );
-  await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(900);
-
-  await clickWhere(page, 'a dinosaur card', (c) =>
-    c.scene === 'CharacterSelectScene' && !['BACK', 'START RUN'].includes(c.label)
-  );
-  await clickWhere(page, 'START RUN', (c) =>
-    c.scene === 'CharacterSelectScene' && c.label === 'START RUN'
-  );
+  await selectDinosaurAndStart(page);
   await dismissHowTo(page);
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(700);
@@ -211,15 +214,7 @@ test.describe('sfx probe', () => {
     await waitAndClickWhere(page, 'START NEW RUN', (c) =>
       c.scene === 'MenuScene' && c.label.includes('START NEW RUN')
     );
-    await waitForScene(page, 'CharacterSelectScene');
-    // Dinosaur cards fade in over 600-800 ms; wait for one to be reported as
-    // clickable instead of racing the tween (the CI flake in this test).
-    await waitAndClickWhere(page, 'a dinosaur card', (c) =>
-      c.scene === 'CharacterSelectScene' && !['BACK', 'START RUN'].includes(c.label)
-    );
-    await waitAndClickWhere(page, 'START RUN', (c) =>
-      c.scene === 'CharacterSelectScene' && c.label === 'START RUN'
-    );
+    await selectDinosaurAndStart(page);
     await dismissHowTo(page);
     await waitForScene(page, 'MapScene');
 
