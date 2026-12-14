@@ -8,12 +8,14 @@ import { Sfx } from '../audio/Sfx';
 import { refreshPortraitBinding } from '../ui/portraitShell';
 import { speciesSelectionBinding } from '../utils/portraitSelectionBinding';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import { biomeName, SHIPPED_BIOMES } from '../systems/Biomes';
 
 /** Inner padding between a dinosaur card's edge and its content. */
 const CARD_PADDING = 16;
 
 export class CharacterSelectScene extends Phaser.Scene {
   private selectedDinosaur: DinosaurType | null = null;
+  private selectedBiome: typeof SHIPPED_BIOMES[number] = SHIPPED_BIOMES[0];
   private dinosaurCards: Map<DinosaurType, Phaser.GameObjects.Container> = new Map();
   private starting = false;
   private availableDinosaurs = dinosaursData.filter(dino =>
@@ -35,12 +37,34 @@ export class CharacterSelectScene extends Phaser.Scene {
       {
         isActive: () => this.scene.isActive(),
         selectDinosaur: (id) => this.selectDinosaur(id as DinosaurType),
+        selectedBiome: () => this.selectedBiome,
+        toggleBiome: () => this.toggleBiome(),
         startRun: () => this.startRun(),
         back: () => this.backToMenu()
       },
       this.availableDinosaurs as any,
       () => this.selectedDinosaur
     );
+  }
+
+  /** Alternate the two named expedition choices without clearing the species. */
+  toggleBiome(): void {
+    if (this.starting) return;
+    if (this.cameras.main.fadeEffect?.isRunning) return;
+    const index = SHIPPED_BIOMES.indexOf(this.selectedBiome);
+    this.selectedBiome = SHIPPED_BIOMES[(index + 1) % SHIPPED_BIOMES.length];
+    this.refreshBiomeToggle();
+    refreshPortraitBinding();
+  }
+
+  private biomeToggleLabel?: Phaser.GameObjects.Text;
+
+  private refreshBiomeToggle(): void {
+    const label = this.biomeToggleLabel;
+    if (label) {
+      label.setText(`BIOME: ${biomeName(this.selectedBiome)} ↔`);
+      label.setColor(biomeName(this.selectedBiome) === 'Coastal Wetlands' ? '#59D9CA' : '#FFC15E');
+    }
   }
 
   private backToMenu(): void {
@@ -60,6 +84,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     // Phaser reuses scene instances. A previous selection must not leak into
     // the rebuilt canvas or the portrait companion panel.
     this.selectedDinosaur = null;
+    this.selectedBiome = SHIPPED_BIOMES[0];
     this.dinosaurCards.clear();
     
     // Atmospheric background
@@ -96,6 +121,10 @@ export class CharacterSelectScene extends Phaser.Scene {
       });
     });
     
+    // The biome toggle is created after every starter card so the first
+    // non-Back/non-Start clickable on entry is always an enabled species.
+    this.createBiomeToggle(WIDTH / 2, 118);
+
     // Back button
     this.createNavButton(100, HEIGHT - 60, 'BACK', 0x888888, () => {
       this.backToMenu();
@@ -114,6 +143,25 @@ export class CharacterSelectScene extends Phaser.Scene {
 
     // Enter starts a run once a dinosaur is selected.
     this.input.keyboard?.on('keydown-ENTER', () => this.startRun());
+  }
+
+  /** Single centered 360x52 canvas toggle, built only after the species cards. */
+  private createBiomeToggle(x: number, y: number): void {
+    const container = this.add.container(x, y).setName('biomeToggle');
+    const bg = this.add.rectangle(0, 0, 360, 52, 0x1a2a28, 1);
+    bg.setName('biomeToggle');
+    bg.setStrokeStyle(2, 0x59d9ca);
+    bg.setInteractive({ useHandCursor: true });
+    const label = this.add.text(0, 0, `BIOME: ${biomeName(this.selectedBiome)} ↔`, {
+      fontSize: '20px',
+      color: '#59D9CA',
+      fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold'
+    }).setOrigin(0.5);
+    label.setName('biomeToggleLabel');
+    this.biomeToggleLabel = label;
+    container.add([bg, label]);
+    bg.on('pointerdown', () => this.toggleBiome());
   }
 
   private createBackground(width: number, height: number): void {
@@ -441,12 +489,13 @@ export class CharacterSelectScene extends Phaser.Scene {
     // Capture the species now: scene.start runs after the fade and must not
     // observe a later change even if selection locking is bypassed.
     const dinosaur = this.selectedDinosaur;
+    const biome = this.selectedBiome;
     Sfx.getInstance().play('uiConfirm');
     
     // Initialize game state
     const seed = new URLSearchParams(window.location.search).get('seed')
       || Math.random().toString(36).substring(7);
-    GameStateManager.getInstance().startNewRun(dinosaur, seed);
+    GameStateManager.getInstance().startNewRun(dinosaur, seed, biome);
 
     this.cameras.main.fadeOut(300);
     this.cameras.main.once('camerafadeoutcomplete', () => {

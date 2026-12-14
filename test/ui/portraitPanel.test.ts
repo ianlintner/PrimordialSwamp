@@ -114,6 +114,22 @@ describe('PortraitPanel', () => {
     expect(onAttack, 'a gesture begun in the locked phase cannot commit later').not.toHaveBeenCalled();
   });
 
+  it('applies and clears the accent supplied by the scene binding on each render', () => {
+    const { panel, host } = mount();
+    panel.setPortrait(true);
+    panel.bind(binding({ scene: 'MapScene', title: 'EXPEDITION MAP', accent: '#59D9CA' }));
+    const title = host.querySelector('[data-role="title"]') as HTMLElement;
+    expect(title.style.color).toBe('rgb(89, 217, 202)');
+    expect(title.textContent).toBe('EXPEDITION MAP');
+
+    panel.bind(binding({ scene: 'MapScene', title: 'EXPEDITION MAP', accent: '#FFC15E' }));
+    expect((host.querySelector('[data-role="title"]') as HTMLElement).style.color).toBe('rgb(255, 193, 94)');
+
+    // A scene change with no accent clears the title color immediately.
+    panel.bind(binding({ scene: 'MenuScene' }));
+    expect((host.querySelector('[data-role="title"]') as HTMLElement).style.color).toBe('');
+  });
+
   it('does not duplicate game state: it only renders what the active scene supplied', () => {
     const { panel, host } = mount();
     panel.setPortrait(true);

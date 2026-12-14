@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG, hexToColorString } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
-import { NodeType } from '../types/Encounter.types';
+import { NodeType, BiomeType } from '../types/Encounter.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { buildVictorySummary, isRunComplete } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
@@ -14,6 +14,7 @@ import { fadeInScene, fadeToScene } from '../utils/transition';
 import { generateMapLayout, getNodeData, SerializableMapNode } from '../utils/mapLayout';
 import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
 import { portraitMapBinding } from '../utils/portraitMapBinding';
+import { biomeName, normalizeBiome } from '../systems/Biomes';
 
 // The right sidebar is three fixed bands inside y=16..704. Keeping the bands
 // fixed (rather than growing with the trait list) is what stops a long run
@@ -62,13 +63,19 @@ export class MapScene extends Phaser.Scene {
     super({ key: SCENE_KEYS.MAP });
   }
 
+  /** The live run is the single biome source, including after resume. */
+  private liveBiomeName(): string {
+    const run = GameStateManager.getInstance().getCurrentRun();
+    return biomeName(normalizeBiome(run?.biome));
+  }
+
   /** Portrait panel reads the live map state and routes through selectNode. */
   getPortraitBinding(): () => PortraitSceneBinding {
     return portraitMapBinding(
       () => ({
         sceneActive: this.scene.isActive() && !this.transitioning,
         depth: this.currentColumn + 1,
-        biome: 'Swamp',
+        biome: this.liveBiomeName(),
         health: this.playerHealth,
         maxHealth: this.playerMaxHealth,
         stamina: this.playerStamina,
@@ -85,7 +92,10 @@ export class MapScene extends Phaser.Scene {
         const node = this.nodes.flat().find((candidate) => candidate.id === id);
         if (node?.available && !node.visited) this.selectNode(node);
       },
-      () => this.leaveMap(SCENE_KEYS.MENU)
+      () => this.leaveMap(SCENE_KEYS.MENU),
+      normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome) === BiomeType.FERN_PRAIRIES
+        ? '#FFC15E'
+        : '#59D9CA'
     );
   }
 
@@ -133,13 +143,16 @@ export class MapScene extends Phaser.Scene {
       .setName('mapBackground')
       .setDepth(0);
     
-    // Header
-    this.add.text(WIDTH / 2, 40, 'PRIMORDIAL SWAMP - EXPEDITION', {
+    // Header: the full live biome name replaces the old "PRIMORDIAL SWAMP"
+    // copy. Only this header's foreground changes with the chosen biome.
+    const coastal = normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome)
+      !== BiomeType.FERN_PRAIRIES;
+    this.add.text(WIDTH / 2, 40, `EXPEDITION · ${this.liveBiomeName()}`, {
       fontSize: '36px',
-      color: '#4a9d5f',
+      color: coastal ? '#59D9CA' : '#FFC15E',
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setName('mapHeaderText');
     
     // Stats panel
     this.createStatsPanel();
@@ -679,7 +692,7 @@ export class MapScene extends Phaser.Scene {
       case NodeType.BOSS:
         return {
           title: 'Boss Encounter',
-          description: 'Defeat to advance to the next biome.',
+          description: 'Defeat the boss to finish this expedition.',
           warning: 'Point of no return'
         };
       default:

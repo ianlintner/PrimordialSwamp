@@ -40,7 +40,8 @@ const NODE_LABELS: Record<string, string> = {
 export function portraitMapBinding(
   readState: () => MapBindingState,
   selectNode: (id: string) => void,
-  back: () => void = () => undefined
+  back: () => void = () => undefined,
+  accent?: string
 ): () => PortraitSceneBinding {
   return () => {
     const state = readState();
@@ -48,6 +49,7 @@ export function portraitMapBinding(
     return {
       scene: 'MapScene',
       title: 'EXPEDITION MAP',
+      accent,
       decision:
         `Depth ${state.depth}/5 · ${state.biome} · HP ${state.health}/${state.maxHealth}` +
         ` · Stamina ${state.stamina}/${state.maxStamina} · ${state.fossils} fossils. ` +
@@ -55,7 +57,7 @@ export function portraitMapBinding(
       content: [{
         heading: 'MAP LEGEND',
         text: 'Combat = fight · Fossil = gather · Event = surprise · ' +
-          'Elite = dangerous · Rest = recover · Boss = biome exit. ' +
+          'Elite = dangerous · Rest = recover · Boss = expedition finale. ' +
           'Tap a route button to travel.'
       }],
       actions: [

@@ -95,8 +95,11 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
 
   const initial = await panelMetrics(page);
   expect(initial.decision.fontSize).toBeGreaterThanOrEqual(16);
+  expect(initial.decision.text).toContain('Coastal Wetlands');
   expect(initial.decision.text.length).toBeGreaterThan(10);
   expect(initial.actions.find((a) => a.id === 'start')?.enabled, 'Start disabled before selection').toBe(false);
+  expect(initial.actions.find((a) => a.id === 'biome_toggle')?.enabled, 'Biome toggle enabled on entry').toBe(true);
+  expect(initial.actions.find((a) => a.id === 'biome_toggle')?.label).toBe('WETLANDS ↔');
   expect(initial.actions.find((a) => a.id === 'back')?.enabled).toBe(true);
   for (const action of initial.actions) {
     expect(action.w, `${action.id} width >= 44`).toBeGreaterThanOrEqual(44);
@@ -104,7 +107,18 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
   }
   const species = initial.actions.filter((a) => a.id.startsWith('species_'));
   expect(species.length).toBeGreaterThan(1);
+  expect(initial.actions[species.length]?.id, 'toggle follows the species').toBe('biome_toggle');
   await capture(page, 'ps-bar-species-before-390x844.png', dir);
+
+  // Toggling by stable id must change the full name in the decision, never
+  // clear the species selection, and be togglable back.
+  await tapPanel(page, 'biome_toggle');
+  await expect.poll(async () => (await panelMetrics(page)).decision.text).toContain('Fern Prairies');
+  const toggled = await panelMetrics(page);
+  expect(toggled.actions.find((a) => a.id === 'biome_toggle')?.label).toBe('PRAIRIE ↔');
+  expect(toggled.decision.fontSize).toBeGreaterThanOrEqual(16);
+  await tapPanel(page, 'biome_toggle');
+  await expect.poll(async () => (await panelMetrics(page)).decision.text).toContain('Coastal Wetlands');
 
   const firstSpecies = species[0];
   await tapPanel(page, firstSpecies.id);
@@ -157,6 +171,34 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
   });
   expect(save?.currentRun?.dinosaur).toBe(firstSpecies.id.replace('species_', ''));
   expect(save?.metaProgress?.totalRuns).toBe(1);
+});
+
+test('portrait biome toggle saves Fern and starts the run with it [phone]', async ({ page }, testInfo: TestInfo) => {
+  const dir = artifactDir(testInfo);
+  mkdirSync(dir, { recursive: true });
+  await freshMenu(page, PORTRAIT);
+  await openSpecies(page);
+  await tapPanel(page, 'biome_toggle');
+  await expect.poll(async () => (await panelMetrics(page)).decision.text).toContain('Fern Prairies');
+  await tapPanel(page, (await panelMetrics(page)).actions.find((a) => a.id.startsWith('species_'))!.id);
+  expect((await panelMetrics(page)).decision.text).toContain('Fern Prairies');
+  await capture(page, 'ps-content-fern-selection-390x844.png', dir);
+  await tapPanel(page, 'start');
+  await waitForScene(page, 'HowToScene');
+  await tapPanel(page, 'continue');
+  await waitForScene(page, 'MapScene');
+  const save = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('primordial_swamp_save_v1') ?? '{}'));
+  expect(save.currentRun.biome, 'saved choice came from the portrait toggle').toBe('fern_prairies');
+  const header = await page.evaluate(() => {
+    const text = (window as any).__psGame.scene.getScene('MapScene')?.children?.getByName('mapHeaderText');
+    return { text: text?.text, color: text?.style?.color };
+  });
+  expect(header.text).toBe('EXPEDITION · Fern Prairies');
+  expect(header.color).toBe('#FFC15E');
+  const decision = (await panelMetrics(page)).decision.text;
+  expect(decision).toContain('Fern Prairies');
+  expect(decision).not.toMatch(/Swamp|next biome|biome exit/i);
 });
 
 test('portrait panel Start starts exactly one run by real touch [phone]', async ({ page }) => {
