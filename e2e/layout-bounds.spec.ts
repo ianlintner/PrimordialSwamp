@@ -625,3 +625,110 @@ test('layout: CombatScene art stays put and opaque under reducedMotion', async (
   expect(samples[samples.length - 1].turn, 'turn still resolves').toBeGreaterThan(1);
   await expectCombatLayoutClean(page);
 });
+/** PS-CONTENT 6/6: stable pages, locked cards and pager bounds on the canvas. */
+async function selectPage(page: Page, target: number): Promise<void> {
+  const current = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    return scene?.getActivePage?.() ?? 0;
+  });
+  for (let n = current; n < target; n++) {
+    await clickWhere(page, 'NEXT', (c) =>
+      c.scene === 'CharacterSelectScene' && c.parentName === 'pageNext' && /NEXT/.test(c.label)
+    );
+    await page.waitForTimeout(350);
+  }
+  for (let n = current; n > target; n--) {
+    await clickWhere(page, 'PREV', (c) =>
+      c.scene === 'CharacterSelectScene' && c.parentName === 'pagePrev' && /PREV/.test(c.label)
+    );
+    await page.waitForTimeout(350);
+  }
+}
+
+test('layout: CharacterSelectScene shows five stable pages with disabled end arrows', async ({ page }) => {
+  await openCharacterSelect(page);
+  const cards = () => (window as any).__psGame.scene.getScene('CharacterSelectScene');
+  for (let n = 0; n < 5; n++) {
+    await selectPage(page, n);
+    const state = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+      const ids: string[] = [];
+      for (const child of scene.children.list as any[]) {
+        if (Array.isArray(child.list)) {
+          for (const inner of child.list) {
+            if (typeof inner.name === 'string' && inner.name.startsWith('panel:card-')) ids.push(inner.name);
+          }
+        }
+      }
+      const prev = scene.children.getByName('pagePrev');
+      const next = scene.children.getByName('pageNext');
+      const label = scene.children.getByName('pageLabel');
+      return {
+        page: scene.getActivePage(),
+        ids,
+        prevEnabled: prev?.getData('enabled'),
+        nextEnabled: next?.getData('enabled'),
+        label: label?.text
+      };
+    });
+    void cards;
+    expect(state.page, 'active page').toBe(n);
+    expect(state.label).toBe(`Page ${n + 1}/5`);
+    expect(state.ids).toHaveLength(n === 4 ? 1 : 3);
+    expect(state.prevEnabled).toBe(n > 0);
+    expect(state.nextEnabled).toBe(n < 4);
+    await expectNoOffenders(page, ['CharacterSelectScene']);
+  }
+  // Final card is centered on the 1280px canvas.
+  const last = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    let card: any = null;
+    for (const child of scene.children.list as any[]) {
+      if (Array.isArray(child.list)) {
+        card = child.list.find((inner: any) => inner.name === 'panel:card-compsognathus') ?? card;
+      }
+    }
+    return card ? { x: card.x + (card.parentContainer?.x ?? 0), y: card.y + (card.parentContainer?.y ?? 0) } : null;
+  });
+  expect(last?.x, 'last card centered').toBeCloseTo(640, 0);
+  await capture(page, 'content-page5-1280x720.png');
+});
+
+test('layout: a wholly locked page has no interactive card and keeps Back/Start reachable', async ({ page }) => {
+  await openCharacterSelect(page);
+  // Page 4 is carnotaurus, parasaurolophus, troodon: all locked from a fresh save.
+  await selectPage(page, 3);
+  const state = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    const interactive: string[] = [];
+    for (const child of scene.children.list as any[]) {
+      if (!Array.isArray(child.list)) continue;
+      const bg = child.list.find((c: any) => c.input?.enabled);
+      const panel = child.list.find((c: any) => typeof c.name === 'string' && c.name.startsWith('panel:card-'));
+      if (bg && panel) interactive.push(panel.name);
+    }
+    return {
+      interactive,
+      back: scene.children.getByName('back'),
+      start: scene.children.getByName('startButton')
+    };
+  });
+  expect(state.interactive, 'locked page exposes no selectable card').toEqual([]);
+  const targets = (await gameSnapshot(page)).clickables.filter((c) => c.scene === 'CharacterSelectScene');
+  expect(targets.some((c) => /BACK/.test(c.label)), 'Back reachable').toBe(true);
+  expect(targets.some((c) => /START RUN/.test(c.label)), 'Start reachable').toBe(true);
+  await expectNoOffenders(page, ['CharacterSelectScene']);
+  await capture(page, 'content-locked-page-1280x720.png');
+});
+
+test('layout: all three starter actions are interactive on page 1', async ({ page }) => {
+  await openCharacterSelect(page);
+  const ids = (await gameSnapshot(page)).clickables
+    .filter((c) => c.scene === 'CharacterSelectScene' && c.name.startsWith('panel:card-'))
+    .map((c) => c.name);
+  expect(ids).toContain('panel:card-deinonychus');
+  expect(ids).toContain('panel:card-ankylosaurus');
+  expect(ids).toContain('panel:card-pteranodon');
+  await expectNoOffenders(page, ['CharacterSelectScene']);
+  await capture(page, 'content-starters-1280x720.png');
+});

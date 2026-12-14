@@ -9,6 +9,7 @@ interface SpeciesLike {
   description: string;
   /** Truthful lock requirement from #5's dinosaurs.json condition. */
   unlockText?: string;
+  unlockCondition?: { type: string; value?: number; description?: string };
   selectable?: boolean;
   /** Deferred species with no real producer (Therizinosaurus). */
   unavailable?: boolean;
@@ -41,9 +42,11 @@ function shortLabel(dino: SpeciesLike): string {
   return name;
 }
 
-function requirementText(dino: SpeciesLike): string {
+function speciesRequirement(dino: SpeciesLike): string {
   if (dino.unavailable) return 'UNAVAILABLE — no in-game unlock is available for this species.';
   if (dino.unlockText) return `LOCKED — ${dino.unlockText}`;
+  const condition = dino.unlockCondition;
+  if (condition?.description) return `LOCKED — ${condition.description}`;
   return '';
 }
 
@@ -75,10 +78,10 @@ export function speciesSelectionBinding(
       ...(dino ? speciesPortraitContent(dino) : []),
       ...(pager ? [{ heading: 'PAGE', text: pageText }] : []),
       ...available
-        .filter((candidate) => candidate.id !== id && requirementText(candidate))
+        .filter((candidate) => candidate.id !== id && speciesRequirement(candidate))
         .map((candidate): { heading: string; text: string } => ({
           heading: candidate.name.toUpperCase(),
-          text: requirementText(candidate)
+          text: speciesRequirement(candidate)
         }))
     ];
     const suffix = banner ? ` ${banner}` : '';

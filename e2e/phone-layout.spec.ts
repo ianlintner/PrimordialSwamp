@@ -125,7 +125,7 @@ async function expectCanvasCentred(page: Page, where: string): Promise<void> {
 }
 
 /** Primary actions only: decorative hit areas (e.g. the how-to backdrop) are not touch targets. */
-const PRIMARY = /START|CODEX|SETTINGS|BACK|ATTACK|DEFEND|ABILITY|FLEE|CONTINUE|REMOVE|TRAIN|STUDY|REST|BIOME|node|^0-|^1-/i;
+const PRIMARY = /START|CODEX|SETTINGS|BACK|ATTACK|DEFEND|ABILITY|FLEE|CONTINUE|REMOVE|TRAIN|STUDY|REST|BIOME|PREV|NEXT|node|^0-|^1-/i;
 
 async function expectPrimaryTouchTargets(page: Page, where: string): Promise<number> {
   const all = await touchTargets(page);
@@ -238,6 +238,19 @@ test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', asyn
   );
   expect(biomeToggle, 'landscape 844x390 exposes the BIOME toggle').toBeDefined();
   expect(Math.min(biomeToggle!.cssWidth, biomeToggle!.cssHeight), 'BIOME toggle >= 44 CSS px').toBeGreaterThanOrEqual(MIN_TOUCH_CSS_PX);
+
+  // Page 2: both pager arrows are enabled and must keep >=44 CSS px hit areas.
+  await clickWhere(page, 'NEXT', (c) =>
+    c.scene === 'CharacterSelectScene' && c.parentName === 'pageNext' && /NEXT/.test(c.label)
+  );
+  await page.waitForTimeout(400);
+  const targets = await touchTargets(page);
+  for (const id of ['pagePrev', 'pageNext']) {
+    const target = targets.find((t) => t.scene === 'CharacterSelectScene' && (t.name === id || t.parentName === id));
+    expect(target, `landscape page 2 exposes ${id}`).toBeDefined();
+    expect(Math.min(target!.cssWidth, target!.cssHeight), `${id} >= 44 CSS px`).toBeGreaterThanOrEqual(MIN_TOUCH_CSS_PX);
+  }
+  expect(formatOffenders(await layoutOffenders(page, ['CharacterSelectScene'])), 'CharacterSelect page 2 inside canvas').toBe('');
   expect(formatOffenders(await layoutOffenders(page, ['CharacterSelectScene'])), 'CharacterSelect buttons inside canvas').toBe('');
 
   await clickWhere(page, 'a dinosaur card', (c) => c.scene === 'CharacterSelectScene' && /^panel:card-/.test(c.name));

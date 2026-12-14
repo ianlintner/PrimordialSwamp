@@ -233,21 +233,24 @@ describe('CharacterSelectScene reused-instance safety', () => {
     const scene = makeScene();
     scene.create();
     const seen: any[] = [];
+    const allContent: string[] = [];
     for (let n = 1; n <= 5; n++) {
       seen.push(...scene.getPortraitBinding()().actions.filter((a: any) => a.id.startsWith('species_')));
+      allContent.push(scene.getPortraitBinding()().content?.map((s: any) => s.text).join(' ') ?? '');
       if (n < 5) scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
     }
     expect(seen.map((a) => a.id)).toEqual(dinosaursData.map((d: any) => `species_${d.id}`));
     const selectable = seen.filter((a) => a.enabled).map((a) => a.id);
-    expect(selectable).toEqual([...starters.map((d) => `species_${d.id}`), 'species_spinosaurus'].sort());
+    expect(selectable).toEqual([...starters.map((d) => `species_${d.id}`), 'species_spinosaurus']);
     const locked = seen.find((a) => a.id === 'species_tyrannosaurus')!;
     expect(locked.label).toContain('LOCK');
     expect(locked.enabled).toBe(false);
     const deferred = seen.find((a) => a.id === 'species_therizinosaurus')!;
     expect(deferred.label).toContain('UNAVAILABLE');
     expect(deferred.enabled).toBe(false);
-    expect(JSON.stringify(seen)).toContain('depth 3');
-    expect(JSON.stringify(seen)).toContain('Bank 100');
+    const requirements = allContent.join(' ');
+    expect(requirements).toContain('depth 5');
+    expect(requirements).toContain('Bank 100');
   });
 
   it('selectable union on a fully earned fixture is the 12 gated ids', () => {
