@@ -40,7 +40,7 @@ import { REST_SITE } from '../../src/utils/Constants';
 import { createCombatRng } from '../../src/utils/CombatRandom';
 import { getRunMaxStats } from '../../src/utils/RunStats';
 import { SeededRandom } from '../../src/utils/SeededRandom';
-import { NodeType, type CurrentRunState } from '../../src/types/Encounter.types';
+import { NodeType, BiomeType, type CurrentRunState } from '../../src/types/Encounter.types';
 import { DinosaurType } from '../../src/types/Dinosaur.types';
 
 export type Policy = 'intentAware' | 'intentBlind';
@@ -68,6 +68,7 @@ export const PLAYABLE_DINOSAURS = DINOSAURS.filter(
 export interface SimRun {
   seed: string;
   dinosaur: DinosaurType;
+  biome?: BiomeType;
   traits: string[];
   nodesVisited: string[];
   health: number;
@@ -171,10 +172,11 @@ function simulateCombat(
   nodeType: NodeType,
   depth: number,
   nodeId: string,
-  policy: Policy
+  policy: Policy,
+  biome?: BiomeType
 ): boolean {
   const rng = createCombatRng(run.seed, nodeId);
-  const enemy = selectEnemy(depth, nodeType, rng);
+  const enemy = selectEnemy(depth, nodeType, rng, 'random', biome);
   const scaled = scaleEnemy(enemy, run as unknown as CurrentRunState, depth);
   const max = getRunMaxStats(run as unknown as CurrentRunState);
   const bonus = passiveStatBonuses(run.traits);
@@ -307,13 +309,14 @@ function simulateCombat(
 }
 
 /** Play one deterministic full run from depth 1 to the boss. */
-export function simulateRun(dinoId: string, seed: string, policy: Policy): SimResult {
+export function simulateRun(dinoId: string, seed: string, policy: Policy, biome?: BiomeType): SimResult {
   const dino = DINOSAURS.find((candidate) => candidate.id === dinoId);
   if (!dino) throw new Error(`Unknown dinosaur: ${dinoId}`);
 
   const run: SimRun = {
     seed,
     dinosaur: dino.id as DinosaurType,
+    biome,
     traits: [],
     nodesVisited: [],
     health: dino.baseStats.health,
@@ -338,7 +341,7 @@ export function simulateRun(dinoId: string, seed: string, policy: Policy): SimRe
       resolveRest(run, nodeId);
       continue;
     }
-    const won = simulateCombat(run, dino, nodeType, run.depth, nodeId, policy);
+    const won = simulateCombat(run, dino, nodeType, run.depth, nodeId, policy, biome);
     if (!won) {
       return {
         win: false,
@@ -374,6 +377,7 @@ export function simulateRun(dinoId: string, seed: string, policy: Policy): SimRe
 export interface DinoBalance {
   id: string;
   name: string;
+  biome?: BiomeType;
   runs: number;
   awareWins: number;
   blindWins: number;
@@ -386,15 +390,16 @@ export interface DinoBalance {
 export function evaluateDinosaur(
   dino: DinoDefinition,
   runs: number,
-  seedPrefix = 'ps-fun-balance'
+  seedPrefix = 'ps-fun-balance',
+  biome?: BiomeType
 ): DinoBalance {
   let awareWins = 0;
   let blindWins = 0;
   let depthSum = 0;
   for (let index = 0; index < runs; index++) {
     const seed = `${seedPrefix}-${dino.id}-${index.toString().padStart(4, '0')}`;
-    const aware = simulateRun(dino.id, seed, 'intentAware');
-    const blind = simulateRun(dino.id, seed, 'intentBlind');
+    const aware = simulateRun(dino.id, seed, 'intentAware', biome);
+    const blind = simulateRun(dino.id, seed, 'intentBlind', biome);
     if (aware.win) awareWins++;
     if (blind.win) blindWins++;
     depthSum += aware.depthReached;
@@ -402,6 +407,7 @@ export function evaluateDinosaur(
   return {
     id: dino.id,
     name: dino.name,
+    biome,
     runs,
     awareWins,
     blindWins,

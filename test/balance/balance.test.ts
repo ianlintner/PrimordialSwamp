@@ -1,43 +1,72 @@
 import { describe, expect, it } from 'vitest';
+import { SHIPPED_BIOMES } from '../../src/systems/Biomes';
+import { SUPPORTED_SPECIES } from '../../src/systems/Species';
+import { BiomeType } from '../../src/types/Encounter.types';
 import {
   DINOSAURS,
   PLAYABLE_DINOSAURS,
   evaluateDinosaur,
   formatBalanceTable,
+  type DinoBalance,
 } from './sim';
 
 const RUNS = 400;
-const MIN_WIN_RATE = 0.25;
-const MAX_WIN_RATE = 0.8;
-const MIN_INTENT_ADVANTAGE = 0.1;
+const MIN_AWARE_WINS = 100;
+const MAX_AWARE_WINS = 320;
+const MIN_INTENT_ADVANTAGE_WINS = 40;
+
+function assertBands(result: DinoBalance, label: string): void {
+  expect(result.runs, `${label}: paired runs`).toBe(RUNS);
+  expect(result.awareWins, `${label}: aware wins`).toBeGreaterThanOrEqual(MIN_AWARE_WINS);
+  expect(result.awareWins, `${label}: aware wins`).toBeLessThanOrEqual(MAX_AWARE_WINS);
+  expect(
+    result.awareWins - result.blindWins,
+    `${label}: aware minus blind wins`
+  ).toBeGreaterThanOrEqual(MIN_INTENT_ADVANTAGE_WINS);
+}
 
 describe('headless full-run balance', () => {
   it(
-    'keeps every playable dinosaur winnable but not trivial, and makes intent reading matter',
+    'gates every supported species in both biomes and keeps the legacy starter gate',
     () => {
-      const playableIds = new Set(PLAYABLE_DINOSAURS.map((dino) => dino.id));
-      // Table covers the whole roster; the bands apply to playable dinosaurs
-      // (character select only offers unlockCondition.type === 'always').
-      const results = DINOSAURS.map((dino) => evaluateDinosaur(dino, RUNS));
-      console.log(formatBalanceTable(results));
-      console.log(
-        `Playable: ${PLAYABLE_DINOSAURS.map((dino) => dino.id).join(', ')} | ` +
-          `band ${MIN_WIN_RATE * 100}-${MAX_WIN_RATE * 100}% | min advantage ${MIN_INTENT_ADVANTAGE * 100}pp`
+      const cells = SUPPORTED_SPECIES.flatMap((id) =>
+        SHIPPED_BIOMES.map((biome) => ({ id, biome }))
       );
-
-      for (const result of results.filter((row) => playableIds.has(row.id))) {
-        expect(result.runs).toBe(RUNS);
-        expect(result.awareRate, `${result.name} intent-aware win rate`).toBeGreaterThanOrEqual(
-          MIN_WIN_RATE
-        );
-        expect(result.awareRate, `${result.name} intent-aware win rate`).toBeLessThanOrEqual(
-          MAX_WIN_RATE
-        );
-        expect(
-          result.awareRate - result.blindRate,
-          `${result.name} intent-aware advantage`
-        ).toBeGreaterThanOrEqual(MIN_INTENT_ADVANTAGE);
+      expect(SUPPORTED_SPECIES).toHaveLength(12);
+      expect(SHIPPED_BIOMES).toEqual([
+        BiomeType.COASTAL_WETLANDS,
+        BiomeType.FERN_PRAIRIES,
+      ]);
+      expect(cells).toHaveLength(24);
+      expect(new Set(cells.map((cell) => `${cell.id}:${cell.biome}`)).size).toBe(24);
+      for (const id of SUPPORTED_SPECIES) {
+        expect(DINOSAURS.some((dino) => dino.id === id), `missing dinosaur ${id}`).toBe(true);
+        expect(cells.filter((cell) => cell.id === id)).toHaveLength(2);
       }
+      for (const biome of SHIPPED_BIOMES) {
+        expect(cells.filter((cell) => cell.biome === biome)).toHaveLength(12);
+      }
+
+      const rows: DinoBalance[] = [];
+      for (const cell of cells) {
+        const dino = DINOSAURS.find((candidate) => candidate.id === cell.id)!;
+        const result = evaluateDinosaur(dino, RUNS, 'ps-fun-balance', cell.biome);
+        rows.push(result);
+        console.log(
+          `${cell.biome} ${cell.id}: aware=${result.awareWins} blind=${result.blindWins} ` +
+            `delta=${result.awareWins - result.blindWins}`
+        );
+      }
+      console.log(formatBalanceTable(rows));
+
+      const legacy = PLAYABLE_DINOSAURS.map((dino) => evaluateDinosaur(dino, RUNS));
+      console.log(formatBalanceTable(legacy));
+
+      for (const cell of cells) {
+        const result = rows.find((row) => row.id === cell.id && row.biome === cell.biome)!;
+        assertBands(result, `${cell.biome}/${cell.id}`);
+      }
+      for (const result of legacy) assertBands(result, `legacy/${result.id}`);
     },
     30_000
   );
