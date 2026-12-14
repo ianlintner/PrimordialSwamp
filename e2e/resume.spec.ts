@@ -185,9 +185,10 @@ test('resume: committed boss visit awards exactly one victory after Continue', a
   const seeded = await savedRun(page);
   expect(seeded?.currentRun).toBeTruthy();
 
-  // Local fixture: mark every column committed, including the boss, without
-  // playing the fight. The save is a real game save with one committed boss
-  // visit; only the run's progress is rewritten to the finished-map shape.
+  // Local fixture: rewrite a seeded save into the finished-map shape, marking
+  // every column committed including the boss. This is a synthetic fixture,
+  // not a fought boss; it exercises the real load -> MapScene -> goToVictory
+  // path and asserts the resulting progress is recorded exactly once.
   await page.evaluate(() => {
     const key = 'primordial_swamp_save_v1';
     const save = JSON.parse(localStorage.getItem(key) ?? 'null');

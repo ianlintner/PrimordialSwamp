@@ -68,7 +68,7 @@ const DEFAULT_SETTINGS: SettingsState = {
 export class GameStateManager {
   private static instance: GameStateManager;
   private state: GameState;
-  /** Session-only feedback queue; never persisted, never replayed on load. */
+  /** Session-only award queue; never persisted, never replayed on load. */
   private newSpecies: DinosaurType[] = [];
 
   private constructor() {
@@ -82,7 +82,11 @@ export class GameStateManager {
     return GameStateManager.instance;
   }
 
-  /** Drain the species awarded since the last call (one-shot feedback). */
+  /**
+   * Session-only queue of newly awarded non-starters, exposed for a feedback
+   * consumer outside this slice (the card forbids scene edits). Each id is
+   * returned exactly once, and reload never replays historical awards.
+   */
   public consumeNewSpecies(): DinosaurType[] {
     return this.newSpecies.splice(0);
   }

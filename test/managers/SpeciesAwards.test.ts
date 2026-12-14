@@ -305,6 +305,32 @@ describe('SpeciesAwards - only real progress awards species', () => {
     });
   });
 
+  describe('consumeNewSpecies queue contract', () => {
+    it('drains only newly granted non-starters once and never enqueues starters', () => {
+      // A save missing unlockedDinosaurs exercises the starter union without
+      // enqueuing any of the three 'always' species.
+      const save = baseSave();
+      delete save.metaProgress.unlockedDinosaurs;
+      vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(save));
+      const legacy = GameStateManager.getInstance();
+      expect(legacy.consumeNewSpecies()).toEqual([]);
+
+      vi.mocked(localStorage.getItem).mockReturnValue(null);
+      resetManager();
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.DEINONYCHUS, 'award-queue');
+      manager.addFossils(100);
+      manager.endRun(false);
+      // First call drains the queue; a second call returns nothing.
+      expect(manager.consumeNewSpecies()).toEqual([DinosaurType.UTAHRAPTOR]);
+      expect(manager.consumeNewSpecies()).toEqual([]);
+      // Standalone unlockDinosaur grants are not queued (no reconciliation).
+      expect(manager.unlockDinosaur(DinosaurType.TYRANNOSAURUS)).toBe(true);
+      expect(manager.unlockDinosaur(DinosaurType.TYRANNOSAURUS)).toBe(false);
+      expect(manager.consumeNewSpecies()).toEqual([]);
+    });
+  });
+
   describe('MapScene.goToVictory sequence', () => {
     it('loads a committed boss visit and ends with exactly one victory', () => {
       const save = baseSave();
