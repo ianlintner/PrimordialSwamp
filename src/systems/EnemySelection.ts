@@ -1,6 +1,7 @@
 import enemiesData from '../data/enemies.json';
 import { BiomeType, NodeType, type CurrentRunState } from '../types/Encounter.types';
 import { DinosaurType, type Stats } from '../types/Dinosaur.types';
+import { isEligible, normalizeBiome, type Habitat } from './Biomes';
 import { SeededRandom } from '../utils/SeededRandom';
 import { DifficultyScaler, type ScalingFactors } from './DifficultyScaler';
 
@@ -9,6 +10,8 @@ export interface EncounterEnemy {
   id: string;
   name: string;
   tier: string;
+  /** Habitat tag from enemies.json, not a BiomeType. */
+  biome: Habitat;
   emoji: string;
   stats: { hp: number; attack: number; defense: number; speed: number };
   rewards: { fossils: number; experience?: number };
@@ -54,32 +57,54 @@ const FALLBACK_RUN: CurrentRunState = {
 /**
  * Depth-tiered enemy pools: 1-2 basic, 3 basic + advanced, 4+ advanced.
  * Elite and boss nodes always use their own tiers, regardless of depth.
+ *
+ * Omitting the biome keeps the legacy unfiltered path (slice 1 only). An
+ * explicit biome filters by habitat, preserving enemies.json order per tier;
+ * an empty eligible tier falls back to the global rows for that same tier.
  */
-export function enemyPool(depth: number, nodeType: NodeType): EncounterEnemy[] {
-  if (nodeType === NodeType.BOSS) return ENEMIES.filter((enemy) => enemy.tier === 'boss');
-  if (nodeType === NodeType.ELITE) return ENEMIES.filter((enemy) => enemy.tier === 'elite');
+export function enemyPool(depth: number, nodeType: NodeType, biome?: BiomeType): EncounterEnemy[] {
+  const eligible = eligibleEnemies(biome);
+  // Emergency fallback is per tier: shipped data never needs it.
+  const byTier = (tier: string) => {
+    const filtered = eligible.filter((enemy) => enemy.tier === tier);
+    return filtered.length ? filtered : ENEMIES.filter((enemy) => enemy.tier === tier);
+  };
 
-  const basic = ENEMIES.filter((enemy) => enemy.tier === 'basic');
+  if (nodeType === NodeType.BOSS) return byTier('boss');
+  if (nodeType === NodeType.ELITE) return byTier('elite');
+
+  const basic = byTier('basic');
   if (depth <= 2) return basic;
-  const advanced = ENEMIES.filter((enemy) => enemy.tier === 'advanced');
+  const advanced = byTier('advanced');
   return depth === 3 ? [...basic, ...advanced] : advanced;
+}
+
+function eligibleEnemies(biome?: BiomeType): EncounterEnemy[] {
+  if (biome === undefined) return ENEMIES;
+  const normalized = normalizeBiome(biome);
+  return ENEMIES.filter((enemy) => isEligible(enemy.id, enemy.biome, normalized));
 }
 
 /**
  * Pick from the pool with the fight's seeded stream. An explicit id in the
  * node data still wins; same seed + node id always selects the same enemy.
+ * The special `boss` request routes through the biome-filtered boss tier.
  */
 export function selectEnemy(
   depth: number,
   nodeType: NodeType,
   rng: SeededRandom,
-  requestedId = 'random'
+  requestedId = 'random',
+  biome?: BiomeType
 ): EncounterEnemy {
   if (requestedId && requestedId !== 'random' && requestedId !== 'boss') {
     const explicit = ENEMIES.find((enemy) => enemy.id === requestedId);
     if (explicit) return explicit;
   }
-  const pool = requestedId === 'boss' ? ENEMIES.filter((enemy) => enemy.tier === 'boss') : enemyPool(depth, nodeType);
+  const pool =
+    requestedId === 'boss'
+      ? enemyPool(depth, NodeType.BOSS, biome)
+      : enemyPool(depth, nodeType, biome);
   return rng.pick(pool);
 }
 

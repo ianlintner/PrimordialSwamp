@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import biomesData from '@/data/biomes.json';
 import { DinosaurType, DinosaurRole } from '@/types/Dinosaur.types';
 import { NodeType, BiomeType } from '@/types/Encounter.types';
 
@@ -53,11 +54,17 @@ describe('Type Enums', () => {
       expect(BiomeType.FERN_PRAIRIES).toBe('fern_prairies');
       expect(BiomeType.VOLCANIC_HIGHLANDS).toBe('volcanic_highlands');
       expect(BiomeType.TAR_PITS).toBe('tar_pits');
+      expect(BiomeType.ANCIENT_FOREST).toBe('ancient_forest');
+      expect(BiomeType.INLAND_SEA).toBe('inland_sea');
     });
 
-    it('should have 4 biome types', () => {
+    it('should have 6 biome types matching the JSON catalog exactly', () => {
       const count = Object.keys(BiomeType).length;
-      expect(count).toBe(4);
+      expect(count).toBe(6);
+      expect(new Set(Object.values(BiomeType))).toEqual(
+        new Set(biomesData.map((biome) => biome.id))
+      );
+      expect(biomesData).toHaveLength(6);
     });
   });
 });
