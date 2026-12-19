@@ -223,6 +223,26 @@ test('rest site STUDY opens a 1-of-3 seeded trait offer and commits the node', a
   expect(after.currentRun.traits).toContain(offers[0]);
 });
 
+async function restPrice(page: Page, name: string): Promise<string> {
+  return page.evaluate((objectName) => {
+    const scene = (window as any).__psGame.scene.getScene('RestScene');
+    return scene?.children?.getByName?.(objectName)?.text ?? '';
+  }, name);
+}
+
+test('rest site unaffordable options state the exact cost and current balance', async ({ page }) => {
+  await startRun(page);
+  await resumeWithFossils(page, 4);
+  const nodeId = await makeFirstNodeRest(page);
+  await clickWhere(page, `rest node ${nodeId}`, (c) => c.scene === 'MapScene' && c.parentName === nodeId);
+  await waitForScene(page, 'RestScene');
+  await page.waitForTimeout(400);
+
+  expect(await restPrice(page, 'rest_train_price')).toBe('NEED 15 FOSSILS (HAVE 4)');
+  expect(await restPrice(page, 'rest_study_price')).toBe('NEED 20 FOSSILS (HAVE 4)');
+  expect(await restOptions(page)).toEqual(['rest_rest']);
+});
+
 test('rest STUDY CONTINUE double-tap charges fossils exactly once', async ({ page }) => {
   await startRun(page);
   await resumeWithFossils(page, 40);

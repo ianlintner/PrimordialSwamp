@@ -98,7 +98,7 @@ export class GameOverScene extends Phaser.Scene {
     const stats = [
       { icon: '🗺️', label: 'Depth Reached', value: `Level ${this.gameOverData.depth}` },
       { icon: '⚔️', label: 'Combats Won', value: `${this.gameOverData.combatsWon}` },
-      { icon: '🦴', label: 'Fossils Collected', value: `${this.gameOverData.fossilsCollected}` },
+      { icon: '🦴', label: 'Fossils This Run', value: `${this.gameOverData.fossilsCollected}` },
       { icon: '⏱️', label: 'Run Duration', value: this.formatDuration(this.gameOverData.runDuration) }
     ];
 
@@ -126,9 +126,9 @@ export class GameOverScene extends Phaser.Scene {
     // Meta-progress update
     const metaProgress = GameStateManager.getInstance().getMetaProgress();
     
-    this.add.text(WIDTH / 2, panelY + 130, `Total Fossil Collection: ${metaProgress.fossilFragments} 🦴`, {
+    this.add.text(WIDTH / 2, panelY + 130, `Lifetime Fossil Bank: ${metaProgress.fossilFragments} 🦴`, {
       fontSize: '18px',
-      color: '#888888',
+      color: '#b0c2b4',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0.5);
 
@@ -191,7 +191,7 @@ export class GameOverScene extends Phaser.Scene {
 
     this.add.text(WIDTH / 2, HEIGHT - 40, `🔬 ${randomFact}`, {
       fontSize: '14px',
-      color: '#666666',
+      color: '#b0c2b4',
       fontFamily: 'Courier New, monospace',
       wordWrap: { width: 800 }
     }).setOrigin(0.5);

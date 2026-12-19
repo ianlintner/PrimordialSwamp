@@ -77,17 +77,21 @@ export class RestScene extends Phaser.Scene {
       () => this.rest());
     this.addOption('rest_train', 372, `TRAIN — ${REST_SITE.TRAIN_COST} FOSSILS`,
       `+${REST_SITE.TRAIN_STAMINA_BONUS} max stamina for the rest of the run (and +${REST_SITE.TRAIN_STAMINA_BONUS} now).`,
-      balance >= REST_SITE.TRAIN_COST ? 'AVAILABLE' : `NEED ${REST_SITE.TRAIN_COST} FOSSILS`,
+      balance >= REST_SITE.TRAIN_COST
+        ? 'AVAILABLE'
+        : `NEED ${REST_SITE.TRAIN_COST} FOSSILS (HAVE ${balance})`,
       balance >= REST_SITE.TRAIN_COST, () => this.train());
     this.addOption('rest_study', 512, `STUDY FOSSILS — ${REST_SITE.STUDY_COST} FOSSILS`,
       'Reveal a seeded 1-of-3 trait offer. Picking a trait is optional.',
-      canStudy ? 'AVAILABLE' : `NEED ${REST_SITE.STUDY_COST} FOSSILS`,
+      balance < REST_SITE.STUDY_COST
+        ? `NEED ${REST_SITE.STUDY_COST} FOSSILS (HAVE ${balance})`
+        : (canStudy ? 'AVAILABLE' : 'NO TRAITS AVAILABLE'),
       canStudy, () => this.study());
 
     this.add.text(WIDTH / 2, HEIGHT - 42, 'A reload on this screen returns here — the site is not visited until you choose.', {
       fontFamily: TYPOGRAPHY.FONT_FAMILY,
       fontSize: TYPOGRAPHY.SIZE_XS,
-      color: '#888888'
+      color: '#a8b8aa'
     }).setOrigin(0.5);
   }
 
@@ -120,7 +124,7 @@ export class RestScene extends Phaser.Scene {
       fontSize: TYPOGRAPHY.SIZE_MD,
       color: enabled ? '#ffd43b' : '#d94a3d',
       fontStyle: 'bold'
-    }).setOrigin(1, 0.5);
+    }).setOrigin(1, 0.5).setName(`${name}_price`);
 
     this.optionObjects.push(bg, heading, description, priceText);
 

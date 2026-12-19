@@ -135,11 +135,13 @@ export class SettingsScene extends Phaser.Scene {
   private createSlider(x: number, y: number, key: string, initialValue: number): void {
     const sliderWidth = 150;
     const sliderHeight = 20;
+    const accessibleName = `settings:${key}`;
 
     // Background track
     const track = this.add.rectangle(x, y, sliderWidth, 8, 0x444444);
     track.setStrokeStyle(1, 0x666666);
     track.setData('panel', this.currentPanel);
+    track.setName(`${accessibleName}:track`);
 
     // Fill (based on value)
     const fillWidth = initialValue * sliderWidth;
@@ -151,8 +153,9 @@ export class SettingsScene extends Phaser.Scene {
       0x4a9d5f
     );
     fill.setData('panel', this.currentPanel);
+    fill.setName(`${accessibleName}:fill`);
 
-    // Handle
+    // Handle — the interactive control carries the descriptive accessible name.
     const handle = this.add.circle(
       x - sliderWidth / 2 + (initialValue * sliderWidth),
       y,
@@ -160,6 +163,7 @@ export class SettingsScene extends Phaser.Scene {
       0x4a9d5f
     ).setStrokeStyle(2, 0xffffff).setInteractive({ useHandCursor: true, draggable: true });
     handle.setData('panel', this.currentPanel);
+    handle.setName(accessibleName);
 
     // Value text
     const valueText = this.add.text(x + sliderWidth / 2 + 24, y, `${Math.round(initialValue * 100)}%`, {
@@ -168,6 +172,7 @@ export class SettingsScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0, 0.5);
     valueText.setData('panel', this.currentPanel);
+    valueText.setName(`${accessibleName}:value`);
 
     // Drag handling
     handle.on('drag', (pointer: Phaser.Input.Pointer, dragX: number) => {
@@ -192,13 +197,14 @@ export class SettingsScene extends Phaser.Scene {
   private createToggle(x: number, y: number, key: string, initialValue: boolean): void {
     const toggleWidth = 60;
     const toggleHeight = 30;
+    const accessibleName = `settings:${key}`;
 
-    // Background
+    // Background — the interactive control carries the descriptive name.
     const bg = this.add.rectangle(x, y, toggleWidth, toggleHeight, initialValue ? 0x4a9d5f : 0x444444)
       .setStrokeStyle(2, 0x666666)
-      .setInteractive({ useHandCursor: true });
+      .setInteractive({ useHandCursor: true })
+      .setName(accessibleName);
     bg.setData('panel', this.currentPanel);
-    if (key === 'muted') bg.setName('muteToggle');
 
     // Handle
     const handle = this.add.circle(
@@ -208,6 +214,7 @@ export class SettingsScene extends Phaser.Scene {
       0xffffff
     );
     handle.setData('panel', this.currentPanel);
+    handle.setName(`${accessibleName}:handle`);
 
     // Status text
     const statusText = this.add.text(x + toggleWidth / 2 + 15, y, initialValue ? 'ON' : 'OFF', {
@@ -216,8 +223,8 @@ export class SettingsScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0, 0.5);
     statusText.setData('panel', this.currentPanel);
+    statusText.setName(`${accessibleName}:status`);
     if (key === 'muted') {
-      statusText.setName('muteToggleStatus');
       // M key and HUD button can change mute while this scene is open.
       const sync = (): void => {
         const muted = GameStateManager.getInstance().isMuted();

@@ -37,7 +37,38 @@ vi.mock('phaser', () => ({
   }
 }));
 
-import { CharacterSelectScene } from '../../src/scenes/CharacterSelectScene';
+import { CharacterSelectScene, requirementText } from '../../src/scenes/CharacterSelectScene';
+
+describe('requirement copy', () => {
+  it('uses the shipped human-readable unlock description verbatim', () => {
+    const dino = {
+      id: 'ankylosaurus',
+      name: 'Ankylosaurus',
+      role: 'tank',
+      description: '',
+      baseStats: { health: 1, attack: 1, defense: 1, speed: 1, stamina: 1 },
+      unlockCondition: {
+        type: 'discoveries',
+        value: 15,
+        description: 'Discover 15 unique enemies in the Codex to unlock'
+      }
+    };
+    expect(requirementText(dino)).toBe('Discover 15 unique enemies in the Codex to unlock');
+  });
+
+  it('falls back to plain words, never raw enum identifiers', () => {
+    const dino = {
+      id: 'troodon',
+      name: 'Troodon',
+      role: 'apex_hunter',
+      description: '',
+      baseStats: { health: 1, attack: 1, defense: 1, speed: 1, stamina: 1 },
+      unlockCondition: { type: 'fossil_count', value: 30 }
+    };
+    expect(requirementText(dino)).toBe('Unlock requirement: fossil count 30');
+    expect(requirementText(dino)).not.toMatch(/_/);
+  });
+});
 
 function stubObject(): any {
   const obj: any = {};
