@@ -225,7 +225,7 @@ export function layoutCombatTooltip(
   contentWidth: number,
   contentHeight: number,
   anchorX: number,
-  opts: { width: number; height: number; actionRowY?: number; margin?: number } = {
+  opts: { width: number; height: number; margin?: number } = {
     width: GAME_CONFIG.WIDTH,
     height: GAME_CONFIG.HEIGHT
   }

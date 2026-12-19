@@ -894,13 +894,7 @@ export class CombatScene extends Phaser.Scene {
 
     title.setPosition(padding, padding);
     desc.setPosition(padding, padding + title.height + 6);
-    let cursorY = desc.y + desc.height;
-    if (extraText) {
-      cursorY += 6;
-      extraText.setPosition(padding, cursorY);
-      cursorY += extraText.height;
-    }
-    void cursorY;
+    if (extraText) extraText.setPosition(padding, desc.y + desc.height + 6);
     container.add(extraText ? [bg, title, desc, extraText] : [bg, title, desc]);
 
     // Fade in
