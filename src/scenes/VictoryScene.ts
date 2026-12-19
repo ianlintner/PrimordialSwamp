@@ -59,7 +59,10 @@ export class VictoryScene extends Phaser.Scene {
       const art = drawSpecies(this, id ?? 'deinonychus', { size: 36, facing: 'right' });
       art.add(this.add.zone(0, 0, 36, 36).setName('artBounds'));
       art.setPosition(x, y).setData('victorySpeciesArt', true);
-    } catch {
+    } catch (error) {
+      // Surface the real cause (unknown id in getSpeciesArtSpec) during play
+      // instead of hiding it behind a silent bone fallback.
+      console.warn(`[VictoryScene] drawSpecies failed for ${id ?? 'undefined'}:`, error);
       this.add.text(x, y, '🦴', { fontSize: '28px' }).setOrigin(0.5).setName('victorySpeciesArt');
     }
   }
@@ -126,7 +129,7 @@ export class VictoryScene extends Phaser.Scene {
       { icon: '', label: 'Dinosaur', value: dinosaurName },
       { icon: '🗺️', label: 'Depth Reached', value: `Level ${summary.depth}` },
       { icon: '⚔️', label: 'Combats Won', value: `${summary.combatsWon}` },
-      { icon: '🦴', label: 'Fossils Collected', value: `${summary.fossilsCollected}` },
+      { icon: '🦴', label: 'Fossils This Run', value: `${summary.fossilsCollected}` },
       {
         icon: '⏱️',
         label: 'Run Duration',
@@ -163,7 +166,7 @@ export class VictoryScene extends Phaser.Scene {
     this.add.text(
       WIDTH / 2,
       panelY + 135,
-      `Expeditions Won: ${metaProgress.victories} 🏆   Fossil Collection: ${metaProgress.fossilFragments} 🦴`,
+      `Expeditions Won: ${metaProgress.victories} 🏆   Lifetime Fossil Bank: ${metaProgress.fossilFragments} 🦴`,
       {
         fontSize: '18px',
         color: '#b0c2b4',
