@@ -1,11 +1,14 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG, hexToColorString } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
-import { NodeType } from '../types/Encounter.types';
+import { NodeType, BiomeType } from '../types/Encounter.types';
 import { StatusEffect, StatusEffectType } from '../types/Combat.types';
 import dinosaursData from '../data/dinosaurs.json';
 import { GameStateManager } from '../managers/GameStateManager';
 import { drawSpecies } from '../art/DinoArt';
+import {
+  createCombatBackdrop, drawContactShadow, updateBackdrop, type Backdrop
+} from '../art/BiomeArt';
 import { COMBAT_TOOLTIPS, layoutCombatTooltip } from '../utils/TooltipHelper';
 import { buildVictorySummary, depthFromNodeId } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
@@ -55,7 +58,7 @@ const LOG_MAX_TEXT_HEIGHT = 88;
 /** Raw history kept in memory; what is shown is trimmed by measured height. */
 const LOG_HISTORY_LIMIT = 30;
 /** Species art box (px) and its centre y for both combatants. */
-const ART_SIZE = 140;
+const ART_SIZE = 160;
 const ART_Y = 310;
 
 /**
@@ -104,6 +107,7 @@ export class CombatScene extends Phaser.Scene {
   private enemyFossilReward: number = 0;
   private difficultyLabel: string = '';
   private difficultyColor: number = 0x4a9d5f;
+  private biome: BiomeType = BiomeType.COASTAL_WETLANDS;
   private difficultyText?: Phaser.GameObjects.Text;
   /** Per-fight deterministic stream: `${run.seed}:${nodeId}`. */
   private rng!: SeededRandom;
@@ -144,6 +148,10 @@ export class CombatScene extends Phaser.Scene {
   private enemyIntentText?: Phaser.GameObjects.Text;
   private playerSprite?: Phaser.GameObjects.Container;
   private enemySprite?: Phaser.GameObjects.Container;
+  private backdrop?: Backdrop;
+  /** Guards the one-time shutdown hook so repeated create() calls (Phaser
+   * reuses scene instances) never stack duplicate once-listeners. */
+  private backdropShutdownHooked = false;
   private actionCallbacks: Record<string, () => void> = {};
 
   constructor() {
@@ -170,6 +178,7 @@ export class CombatScene extends Phaser.Scene {
     this.enemyIntentText = undefined;
 
     const run = GameStateManager.getInstance().getCurrentRun();
+    this.biome = normalizeBiome(run?.biome);
     this.rng = createCombatRng(run?.seed ?? 'offline', this.nodeId ?? 'no-node');
     this.depth = this.nodeId ? depthFromNodeId(this.nodeId) : (run?.depth ?? 1);
     this.difficultyText = undefined;
@@ -257,7 +266,19 @@ export class CombatScene extends Phaser.Scene {
     
     // Fade in (kept short so clickable controls stay above the helper's alpha cut-off).
     fadeInScene(this, 300);
-    
+
+    // Phaser reuses scene instances; release the previous fight's backdrop
+    // graphics and stop future update() calls from touching destroyed objects.
+    // The shutdown hook re-arms on fire so every lifecycle is covered.
+    this.disposeBackdrop();
+    if (!this.backdropShutdownHooked) {
+      this.backdropShutdownHooked = true;
+      this.events.once('shutdown', () => {
+        this.disposeBackdrop();
+        this.backdropShutdownHooked = false;
+      });
+    }
+
     // Atmospheric combat background
     this.createCombatBackground(WIDTH, HEIGHT);
     
@@ -311,35 +332,25 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private createCombatBackground(width: number, height: number): void {
-    const graphics = this.add.graphics();
-    
-    // Dark combat arena gradient
-    for (let i = 0; i < 20; i++) {
-      const t = i / 20;
-      const r = Math.floor(26 + (10 * t));
-      const g = Math.floor(36 + (6 * t));
-      const b = Math.floor(26 + (10 * t));
-      graphics.fillStyle(Phaser.Display.Color.GetColor(r, g, b), 1);
-      graphics.fillRect(0, (height / 20) * i, width, height / 20 + 1);
-    }
-    
-    // Arena floor line
-    graphics.lineStyle(2, 0x3a4a3a, 0.5);
-    graphics.lineBetween(100, height / 2 + 100, width - 100, height / 2 + 100);
-    
-    // Atmospheric dust particles
-    this.add.particles(width / 2, height / 2, 'pixel', {
-      x: { min: 0, max: width },
-      y: { min: 0, max: height },
-      speed: { min: 3, max: 10 },
-      angle: { min: 0, max: 360 },
-      scale: { start: 0.3, end: 0.1 },
-      alpha: { start: 0.2, end: 0 },
-      lifespan: 6000,
-      frequency: 300,
-      quantity: 1,
-      tint: [0x4a9d5f, 0x3d7a4d]
+    const run = GameStateManager.getInstance().getCurrentRun();
+    this.backdrop = createCombatBackdrop(this, {
+      width,
+      height,
+      seed: `${run?.seed ?? 'offline'}:${this.nodeId ?? 'no-node'}`,
+      biome: this.biome,
+      reducedMotion: this.reducedMotion
     });
+  }
+
+  update(time: number, delta: number): void {
+    if (this.backdrop && this.scene.isActive()) updateBackdrop(this.backdrop, time, delta);
+  }
+
+  /** Destroys the backdrop once; safe to call more than once. */
+  private disposeBackdrop(): void {
+    const backdrop = this.backdrop;
+    this.backdrop = undefined;
+    backdrop?.destroy();
   }
 
   private createCombatTitle(width: number): void {
@@ -436,9 +447,14 @@ export class CombatScene extends Phaser.Scene {
   ): void {
     const color = isPlayer ? 0x4a9d5f : 0xd94a3d;
     
-    // Combatant platform
-    const platform = this.add.ellipse(x, y + 60, 140, 30, 0x2a2a2a, 0.5);
-    platform.setStrokeStyle(2, color, 0.3);
+    // Grounded contact shadows directly under each combatant's feet (the old
+    // floating ellipse sat below the nameplate and read as a platform).
+    const shadow = this.add.graphics().setName(isPlayer ? 'playerShadow' : 'enemyShadow');
+    const shadowY = ART_Y + ART_SIZE / 2 - 4;
+    drawContactShadow(shadow, x, shadowY, ART_SIZE * 0.95, color);
+    // Expose the drawn contact point so layout/e2e checks can verify the
+    // shadow is grounded at the combatant's feet, not floating by its HUD.
+    shadow.setData('contactX', x).setData('contactY', shadowY);
     
     // Shared procedural species art; the enemy is mirrored to face the player.
     const art = this.createSpeciesArt(x, isPlayer);

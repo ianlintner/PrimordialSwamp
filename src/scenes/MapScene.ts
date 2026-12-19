@@ -8,6 +8,9 @@ import { VictorySummary } from '../types/Victory.types';
 import { getRunMaxStats } from '../utils/RunStats';
 import { getTrait } from '../systems/TraitEffects';
 import { drawMapNodeIcon } from '../art/MapIcons';
+import {
+  createMapBackdrop, updateBackdrop, type Backdrop
+} from '../art/BiomeArt';
 import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import { fadeInScene, fadeToScene } from '../utils/transition';
@@ -57,7 +60,12 @@ export class MapScene extends Phaser.Scene {
   private connectionGraphics?: Phaser.GameObjects.Graphics;
   private reachableGraphics?: Phaser.GameObjects.Graphics;
   private edgePulse?: Phaser.Tweens.Tween;
+  private availablePulse?: Phaser.Tweens.Tween;
+  private backdrop?: Backdrop;
   private transitioning = false;
+  /** Guards the one-time shutdown hook so repeated create() calls (Phaser
+   * reuses scene instances) never stack duplicate once-listeners. */
+  private backdropShutdownHooked = false;
 
   constructor() {
     super({ key: SCENE_KEYS.MAP });
@@ -124,6 +132,18 @@ export class MapScene extends Phaser.Scene {
   }
 
   create(): void {
+    // Phaser reuses scene instances; dispose any backdrop left by a prior
+    // visit before this one builds a new one. The shutdown hook is registered
+    // once per lifecycle and re-arms on fire so the next visit is covered too.
+    this.disposeBackdrop();
+    if (!this.backdropShutdownHooked) {
+      this.backdropShutdownHooked = true;
+      this.events.once('shutdown', () => {
+        this.disposeBackdrop();
+        this.backdropShutdownHooked = false;
+      });
+    }
+
     if (this.redirectScene) {
       this.scene.start(this.redirectScene);
       return;
@@ -138,16 +158,25 @@ export class MapScene extends Phaser.Scene {
 
     fadeInScene(this, 300);
 
-    // Background
-    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, COLORS.BACKGROUND)
+    const biome = normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome);
+    const seed = GameStateManager.getInstance().getCurrentRun()?.seed ?? 'offline';
+    this.backdrop = createMapBackdrop(this, {
+      width: WIDTH, height: HEIGHT, seed, biome,
+      reducedMotion: GameStateManager.getInstance().getSettings().accessibility.reducedMotion === true
+    });
+
+    // A light scrim preserves the named background layer the layout spec
+    // checks while keeping node/path contrast high over the new backdrop.
+    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, COLORS.BACKGROUND, 0.2)
       .setName('mapBackground')
       .setDepth(0);
-    
+
     // Header: the full live biome name replaces the old "PRIMORDIAL SWAMP"
     // copy. Only this header's foreground changes with the chosen biome.
-    const coastal = normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome)
-      !== BiomeType.FERN_PRAIRIES;
-    this.add.text(WIDTH / 2, 40, `EXPEDITION · ${this.liveBiomeName()}`, {
+    const coastal = biome !== BiomeType.FERN_PRAIRIES;
+    // Centre over the map area (between the mute button and the right sidebar)
+    // instead of the whole canvas, so the sidebar never looks crowded.
+    this.add.text(490, 40, `EXPEDITION · ${this.liveBiomeName()}`, {
       fontSize: '36px',
       color: coastal ? '#59D9CA' : '#FFC15E',
       fontFamily: 'Courier New, monospace',
@@ -185,6 +214,17 @@ export class MapScene extends Phaser.Scene {
 
     // First-run field guide: the map is paused until the player dismisses it.
     this.maybeShowHowTo();
+  }
+
+  update(time: number, delta: number): void {
+    if (this.backdrop && this.scene.isActive()) updateBackdrop(this.backdrop, time, delta);
+  }
+
+  /** Destroys the backdrop once; safe to call more than once. */
+  private disposeBackdrop(): void {
+    const backdrop = this.backdrop;
+    this.backdrop = undefined;
+    backdrop?.destroy();
   }
 
   private createHelpButton(): void {
@@ -339,7 +379,7 @@ export class MapScene extends Phaser.Scene {
 
     this.add.text(x, LEGEND_TOP + 224, 'Click a lit node\nto continue', {
       fontSize: '11px',
-      color: hexToColorString(GAME_CONFIG.COLORS.TEXT_DISABLED),
+      color: '#a8bdae',
       fontFamily: 'Courier New, monospace',
       align: 'center'
     }).setOrigin(0.5).setName('mapHintText').setData('panel', 'legendPanel');
@@ -367,7 +407,7 @@ export class MapScene extends Phaser.Scene {
     }
     this.add.text(x - 78, TRAITS_TOP + 34, lines.length ? lines.join('\n') : 'None yet', {
       fontSize: '11px',
-      color: owned.length ? '#ffffff' : '#666666',
+      color: owned.length ? '#ffffff' : '#9fb0a2',
       fontFamily: 'Courier New, monospace',
       lineSpacing: 2,
       wordWrap: { width: 156 }
@@ -486,27 +526,31 @@ export class MapScene extends Phaser.Scene {
     const container = node.visual;
     container.setPosition(node.x, node.y).setDepth(2);
 
-    const circle = this.add.circle(0, 0, 25, 0x2a2a2a, 1);
-    circle.setStrokeStyle(3, this.getNodeColor(node.type));
+    const circle = this.add.circle(0, 0, 31, 0x1d2620, 1);
+    circle.setStrokeStyle(4, this.getNodeColor(node.type));
 
     const icon = drawMapNodeIcon(
-      this.add.graphics(), node.type, this.getNodeColor(node.type), 0.9
+      this.add.graphics(), node.type, this.getNodeColor(node.type), 1.3
     );
 
     container.add([circle, icon]);
     container.setName(node.id);
 
+    // Bright halo for destinations the player can actually enter. Its alpha
+    // is static when reducedMotion is on.
+    if (node.available && !node.visited) this.addAvailableRing(container, node);
+
     if (node.available) {
       circle.setInteractive({ useHandCursor: true });
 
       circle.on('pointerover', () => {
-        circle.setFillStyle(0x3a3a3a);
+        circle.setFillStyle(0x30412f);
         circle.setScale(1.1);
         this.showNodeTooltip(node);
       });
 
       circle.on('pointerout', () => {
-        circle.setFillStyle(0x2a2a2a);
+        circle.setFillStyle(0x1d2620);
         circle.setScale(1.0);
         this.hideNodeTooltip();
       });
@@ -515,7 +559,33 @@ export class MapScene extends Phaser.Scene {
         this.selectNode(node);
       });
     } else if (!node.visited) {
-      container.setAlpha(0.5);
+      // Future nodes stay legible: 0.82 rather than the old near-invisible 0.5.
+      container.setAlpha(0.82);
+    }
+  }
+
+  /** A wide luminous ring drawn under the node marker; pulses when allowed. */
+  private addAvailableRing(container: Phaser.GameObjects.Container, node: MapNodeUI): void {
+    if (container.getByName(`ring:${node.id}`)) return;
+    const ring = this.add.circle(0, 0, 41);
+    ring.setStrokeStyle(3, 0xd8ffe4, 0.95).setName(`ring:${node.id}`);
+    // The ring has no fill, so it can be added last without covering the
+    // marker; keeping the circle at index 0 preserves the selectNode helpers.
+    container.add(ring);
+    if (!this.availablePulse) {
+      const reducedMotion =
+        GameStateManager.getInstance().getSettings().accessibility.reducedMotion === true;
+      if (!reducedMotion) {
+        ring.setAlpha(0.55);
+        this.availablePulse = this.tweens.add({
+          targets: ring,
+          alpha: 1,
+          duration: 720,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut'
+        });
+      }
     }
   }
 
@@ -773,6 +843,7 @@ export class MapScene extends Phaser.Scene {
           const nextNode = this.nodes[nextCol][nextRow];
           nextNode.available = true;
           nextNode.visual.setAlpha(1);
+          this.addAvailableRing(nextNode.visual, nextNode);
 
           // Make interactive
           const circle = nextNode.visual.getAt(0) as Phaser.GameObjects.Arc;
@@ -1042,36 +1113,37 @@ export class MapScene extends Phaser.Scene {
     container.setPosition(node.x, node.y).setDepth(2);
     
     // Node circle background
-    const circle = this.add.circle(0, 0, 25, node.visited ? 0x1a1a1a : 0x2a2a2a, 1);
-    circle.setStrokeStyle(3, this.getNodeColor(node.type));
-    
-    // Node icon
+    const circle = this.add.circle(0, 0, 31, node.visited ? 0x141814 : 0x1d2620, 1);
+    circle.setStrokeStyle(4, this.getNodeColor(node.type));
+
     const icon = drawMapNodeIcon(
-      this.add.graphics(), node.type, this.getNodeColor(node.type), 0.9
+      this.add.graphics(), node.type, this.getNodeColor(node.type), 1.3
     );
-    
+
     container.add([circle, icon]);
     container.setName(node.id);
-    
-    // Set alpha based on availability
+
+    if (node.available && !node.visited) this.addAvailableRing(container, node);
+
+    // Set alpha based on availability (future nodes stay clearly legible).
     if (node.visited) {
       container.setAlpha(0.6);
     } else if (!node.available) {
-      container.setAlpha(0.5);
+      container.setAlpha(0.82);
     }
-    
+
     // Make interactive if available and not visited
     if (node.available && !node.visited) {
       circle.setInteractive({ useHandCursor: true });
       
       circle.on('pointerover', () => {
-        circle.setFillStyle(0x3a3a3a);
+        circle.setFillStyle(0x30412f);
         circle.setScale(1.1);
         this.showNodeTooltip(node);
       });
       
       circle.on('pointerout', () => {
-        circle.setFillStyle(0x2a2a2a);
+        circle.setFillStyle(0x1d2620);
         circle.setScale(1.0);
         this.hideNodeTooltip();
       });

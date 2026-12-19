@@ -1,0 +1,491 @@
+/**
+ * Clean-room procedural backdrops for Primordial Swamp.
+ *
+ * Every layer is drawn from vector primitives through the caller's Phaser
+ * Graphics objects. No image downloads, no AI assets, no global RNG: a given
+ * seed always produces the same scene. Bright/detailed layers stay near the
+ * edges; the central UI band is deliberately dark and low-contrast so menu
+ * buttons, map nodes and combat HUD text remain readable.
+ */
+import Phaser from 'phaser';
+import { BiomeType } from '../types/Encounter.types';
+
+type Graphics = Phaser.GameObjects.Graphics;
+
+export interface BackdropLayer {
+  /** Draws into `g` (already positioned at the scene origin). */
+  draw: (g: Graphics) => void;
+  /** Optional scene update hook for subtle ambient motion. */
+  update?: (time: number, delta: number) => void;
+}
+
+export interface Backdrop {
+  layers: BackdropLayer[];
+  destroy: () => void;
+}
+
+/** A tiny deterministic PRNG so art never depends on Phaser/Math.random state. */
+function rng(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function hash(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function mix(a: number, b: number, t: number): number {
+  const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+  const br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+  return Phaser.Display.Color.GetColor(
+    Math.round(ar + (br - ar) * t),
+    Math.round(ag + (bg - ag) * t),
+    Math.round(ab + (bb - ab) * t)
+  );
+}
+
+/** Vertical colour wash. Details are confined to the given alpha band. */
+function sky(g: Graphics, w: number, h: number, top: number, bottom: number, bands = 24): void {
+  for (let i = 0; i < bands; i++) {
+    const t = i / (bands - 1);
+    g.fillStyle(mix(top, bottom, t), 1);
+    g.fillRect(0, (h * i) / bands, w, h / bands + 1);
+  }
+}
+
+/** Soft haze strips, stronger toward the outer edges than the UI centre. */
+function haze(g: Graphics, w: number, h: number, color: number, random: () => number): void {
+  for (let i = 0; i < 14; i++) {
+    const y = 150 + random() * 360;
+    const x = random() * w;
+    const width = 180 + random() * 420;
+    const alpha = 0.015 + random() * 0.03;
+    const edge = 0.45 + (Math.abs(x - w / 2) / (w / 2)) * 0.55;
+    g.fillStyle(color, alpha * edge);
+    g.fillEllipse(x, y, width, 12 + random() * 22);
+  }
+}
+
+/** Layered horizon ridges: distant first, near last, centre kept low. */
+function ridges(
+  g: Graphics, w: number, h: number, baseY: number,
+  colors: number[], random: () => number
+): void {
+  colors.forEach((color, index) => {
+    const amplitude = 34 - index * 6;
+    const y = baseY + index * 26;
+    g.fillStyle(color, 0.9 - index * 0.06);
+    g.beginPath();
+    g.moveTo(0, h);
+    g.lineTo(0, y);
+    for (let x = 0; x <= w; x += 40) {
+      const centreDamp = 0.35 + (Math.abs(x - w / 2) / (w / 2)) * 0.65;
+      g.lineTo(x, y + (random() - 0.5) * amplitude * centreDamp);
+    }
+    g.lineTo(w, h);
+    g.closePath();
+    g.fillPath();
+  });
+}
+
+/** Cypress / mangrove silhouettes: tapered trunks and layered canopies. */
+function swampTrees(
+  g: Graphics, w: number, h: number, groundY: number,
+  trunk: number, canopy: number, random: () => number
+): void {
+  for (let i = 0; i < 13; i++) {
+    const x = 20 + random() * (w - 40);
+    const height = 110 + random() * 170;
+    const width = 8 + random() * 14;
+    const centreDamp = 0.55 + (Math.abs(x - w / 2) / (w / 2)) * 0.45;
+    g.fillStyle(trunk, 0.75 * centreDamp);
+    g.fillTriangle(x - width, groundY, x + width, groundY, x + (random() - 0.5) * 8, groundY - height);
+    for (let layer = 0; layer < 3; layer++) {
+      const cy = groundY - height + layer * (height * 0.16);
+      const spread = width * (2.6 - layer * 0.45);
+      g.fillStyle(canopy, (0.4 + layer * 0.12) * centreDamp);
+      g.fillEllipse(x, cy, spread * 2, 20 + layer * 6);
+    }
+    // Knees / roots at the waterline.
+    for (let k = -1; k <= 1; k++) {
+      g.fillStyle(trunk, 0.5 * centreDamp);
+      g.fillTriangle(x + k * width, groundY, x + k * width + 5, groundY, x + k * width + 2, groundY - 14 - random() * 12);
+    }
+  }
+}
+
+/** Broad fern fronds: a rachis with paired tapering leaflets. */
+function fern(g: Graphics, x: number, y: number, size: number, color: number, flip: boolean): void {
+  const dir = flip ? -1 : 1;
+  g.lineStyle(2, color, 0.75);
+  g.lineBetween(x, y, x + dir * size * 0.9, y - size * 0.55);
+  for (let i = 1; i <= 7; i++) {
+    const t = i / 8;
+    const px = x + dir * size * 0.9 * t;
+    const py = y - size * 0.55 * t;
+    const len = size * 0.34 * (1 - t * 0.6);
+    g.lineStyle(1.5, color, 0.55);
+    g.lineBetween(px, py, px + dir * len * 0.35, py - len);
+    g.lineBetween(px, py, px - dir * len * 0.5, py - len * 0.72);
+  }
+}
+
+function fernThicket(g: Graphics, w: number, h: number, groundY: number, color: number, random: () => number): void {
+  for (let i = 0; i < 26; i++) {
+    const x = random() * w;
+    const size = 40 + random() * 90;
+    const centreDamp = 0.5 + (Math.abs(x - w / 2) / (w / 2)) * 0.5;
+    g.fillStyle(color, 0.22 * centreDamp);
+    g.fillEllipse(x, groundY - size * 0.2, size * 1.2, size * 0.4);
+    fern(g, x, groundY, size, color, random() > 0.5);
+  }
+}
+
+/** Reflective water strips and short ripples, dark enough for HUD text. */
+function water(
+  g: Graphics, w: number, h: number, y: number,
+  color: number, ripple: number, random: () => number
+): void {
+  g.fillStyle(color, 0.9);
+  g.fillRect(0, y, w, h - y);
+  for (let i = 0; i < 40; i++) {
+    const ry = y + random() * (h - y);
+    const x = random() * w;
+    const length = 20 + random() * 130;
+    g.lineStyle(1 + random(), ripple, 0.08 + random() * 0.16);
+    g.lineBetween(x, ry, x + length, ry);
+  }
+}
+
+/** Distant sauropod: body, column legs, arched neck and small head. */
+function sauropod(g: Graphics, x: number, y: number, scale: number, color: number): void {
+  g.fillStyle(color, 0.55);
+  g.fillEllipse(x, y, 150 * scale, 62 * scale);
+  for (let i = -2; i <= 2; i++) {
+    g.fillRect(x + i * 26 * scale - 6 * scale, y, 12 * scale, 72 * scale);
+  }
+  g.lineStyle(20 * scale, color, 0.55);
+  g.beginPath();
+  g.moveTo(x + 55 * scale, y - 10 * scale);
+  g.lineTo(x + 100 * scale, y - 90 * scale);
+  g.lineTo(x + 135 * scale, y - 110 * scale);
+  g.strokePath();
+  g.fillStyle(color, 0.55);
+  g.fillEllipse(x + 142 * scale, y - 112 * scale, 34 * scale, 18 * scale);
+  g.lineStyle(14 * scale, color, 0.45);
+  g.lineBetween(x - 70 * scale, y - 10 * scale, x - 130 * scale, y + 10 * scale);
+}
+
+/** Foreground theropod bust: head, jaw, neck and shoulder, as a silhouette. */
+function theropodBust(g: Graphics, x: number, y: number, scale: number, color: number, flip: boolean): void {
+  const d = flip ? -1 : 1;
+  g.fillStyle(color, 0.85);
+  g.fillEllipse(x, y + 62 * scale, 140 * scale, 155 * scale);
+  g.beginPath();
+  g.moveTo(x, y + 80 * scale);
+  g.lineTo(x + d * 16 * scale, y - 40 * scale);
+  g.lineTo(x + d * 46 * scale, y - 88 * scale);
+  g.lineTo(x + d * 92 * scale, y - 95 * scale);
+  g.lineTo(x + d * 120 * scale, y - 68 * scale);
+  g.lineTo(x + d * 112 * scale, y - 42 * scale);
+  g.lineTo(x + d * 60 * scale, y - 32 * scale);
+  g.lineTo(x + d * 48 * scale, y + 70 * scale);
+  g.closePath();
+  g.fillPath();
+  // Jaw line and a single amber eye, kept subtle.
+  g.lineStyle(2 * scale, color, 1);
+  g.lineBetween(x + d * 66 * scale, y - 30 * scale, x + d * 112 * scale, y - 38 * scale);
+  g.fillStyle(0xe8a735, 0.6);
+  g.fillCircle(x + d * 90 * scale, y - 78 * scale, 3 * scale);
+}
+
+/** Grounded contact shadows: stacked ellipses beneath a combatant's feet. */
+export function drawContactShadow(
+  g: Graphics, x: number, y: number, size: number, color: number
+): void {
+  g.fillStyle(0x000000, 0.38);
+  g.fillEllipse(x, y, size, size * 0.22);
+  g.fillStyle(0x000000, 0.24);
+  g.fillEllipse(x, y - 2, size * 0.72, size * 0.15);
+  g.lineStyle(2, color, 0.32);
+  g.strokeEllipse(x, y, size * 0.9, size * 0.2);
+}
+
+export interface BackdropOptions {
+  width: number;
+  height: number;
+  seed: string;
+  reducedMotion?: boolean;
+}
+
+/**
+ * Menu backdrop: misty Cretaceous swamp at dusk, asymmetric dinosaur framing.
+ * `spore` Graphics objects are animated only when motion is allowed.
+ */
+export function createMenuBackdrop(
+  scene: Phaser.Scene, options: BackdropOptions
+): Backdrop {
+  const { width: w, height: h } = options;
+  const random = rng(hash(`menu:${options.seed}`));
+  const layers: BackdropLayer[] = [];
+  const graphics: Graphics[] = [];
+
+  const make = (name: string): Graphics => {
+    const g = scene.add.graphics().setName(name).setDepth(0);
+    graphics.push(g);
+    return g;
+  };
+
+  const far = make('menu:sky');
+  sky(far, w, h, 0x101d1e, 0x2a4034);
+  haze(far, w, h, 0x9ec4ad, random);
+
+  const horizon = make('menu:horizon');
+  ridges(horizon, w, h, 300, [0x244038, 0x1d332c, 0x172920], random);
+  sauropod(horizon, w * 0.28, 300, 0.62, 0x14231f);
+
+  const mid = make('menu:canopy');
+  swampTrees(mid, w, h, 470, 0x15261f, 0x1c3328, random);
+
+  const near = make('menu:water');
+  water(near, w, h, 478, 0x12221f, 0x6e9f87, random);
+
+  const frame = make('menu:foreground');
+  fernThicket(frame, w, h, 540, 0x2b4b35, random);
+  theropodBust(frame, w - 86, 520, 1.05, 0x0c1714, true);
+  // Left framing is lower so the title block keeps its contrast.
+  fern(frame, 24, 620, 150, 0x213b2b, false);
+
+  layers.push({ draw: () => {} });
+
+  // Spores: static specks when reduced motion; slow drifting otherwise.
+  const spore = make('menu:spores');
+  const counts = 26;
+  const specs = Array.from({ length: counts }, () => ({
+    x: random() * w, y: 120 + random() * 540,
+    r: 1 + random() * 2, a: 0.15 + random() * 0.25
+  }));
+  const drawSpores = (offset: number): void => {
+    spore.clear();
+    for (const s of specs) {
+      spore.fillStyle(0xcfe6c4, s.a);
+      spore.fillCircle(s.x, ((s.y - offset) % 600 + 600) % 600 + 100, s.r);
+    }
+  };
+  drawSpores(0);
+  if (!options.reducedMotion) {
+    layers.push({
+      draw: () => {},
+      update: (time: number) => drawSpores((time * 0.008) % 600)
+    });
+  }
+
+  return {
+    layers,
+    destroy: () => {
+      graphics.forEach((g) => g.destroy());
+    }
+  };
+}
+
+export interface CombatPalette {
+  skyTop: number;
+  skyBottom: number;
+  ridge: number[];
+  tree: number;
+  canopy: number;
+  ground: number;
+  water: number;
+  ripple: number;
+  fern: number;
+}
+
+/** Deterministic palette selection — the live biome is the only input. */
+export function combatPalette(biome: BiomeType): CombatPalette {
+  return biome === BiomeType.FERN_PRAIRIES
+    ? {
+        skyTop: 0x4a2f1c, skyBottom: 0xb0703c,
+        ridge: [0x5e4026, 0x4a3320, 0x352619],
+        tree: 0x45301e, canopy: 0x6b4a28,
+        ground: 0x3d2d1e, water: 0x4a3521, ripple: 0x9a7646, fern: 0x8a6a32
+      }
+    : {
+        skyTop: 0x122527, skyBottom: 0x3c6a60,
+        ridge: [0x2b514d, 0x21433c, 0x19352f],
+        tree: 0x18352c, canopy: 0x275246,
+        ground: 0x26352a, water: 0x1c3a34, ripple: 0x65b5a6, fern: 0x3c6b4d
+      };
+}
+
+/** Biome-aware, layered combat arena. The centre band stays dark. */
+export function createCombatBackdrop(
+  scene: Phaser.Scene, options: BackdropOptions & { biome: BiomeType }
+): Backdrop {
+  const { width: w, height: h } = options;
+  const palette = combatPalette(options.biome);
+  const random = rng(hash(`combat:${options.biome}:${options.seed}`));
+  const graphics: Graphics[] = [];
+  const layers: BackdropLayer[] = [];
+  const make = (name: string): Graphics => {
+    const g = scene.add.graphics().setName(name).setDepth(0);
+    graphics.push(g);
+    return g;
+  };
+
+  const skyG = make('arena:sky');
+  sky(skyG, w, h, palette.skyTop, palette.skyBottom);
+  haze(skyG, w, h, options.biome === BiomeType.FERN_PRAIRIES ? 0xe8bd7c : 0x9fcdc0, random);
+
+  const ridgeG = make('arena:ridges');
+  ridges(ridgeG, w, h, 210, palette.ridge, random);
+
+  const midG = make('arena:midground');
+  if (options.biome === BiomeType.COASTAL_WETLANDS) {
+    swampTrees(midG, w, h, 460, palette.tree, palette.canopy, random);
+  } else {
+    // Rolling mesa faces instead of cypress trunks.
+    for (let i = 0; i < 9; i++) {
+      const x = random() * w;
+      const mw = 90 + random() * 180;
+      const mh = 60 + random() * 120;
+      midG.fillStyle(palette.tree, 0.55);
+      midG.fillRect(x, 460 - mh, mw, mh);
+      midG.fillStyle(palette.canopy, 0.35);
+      midG.fillEllipse(x + mw / 2, 460 - mh, mw, 18);
+    }
+  }
+
+  const floorY = Math.round(h / 2) + 60;
+  const floorG = make('arena:floor');
+  if (options.biome === BiomeType.COASTAL_WETLANDS) {
+    water(floorG, w, h, floorY, palette.ground, palette.ripple, random);
+    // Shallow reflective pools on the muddy bank.
+    for (let i = 0; i < 8; i++) {
+      const x = random() * w;
+      const y = floorY + 20 + random() * 140;
+      floorG.fillStyle(palette.water, 0.55);
+      floorG.fillEllipse(x, y, 50 + random() * 120, 8 + random() * 14);
+      floorG.lineStyle(1, palette.ripple, 0.2);
+      floorG.strokeEllipse(x, y, 50 + random() * 120, 8 + random() * 14);
+    }
+  } else {
+    floorG.fillStyle(palette.ground, 1);
+    floorG.fillRect(0, floorY, w, h - floorY);
+    for (let i = 0; i < 70; i++) {
+      const x = random() * w;
+      const y = floorY + random() * (h - floorY);
+      floorG.fillStyle(palette.ripple, 0.08 + random() * 0.12);
+      floorG.fillEllipse(x, y, 4 + random() * 18, 2 + random() * 5);
+    }
+  }
+
+  const detailG = make('arena:detail');
+  fernThicket(detailG, w, h, floorY + 6, palette.fern, random);
+  if (options.biome === BiomeType.COASTAL_WETLANDS) {
+    // Foreground reeds at the edges, clear of the centre combatants.
+    for (let i = 0; i < 22; i++) {
+      const x = i < 11 ? random() * 170 : w - random() * 170;
+      const hgt = 30 + random() * 90;
+      detailG.lineStyle(2, palette.fern, 0.5);
+      detailG.lineBetween(x, h - 20, x + (random() - 0.5) * 18, h - 20 - hgt);
+    }
+  }
+
+  if (!options.reducedMotion) {
+    // Faint ambient motes, deliberately sparse.
+    const motes = make('arena:motes');
+    const specs = Array.from({ length: 18 }, () => ({
+      x: random() * w, y: 100 + random() * 460, r: 1 + random(), a: 0.1 + random() * 0.16
+    }));
+    layers.push({
+      draw: () => {},
+      update: (time: number) => {
+        motes.clear();
+        for (const s of specs) {
+          motes.fillStyle(palette.ripple, s.a);
+          motes.fillCircle(s.x, ((s.y - time * 0.004) % 460 + 460) % 460 + 100, s.r);
+        }
+      }
+    });
+  }
+
+  return {
+    layers,
+    destroy: () => graphics.forEach((g) => g.destroy())
+  };
+}
+
+/** Low-contrast biome map backdrop: marsh channels or fern ridges/trails. */
+export function createMapBackdrop(
+  scene: Phaser.Scene, options: BackdropOptions & { biome: BiomeType }
+): Backdrop {
+  const { width: w, height: h } = options;
+  const random = rng(hash(`map:${options.biome}:${options.seed}`));
+  const graphics: Graphics[] = [];
+  const g = scene.add.graphics().setName('map:biomeBackdrop').setDepth(0);
+  graphics.push(g);
+
+  // Base wash: barely lighter than the panel background.
+  g.fillStyle(options.biome === BiomeType.FERN_PRAIRIES ? 0x241d17 : 0x16231f, 1);
+  g.fillRect(0, 0, w, h);
+
+  if (options.biome === BiomeType.COASTAL_WETLANDS) {
+    // Meandering channels and scattered islets behind the node graph.
+    for (let c = 0; c < 6; c++) {
+      let x = -60 + random() * 200;
+      const y0 = 120 + random() * 480;
+      g.lineStyle(16 + random() * 22, 0x21453f, 0.3);
+      g.beginPath();
+      g.moveTo(x, y0);
+      for (let step = 0; step < 7; step++) {
+        x += 150 + random() * 90;
+        g.lineTo(x, y0 + (random() - 0.5) * 130);
+      }
+      g.strokePath();
+    }
+    for (let i = 0; i < 34; i++) {
+      const x = random() * 880;
+      const y = 110 + random() * 520;
+      g.fillStyle(0x2b4a38, 0.25);
+      g.fillEllipse(x, y, 14 + random() * 46, 7 + random() * 18);
+    }
+  } else {
+    // Low fern ridges joined by faint trails.
+    for (let r = 0; r < 7; r++) {
+      const y = 140 + r * 82 + (random() - 0.5) * 30;
+      g.fillStyle(0x3d2e1d, 0.25);
+      g.beginPath();
+      g.moveTo(0, y + 80);
+      for (let x = 0; x <= 900; x += 60) {
+        g.lineTo(x, y + (random() - 0.5) * 30);
+      }
+      g.lineTo(900, y + 80);
+      g.closePath();
+      g.fillPath();
+      g.lineStyle(2, 0x6b5330, 0.16);
+      g.lineBetween(0, y + 30 + random() * 20, 900, y + 30 + random() * 20);
+    }
+    for (let i = 0; i < 40; i++) {
+      fern(g, random() * 880, 120 + random() * 540, 18 + random() * 32, 0x6a542e, random() > 0.5);
+    }
+  }
+
+  // Keep the far-right sidebar strip flat so its panels retain contrast.
+  g.fillStyle(0x141814, 0.55);
+  g.fillRect(w - 220, 0, 220, h);
+
+  return { layers: [], destroy: () => graphics.forEach((gd) => gd.destroy()) };
+}
+
+/** Advance every animated layer. Safe to call from a scene `update` hook. */
+export function updateBackdrop(backdrop: Backdrop, time: number, delta: number): void {
+  for (const layer of backdrop.layers) layer.update?.(time, delta);
+}

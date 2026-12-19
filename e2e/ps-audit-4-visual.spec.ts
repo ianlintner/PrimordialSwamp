@@ -1,0 +1,149 @@
+/**
+ * PS-AUDIT-4 visual proof. Real desktop captures of the recreated backdrops,
+ * grounded shadows and rebalanced map composition. No mocks, no AI assets.
+ *
+ * Captures default to Playwright's per-test outputDir (under test-results/),
+ * which CI retains on failure; PS_ARTIFACT_DIR can override it for deliberate
+ * collection into an evidence directory (e.g. ~/lab/artifacts/...).
+ */
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { BiomeType } from '../src/types/Encounter.types';
+import { resolveArtifactDir } from './artifactDir';
+import {
+  capture, waitAndClickWhere as clickWhere, dismissHowTo, gameSnapshot, waitForScene
+} from './helpers';
+
+const SEED = 'ps-audit-4-visuals';
+
+async function shoot(page: Page, testInfo: TestInfo, name: string): Promise<string> {
+  const dir = resolveArtifactDir(testInfo.outputDir);
+  mkdirSync(dir, { recursive: true });
+  const path = await capture(page, name, dir);
+  expect(path, `captured ${name}`).toBeTruthy();
+  return path;
+}
+
+async function startRun(page: Page, biome: BiomeType): Promise<void> {
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(1300);
+  await clickWhere(page, 'START NEW RUN', (c) =>
+    c.scene === 'MenuScene' && c.label.includes('START NEW RUN'));
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(900);
+
+  if (biome === BiomeType.FERN_PRAIRIES) {
+    await clickWhere(page, 'biome toggle', (c) =>
+      c.scene === 'CharacterSelectScene' && c.label === 'BIOME: Coastal Wetlands ↔');
+    await expect.poll(async () => (await gameSnapshot(page)).clickables.some((c) =>
+      c.scene === 'CharacterSelectScene' && c.label === 'BIOME: Fern Prairies ↔')).toBe(true);
+  }
+  await clickWhere(page, 'a dinosaur card', (c) =>
+    c.scene === 'CharacterSelectScene' && /DEINONYCHUS/.test(c.label) && /^panel:card-/.test(c.name));
+  await clickWhere(page, 'START RUN', (c) =>
+    c.scene === 'CharacterSelectScene' && c.label === 'START RUN');
+  await dismissHowTo(page);
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(700);
+}
+
+test('ps-audit-4: menu backdrop and button hierarchy', async ({ page }, testInfo) => {
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(1600);
+  await shoot(page, testInfo, 'ps-audit-4-menu-1280x720.png');
+  // Every named layer must have actually drawn geometry, not merely exist.
+  const layers = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MenuScene');
+    const names = ['menu:sky', 'menu:horizon', 'menu:canopy', 'menu:water',
+      'menu:foreground', 'menu:spores'];
+    return names.map((name) => ({
+      name,
+      draws: scene.children.getByName(name)?.commandBuffer?.length ?? 0
+    }));
+  });
+  for (const layer of layers) {
+    expect(layer.draws, `${layer.name} drew geometry`).toBeGreaterThan(0);
+  }
+});
+
+for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
+  test(`ps-audit-4: ${biome} map composition`, async ({ page }, testInfo) => {
+    await startRun(page, biome);
+    await shoot(page, testInfo, `ps-audit-4-map-${biome}-1280x720.png`);
+    const geometry = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('MapScene');
+      const mid = scene.nodes[1];
+      const bounds = mid.map((n: any) => n.visual.getBounds());
+      const header = scene.children.getByName('mapHeaderText');
+      const backdrop = scene.children.getByName('map:biomeBackdrop');
+      const backButton = scene.children.list.find((o: any) =>
+        typeof o?.text === 'string' && o.text.includes('BACK TO MENU'));
+      return {
+        rows: mid.map((n: any) => n.y),
+        top: Math.min(...bounds.map((b: any) => b.top)),
+        bottom: Math.max(...bounds.map((b: any) => b.bottom)),
+        left: Math.min(...bounds.map((b: any) => b.left)),
+        right: Math.max(...bounds.map((b: any) => b.right)),
+        widths: bounds.map((b: any) => b.width),
+        headerRight: header.getBounds().right,
+        headerLeft: header.getBounds().left,
+        backTop: backButton?.getBounds().top ?? Infinity,
+        backdropDraws: backdrop?.commandBuffer?.length ?? 0
+      };
+    });
+
+    // Three rows spread across the playable viewport, not the old compressed
+    // top band. Compare geometry rather than pinning layout constants.
+    expect(geometry.rows).toHaveLength(3);
+    expect(geometry.rows[0]).toBeGreaterThan(150);
+    expect(geometry.rows[2]).toBeGreaterThan(450);
+    expect(geometry.rows[2] - geometry.rows[0]).toBeGreaterThan(250);
+    expect(geometry.bottom).toBeLessThan(geometry.backTop);
+    // Node markers are ~60-64px circles, including their bright ring.
+    for (const width of geometry.widths) {
+      expect(width).toBeGreaterThanOrEqual(60);
+      expect(width).toBeLessThanOrEqual(90);
+    }
+    // Header sits over the map area, clear of both the mute button and sidebar.
+    expect(geometry.headerLeft).toBeGreaterThan(110);
+    expect(geometry.headerRight).toBeLessThan(900);
+    expect(geometry.backdropDraws).toBeGreaterThan(0);
+  });
+
+  test(`ps-audit-4: ${biome} combat arena`, async ({ page }, testInfo) => {
+    await startRun(page, biome);
+    await clickWhere(page, 'first available map node', (c) =>
+      c.scene === 'MapScene' && /^0-/.test(c.parentName));
+    await waitForScene(page, 'CombatScene');
+    await page.waitForTimeout(1000);
+    await shoot(page, testInfo, `ps-audit-4-combat-${biome}-1280x720.png`);
+    const arena = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('CombatScene');
+      const sprite = scene.children.getByName('playerSprite');
+      const shadow = scene.children.getByName('playerShadow');
+      const enemyShadow = scene.children.getByName('enemyShadow');
+      const spriteBounds = sprite.getBounds();
+      const backdropDraws = ['arena:sky', 'arena:ridges', 'arena:midground',
+        'arena:floor', 'arena:detail'].map((name) =>
+          scene.children.getByName(name)?.commandBuffer?.length ?? 0);
+      return {
+        draws: backdropDraws,
+        shadowDraws: [shadow?.commandBuffer?.length ?? 0, enemyShadow?.commandBuffer?.length ?? 0],
+        shadowX: shadow?.getData('contactX'),
+        shadowY: shadow?.getData('contactY'),
+        enemyShadowX: enemyShadow?.getData('contactX'),
+        spriteFeetY: spriteBounds.bottom,
+        spriteCenterX: spriteBounds.centerX
+      };
+    });
+    for (const draws of arena.draws) expect(draws).toBeGreaterThan(0);
+    for (const draws of arena.shadowDraws) expect(draws).toBeGreaterThan(0);
+    // Shadows are centred under the combatant and sit at the sprite's feet,
+    // not floating below the nameplate / health HUD.
+    expect(Math.abs(arena.shadowX - arena.spriteCenterX)).toBeLessThan(12);
+    expect(Math.abs(arena.shadowY - arena.spriteFeetY)).toBeLessThan(24);
+    expect(arena.enemyShadowX).toBeGreaterThan(arena.shadowX + 500);
+  });
+}

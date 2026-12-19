@@ -10,10 +10,10 @@ import { NodeType } from '../types/Encounter.types';
 
 type Point = { x: number; y: number };
 
-const BONE = 0xf0e4c8;
-const INK = 0x1a1a1a;
-const EMBER = 0xffa53b;
-const GOLD = 0xffd45a;
+const BONE = 0xfff4dc;
+const INK = 0x121a12;
+const EMBER = 0xffb347;
+const GOLD = 0xffe070;
 
 function polygon(graphics: Phaser.GameObjects.Graphics, color: number, points: Point[]): void {
   graphics.fillStyle(color, 1);

@@ -79,7 +79,10 @@ function makeScene(): any {
   scene.add = {
     graphics: () => {
       const g = track(makeObject());
-      for (const m of ['fillStyle', 'fillRect', 'lineStyle', 'lineBetween']) g[m] = vi.fn(() => g);
+      for (const m of ['fillStyle', 'fillRect', 'lineStyle', 'lineBetween',
+        'fillEllipse', 'strokeEllipse', 'fillCircle', 'fillTriangle', 'fillRoundedRect',
+        'fillPoints', 'beginPath', 'moveTo', 'lineTo', 'closePath', 'fillPath',
+        'strokePath', 'clear', 'setScale']) g[m] = vi.fn(() => g);
       return g;
     },
     rectangle: () => track(makeObject()),
@@ -100,7 +103,24 @@ function makeScene(): any {
   scene.input = { keyboard: { on: vi.fn() } };
   scene.cameras = { main: { fadeIn: vi.fn(), fadeOut: vi.fn(), once: vi.fn() } };
   scene.scene = { start: vi.fn(), isActive: () => true };
-  scene.events = { once: vi.fn() };
+  // Emulate Phaser's EventEmitter: `once` registers a listener that is removed
+  // after its first firing, so tests can drive create -> shutdown -> create ->
+  // shutdown and observe real listener consumption (not just registration
+  // counts, which a plain vi.fn() would never reflect).
+  const listeners = new Map<string, Array<() => void>>();
+  scene.events = {
+    once: vi.fn((event: string, fn: () => void) => {
+      const arr = listeners.get(event) ?? [];
+      arr.push(fn);
+      listeners.set(event, arr);
+    }),
+    emit: (event: string) => {
+      const arr = listeners.get(event) ?? [];
+      listeners.set(event, []);
+      for (const fn of arr) fn();
+    },
+    listenerCount: (event: string) => listeners.get(event)?.length ?? 0
+  };
   // Named objects must be retrievable for getByName-based UI updates.
   scene.register = (name: string, obj: any) => named.set(name, obj);
   return scene;
@@ -137,6 +157,57 @@ describe('CombatScene reused instance state', () => {
     expect(scene.turn).toBe(1);
     expect(scene.playerDefending).toBe(false);
     expect(scene.enemyDefending).toBe(false);
+  });
+
+  it('releases the procedural backdrop on shutdown and rebuilds it on the next create', () => {
+    const scene = makeScene();
+    init(scene);
+    scene.create();
+    const first = scene.backdrop;
+    expect(first).toBeTruthy();
+    const before = scene.children.list.filter((o: any) =>
+      typeof o.name === 'string' && o.name.startsWith('arena:')
+    ).map((o: any) => o.destroy);
+    expect(before.length).toBeGreaterThan(0);
+    scene.events.emit('shutdown');
+    expect(scene.backdrop).toBeUndefined();
+    // The backdrop's Graphics were destroyed; a second visit cannot animate
+    // the disposed instance, and repeated shutdown is a no-op.
+    for (const destroy of before) expect(destroy).toHaveBeenCalledTimes(1);
+    // A second shutdown with no intervening create() must not have a listener
+    // to run: the once-listener was consumed, so nothing further is disposed.
+    scene.events.emit('shutdown');
+    for (const destroy of before) expect(destroy).toHaveBeenCalledTimes(1);
+    scene.create();
+    expect(scene.backdrop).toBeTruthy();
+    expect(scene.backdrop).not.toBe(first);
+  });
+
+  it('re-arms the shutdown hook across repeated lifecycles (create -> shutdown)', () => {
+    const scene = makeScene();
+    init(scene);
+
+    // First lifecycle.
+    scene.create();
+    const first = scene.backdrop;
+    expect(scene.events.listenerCount('shutdown')).toBe(1);
+    scene.events.emit('shutdown');
+    expect(scene.backdrop).toBeUndefined();
+
+    // Second lifecycle: the hook must be armed again, and a fresh backdrop
+    // disposed when it fires. This is the real fail mode — a one-shot flag
+    // that never resets would leave the second shutdown unarmed.
+    scene.create();
+    const second = scene.backdrop;
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    expect(scene.events.listenerCount('shutdown')).toBe(1);
+    scene.events.emit('shutdown');
+    expect(scene.backdrop).toBeUndefined();
+
+    // Third lifecycle still re-arms.
+    scene.create();
+    expect(scene.events.listenerCount('shutdown')).toBe(1);
   });
 
   it('dims the ability button and shows the cooldown while it is active', () => {

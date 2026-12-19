@@ -4,6 +4,9 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import {
+  createMenuBackdrop, updateBackdrop, type Backdrop
+} from '../art/BiomeArt';
 
 export class MenuScene extends Phaser.Scene {
   private titleText!: Phaser.GameObjects.Text;
@@ -12,6 +15,10 @@ export class MenuScene extends Phaser.Scene {
   private codexButton!: Phaser.GameObjects.Container;
   private settingsButton!: Phaser.GameObjects.Container;
   private particles!: Phaser.GameObjects.Particles.ParticleEmitter;
+  private backdrop?: Backdrop;
+  /** Guards the one-time shutdown hook so repeated create() calls (Phaser
+   * reuses scene instances) never stack duplicate once-listeners. */
+  private backdropShutdownHooked = false;
 
   constructor() {
     super({ key: SCENE_KEYS.MENU });
@@ -47,14 +54,11 @@ export class MenuScene extends Phaser.Scene {
     // Gradient background with atmosphere
     this.createAtmosphericBackground(WIDTH, HEIGHT);
     
-    // Floating particles for ambiance
-    this.createAmbientParticles(WIDTH, HEIGHT);
-    
+    // Floating particles for ambiance (spores come from the backdrop layer).
+    if (!this.reducedMotion) this.createAmbientParticles(WIDTH, HEIGHT);
+
     // Title with glow effect
     this.createPolishedTitle(WIDTH);
-    
-    // Decorative dinosaur silhouettes
-    this.createDinoSilhouettes(WIDTH);
     
     // Menu buttons with polish. A saved run adds CONTINUE RUN above START and
     // shifts the stack up so everything still fits above the fact bar.
@@ -85,8 +89,9 @@ export class MenuScene extends Phaser.Scene {
       WIDTH / 2,
       startY,
       'START NEW RUN',
-      0x4a9d5f,
-      () => this.startGame()
+      0x7fe0a0,
+      () => this.startGame(),
+      true
     );
     buttons.push(this.startButton);
 
@@ -94,7 +99,7 @@ export class MenuScene extends Phaser.Scene {
       WIDTH / 2,
       startY + buttonSpacing,
       'CODEX',
-      0x4a8bd9,
+      0x8fd2a6,
       () => this.openCodex()
     );
     buttons.push(this.codexButton);
@@ -103,7 +108,7 @@ export class MenuScene extends Phaser.Scene {
       WIDTH / 2,
       startY + buttonSpacing * 2,
       'SETTINGS',
-      0x888888,
+      0x8fd2a6,
       () => this.openSettings()
     );
     buttons.push(this.settingsButton);
@@ -114,7 +119,7 @@ export class MenuScene extends Phaser.Scene {
     // Version info with subtle styling
     this.add.text(WIDTH - 20, HEIGHT - 20, 'v0.1.0', {
       fontSize: '12px',
-      color: '#444444',
+      color: '#8a9e8d',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(1);
 
@@ -124,33 +129,44 @@ export class MenuScene extends Phaser.Scene {
     
     // Fun fact at bottom
     this.displayRandomFact();
+
+    // Phaser reuses scene instances. Release the backdrop's Graphics on
+    // shutdown so a later create() cannot animate graphics from this visit,
+    // and re-arm the guard so the next lifecycle registers a fresh listener.
+    if (!this.backdropShutdownHooked) {
+      this.backdropShutdownHooked = true;
+      this.events.once('shutdown', () => {
+        this.disposeBackdrop();
+        this.backdropShutdownHooked = false;
+      });
+    }
+  }
+
+  /** Destroys the backdrop once; safe to call more than once. */
+  private disposeBackdrop(): void {
+    const backdrop = this.backdrop;
+    this.backdrop = undefined;
+    backdrop?.destroy();
+  }
+
+  update(time: number, delta: number): void {
+    if (this.backdrop && this.scene.isActive()) updateBackdrop(this.backdrop, time, delta);
   }
 
   private createAtmosphericBackground(width: number, height: number): void {
-    // Dark gradient background
-    const graphics = this.add.graphics();
-    
-    // Create gradient effect with multiple rectangles
-    for (let i = 0; i < 20; i++) {
-      const t = i / 20;
-      const r = Math.floor(26 + (14 * t));
-      const g = Math.floor(26 + (34 * t));
-      const b = Math.floor(26 + (19 * t));
-      graphics.fillStyle(Phaser.Display.Color.GetColor(r, g, b), 1);
-      graphics.fillRect(0, (height / 20) * i, width, height / 20 + 1);
-    }
-    
-    // Add subtle vignette effect
-    const vignette = this.add.graphics();
-    vignette.fillStyle(0x000000, 0);
-    vignette.fillRect(0, 0, width, height);
-    
-    // Atmospheric fog at bottom
-    for (let i = 0; i < 5; i++) {
-      const fogAlpha = 0.03 - (i * 0.005);
-      graphics.fillStyle(0x4a9d5f, fogAlpha);
-      graphics.fillRect(0, height - 150 + (i * 30), width, 30);
-    }
+    this.disposeBackdrop();
+    const reducedMotion =
+      GameStateManager.getInstance().getSettings().accessibility.reducedMotion === true;
+    this.backdrop = createMenuBackdrop(this, {
+      width,
+      height,
+      seed: 'primordial-swamp-menu',
+      reducedMotion
+    });
+  }
+
+  private get reducedMotion(): boolean {
+    return GameStateManager.getInstance().getSettings().accessibility.reducedMotion === true;
   }
 
   private createAmbientParticles(width: number, height: number): void {
@@ -201,55 +217,17 @@ export class MenuScene extends Phaser.Scene {
     line.lineStyle(2, 0x4a9d5f, 0.5);
     line.lineBetween(width / 2 - 180, 255, width / 2 + 180, 255);
     
-    // Animate title with gentle float
-    this.tweens.add({
-      targets: [this.titleText, shadowText],
-      y: '+=8',
-      duration: 3000,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut'
-    });
-  }
-
-  private createDinoSilhouettes(width: number): void {
-    // Left dinosaur silhouette
-    const leftDino = this.add.graphics();
-    leftDino.fillStyle(0x2a3a2a, 0.3);
-    this.drawDinoSilhouette(leftDino, 80, 320, 0.8, false);
-    
-    // Right dinosaur silhouette
-    const rightDino = this.add.graphics();
-    rightDino.fillStyle(0x2a3a2a, 0.3);
-    this.drawDinoSilhouette(rightDino, width - 80, 320, 0.8, true);
-    
-    // Subtle animation
-    this.tweens.add({
-      targets: [leftDino, rightDino],
-      alpha: { from: 0.3, to: 0.5 },
-      duration: 2000,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut'
-    });
-  }
-
-  private drawDinoSilhouette(graphics: Phaser.GameObjects.Graphics, x: number, y: number, scale: number, flipX: boolean): void {
-    const dir = flipX ? -1 : 1;
-    graphics.beginPath();
-    graphics.moveTo(x, y);
-    graphics.lineTo(x + (30 * dir * scale), y - 60 * scale);
-    graphics.lineTo(x + (50 * dir * scale), y - 80 * scale);
-    graphics.lineTo(x + (70 * dir * scale), y - 70 * scale);
-    graphics.lineTo(x + (60 * dir * scale), y - 40 * scale);
-    graphics.lineTo(x + (80 * dir * scale), y - 20 * scale);
-    graphics.lineTo(x + (100 * dir * scale), y + 10 * scale);
-    graphics.lineTo(x + (80 * dir * scale), y + 40 * scale);
-    graphics.lineTo(x + (40 * dir * scale), y + 40 * scale);
-    graphics.lineTo(x + (30 * dir * scale), y + 20 * scale);
-    graphics.lineTo(x, y);
-    graphics.closePath();
-    graphics.fill();
+    // Animate title with gentle float (disabled under reducedMotion).
+    if (!this.reducedMotion) {
+      this.tweens.add({
+        targets: [this.titleText, shadowText],
+        y: '+=8',
+        duration: 3000,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut'
+      });
+    }
   }
 
   private createPolishedButton(
@@ -257,27 +235,34 @@ export class MenuScene extends Phaser.Scene {
     y: number,
     text: string,
     color: number,
-    callback: () => void
+    callback: () => void,
+    primary = false
   ): Phaser.GameObjects.Container {
     const container = this.add.container(x, y);
     const buttonWidth = 280;
     const buttonHeight = 50;
-    
+
     // Button shadow
     const shadow = this.add.rectangle(4, 4, buttonWidth, buttonHeight, 0x000000, 0.3);
     shadow.setStrokeStyle(0);
-    
-    // Button background
-    const bg = this.add.rectangle(0, 0, buttonWidth, buttonHeight, 0x1a1a1a, 1);
-    bg.setStrokeStyle(2, color);
-    
+
+    // Primary CTA gets a filled accent plate; secondaries share a quieter
+    // frame. Bounds are identical, so every existing E2E selector still works.
+    const bg = this.add.rectangle(
+      0, 0, buttonWidth, buttonHeight, primary ? color : 0x18221c, primary ? 0.92 : 1
+    );
+    bg.setStrokeStyle(primary ? 3 : 2, color, primary ? 1 : 0.85);
+
     // Button highlight (top edge)
-    const highlight = this.add.rectangle(0, -buttonHeight/2 + 2, buttonWidth - 4, 2, color, 0.3);
+    const highlight = this.add.rectangle(
+      0, -buttonHeight/2 + 2, buttonWidth - 4, primary ? 4 : 2, color, primary ? 0.9 : 0.35
+    );
     
     // Button text
+    const labelColor = primary ? '#102418' : `#${color.toString(16).padStart(6, '0')}`;
     const label = this.add.text(0, 0, text, {
       fontSize: '20px',
-      color: `#${color.toString(16).padStart(6, '0')}`,
+      color: labelColor,
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
     }).setOrigin(0.5);
@@ -296,8 +281,8 @@ export class MenuScene extends Phaser.Scene {
         duration: 100,
         ease: 'Power2'
       });
-      bg.setFillStyle(color, 0.2);
-      label.setColor('#ffffff');
+      bg.setFillStyle(primary ? 0x9ff0b8 : 0x2a3a2e, 1);
+      label.setColor(primary ? '#0c1c12' : '#ffffff');
     });
     
     bg.on('pointerout', () => {
@@ -308,8 +293,8 @@ export class MenuScene extends Phaser.Scene {
         duration: 100,
         ease: 'Power2'
       });
-      bg.setFillStyle(0x1a1a1a, 1);
-      label.setColor(`#${color.toString(16).padStart(6, '0')}`);
+      bg.setFillStyle(primary ? color : 0x18221c, primary ? 0.92 : 1);
+      label.setColor(labelColor);
     });
     
     bg.on('pointerdown', () => {
