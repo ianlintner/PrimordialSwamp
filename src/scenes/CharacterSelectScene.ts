@@ -505,14 +505,16 @@ export class CharacterSelectScene extends Phaser.Scene {
       : this.add.container(0, 22);
 
     const requirement = requirementText(dinoData);
-    const description = this.add.text(0, selectable ? 118 : 34,
+    const description = this.add.text(0, selectable ? 116 : 32,
       selectable ? dinoData.description : requirement, {
         fontSize: selectable ? '12px' : '14px',
         color: selectable ? '#b8c8ba' : '#ffd43b',
         fontFamily: 'Courier New, monospace',
         wordWrap: { width: innerWidth },
         align: 'center',
-        lineSpacing: 4
+        // Tight leading keeps five-line descriptions (e.g. Pteranodon) clear
+        // of the card's bottom border.
+        lineSpacing: 2
       }).setOrigin(0.5, 0).setName(`description:${dinoData.id}`);
 
     container.add([shadow, bg, accent, iconBg, dinoGraphics, name, roleBg, role, detail, description]);

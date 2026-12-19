@@ -347,6 +347,31 @@ test('layout: CharacterSelectScene leaves a gap between stat rows and the descri
   }
 });
 
+test('layout: CharacterSelectScene descriptions keep bottom padding inside every card', async ({ page }) => {
+  await openCharacterSelect(page);
+  const gaps = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    const out: { card: string; padding: number }[] = [];
+    for (const card of scene.children.list as any[]) {
+      if (card.type !== 'Container' || !String(card.getData?.('panel')).startsWith('card-')) continue;
+      const panel = card.list.find((o: any) => o.name === `panel:${card.getData('panel')}`);
+      const description = card.list.find((o: any) =>
+        typeof o.name === 'string' && o.name.startsWith('description:')
+      );
+      if (!panel || !description) continue;
+      out.push({
+        card: card.getData('panel'),
+        padding: panel.getBounds().bottom - description.getBounds().bottom
+      });
+    }
+    return out;
+  });
+  expect(gaps.length, 'every card has a named description').toBeGreaterThanOrEqual(3);
+  for (const gap of gaps) {
+    expect(gap.padding, `${gap.card}: bottom padding`).toBeGreaterThanOrEqual(8);
+  }
+});
+
 test('layout: CharacterSelectScene stays clean with a card selected', async ({ page }) => {
   await openCharacterSelect(page);
   await clickWhere(page, 'a dinosaur card', (c) =>
