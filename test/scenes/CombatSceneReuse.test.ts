@@ -18,9 +18,17 @@ vi.mock('../../src/art/DinoArt', () => ({
   }
 }));
 vi.mock('../../src/utils/transition', () => ({ fadeInScene: vi.fn(), fadeToScene: vi.fn() }));
-vi.mock('../../src/ui/portraitShell', () => ({ refreshPortraitBinding: vi.fn() }));
+vi.mock('../../src/ui/portraitShell', () => ({
+  refreshPortraitBinding: vi.fn(),
+  isPortraitCompanionActive: vi.fn(() => false),
+  onPortraitCompanionChange: vi.fn(() => vi.fn())
+}));
 
 import { CombatScene, dedupeRejectionLog } from '../../src/scenes/CombatScene';
+import {
+  isPortraitCompanionActive,
+  onPortraitCompanionChange
+} from '../../src/ui/portraitShell';
 
 /** Text stub with a measurable height, so tooltip geometry can be asserted. */
 function makeText(text = ''): any {
@@ -39,7 +47,7 @@ function makeText(text = ''): any {
   };
   for (const m of [
     'setData', 'getData', 'setStrokeStyle', 'setAlpha', 'setOrigin',
-    'setInteractive', 'setSize', 'setVisible', 'setColor', 'destroy', 'setDepth'
+    'setInteractive', 'setSize', 'setColor', 'destroy', 'setDepth'
   ]) obj[m] = vi.fn((...args: any[]) => {
     if (m === 'setData') (obj.data ??= {})[args[0]] = args[1];
     if (m === 'getData') return obj.data?.[args[0]];
@@ -52,6 +60,7 @@ function makeText(text = ''): any {
     return obj;
   });
   obj.on = vi.fn();
+  obj.setVisible = vi.fn((value: boolean) => { obj.visible = value; return obj; });
   return obj;
 }
 
@@ -265,6 +274,42 @@ describe('CombatScene reused instance state', () => {
     expect(play).toHaveBeenCalledWith('actionBlocked');
     expect(play).not.toHaveBeenCalledWith('flee');
     expect(logText.text).toContain('cannot flee from the boss');
+  });
+  it('hides the duplicated canvas HUD only while the portrait deck is active, restoring it on rotation', () => {
+    const scene = makeScene();
+    init(scene);
+    scene.create();
+    const names = ['btn_attack', 'btn_defend', 'btn_ability', 'btn_flee', 'turnPill', 'turnText'];
+    for (const name of names) expect(scene.children.getByName(name)).toBeTruthy();
+
+    const portraitActive = vi.mocked(isPortraitCompanionActive);
+    portraitActive.mockReturnValue(true);
+    const listener = vi.mocked(onPortraitCompanionChange).mock.calls.at(-1)?.[0] as () => void;
+    expect(listener, 'scene subscribes to portrait shell changes').toBeTypeOf('function');
+    listener();
+    for (const name of names) {
+      expect(scene.children.getByName(name).visible, `${name} hidden in portrait`).toBe(false);
+    }
+    const hints = scene.children.list.filter((o: any) => o.name === 'keyboardHint');
+    expect(hints.length).toBe(4);
+    for (const hint of hints) expect(hint.visible).toBe(false);
+
+    portraitActive.mockReturnValue(false);
+    listener(); // orientation change back to landscape
+    for (const name of names) {
+      expect(scene.children.getByName(name).visible, `${name} restored in landscape`).toBe(true);
+    }
+    for (const hint of hints) expect(hint.visible).toBe(true);
+    portraitActive.mockReturnValue(false);
+  });
+
+  it('unsubscribes from portrait changes on shutdown so a reused scene cannot restore stale HUD', () => {
+    const scene = makeScene();
+    init(scene);
+    scene.create();
+    expect(vi.mocked(onPortraitCompanionChange)).toHaveBeenCalled();
+    scene.events.emit('shutdown');
+    expect(scene.unsubscribePortrait).toBeUndefined();
   });
 });
 

@@ -111,17 +111,32 @@ async function canvasGaps(
 /**
  * The canvas must be centred in exactly one place. Centring in both CSS (flex)
  * and Phaser (CENTER_BOTH margins) offsets it and leaves asymmetric gaps.
+ *
+ * PS-AUDIT-5: portrait is the exception — the stage is top-docked so the
+ * companion panel gets the remaining ~600px, and only horizontal centring
+ * applies. Landscape/desktop keep strict two-axis centring.
  */
-async function expectCanvasCentred(page: Page, where: string): Promise<void> {
+async function expectCanvasCentred(
+  page: Page,
+  where: string,
+  mode: 'centred' | 'top-docked' = 'centred'
+): Promise<void> {
   const g = await canvasGaps(page);
   expect(
     Math.abs(g.left - g.right),
     `${where}: canvas horizontally centred (left=${g.left.toFixed(1)}, right=${g.right.toFixed(1)})`
   ).toBeLessThanOrEqual(1);
-  expect(
-    Math.abs(g.top - g.bottom),
-    `${where}: canvas vertically centred (top=${g.top.toFixed(1)}, bottom=${g.bottom.toFixed(1)})`
-  ).toBeLessThanOrEqual(1);
+  if (mode === 'top-docked') {
+    expect(
+      g.top,
+      `${where}: canvas top-docked, no empty top band (top=${g.top.toFixed(1)})`
+    ).toBeLessThanOrEqual(24);
+  } else {
+    expect(
+      Math.abs(g.top - g.bottom),
+      `${where}: canvas vertically centred (top=${g.top.toFixed(1)}, bottom=${g.bottom.toFixed(1)})`
+    ).toBeLessThanOrEqual(1);
+  }
 }
 
 /** Primary actions only: decorative hit areas (e.g. the how-to backdrop) are not touch targets. */
@@ -171,7 +186,7 @@ test('portrait prompt is crisp, dismissible, remembered and never blocks taps [p
   }, ROTATE_OVERLAY);
   expect(hitTest.tag, 'dismissed overlay does not intercept the canvas').toBe('CANVAS');
   expect(hitTest.overlayVisible).toBe('none');
-  await expectCanvasCentred(page, 'portrait');
+  await expectCanvasCentred(page, 'portrait', 'top-docked');
 
   await page.reload();
   await waitForScene(page, 'MenuScene');
@@ -193,6 +208,87 @@ test('portrait prompt is crisp, dismissible, remembered and never blocks taps [p
   await tapWhere(page, 'first map node', (c) => c.scene === 'MapScene' && /^0-/.test(c.parentName));
   await waitForScene(page, 'CombatScene');
   expect((await combatSnapshot(page)).active, 'portrait tap started combat').toBe(true);
+});
+
+test('portrait play top-docks the stage at both phone sizes [phone]', async ({ page }) => {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 360, height: 740 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/?seed=${SEED}`);
+    await waitForScene(page, 'MenuScene');
+    await page.evaluate(() => sessionStorage.setItem('ps-portrait-continue-dismissed', '1'));
+    await page.reload();
+    await waitForScene(page, 'MenuScene');
+    await page.waitForTimeout(700);
+    await expectCanvasCentred(page, `${viewport.width}x${viewport.height} portrait`, 'top-docked');
+    const bottomGap = (await canvasGaps(page)).bottom;
+    expect(bottomGap, 'reclaimed space below the stage for the portrait panel')
+      .toBeGreaterThan(viewport.height * 0.55);
+  }
+});
+
+test('portrait combat has one touch deck: canvas HUD hidden, structured panel readable [phone]', async ({ page }) => {
+  await page.setViewportSize(PORTRAIT);
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.evaluate(() => sessionStorage.setItem('ps-portrait-continue-dismissed', '1'));
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(700);
+  await tapWhere(page, 'START NEW RUN', (c) => c.scene === 'MenuScene' && /START NEW RUN/.test(c.label));
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(600);
+  await tapWhere(page, 'a dinosaur card', (c) => c.scene === 'CharacterSelectScene' && /^panel:card-/.test(c.name));
+  await tapWhere(page, 'START RUN', (c) => c.scene === 'CharacterSelectScene' && /START RUN/.test(c.label));
+  await expect.poll(async () => {
+    const scenes = (await gameSnapshot(page)).scenes;
+    return scenes.includes('MapScene') || scenes.includes('HowToScene');
+  }, { timeout: 15_000 }).toBe(true);
+  await dismissHowTo(page);
+  await tapWhere(page, 'first map node', (c) => c.scene === 'MapScene' && /^0-/.test(c.parentName));
+  await waitForScene(page, 'CombatScene');
+
+  const hud = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const names = ['btn_attack', 'btn_defend', 'btn_ability', 'btn_flee', 'turnPill', 'turnText'];
+    const visible = (name: string) => scene.children.getByName(name)?.visible !== false;
+    return {
+      visible: names.filter(visible),
+      hints: scene.children.list.filter((o: any) => o.name === 'keyboardHint' && o.visible !== false).length,
+      stage: ['playerSprite', 'enemySprite', 'enemyHealthPanel', 'playerStaminaPanel']
+        .filter((name) => !!scene.children.getByName(name))
+    };
+  });
+  expect(hud.visible, 'no duplicated desktop action/turn HUD on the canvas').toEqual([]);
+  expect(hud.hints, 'no keyboard hints on the canvas').toBe(0);
+  expect(hud.stage.length, 'battle stage art and vitals remain visible').toBe(4);
+
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await expect(panel.locator('[data-role="readout"]')).toBeVisible();
+  await expect(panel.locator('[data-role="readout"]')).toContainText(/ENEMY INTENT/i);
+  await expect(panel.locator('.ps-portrait-vital')).toHaveCount(3);
+  await expect(panel.locator('[data-role="combat-log"]')).not.toBeEmpty();
+  for (const id of ['attack', 'defend', 'ability', 'flee']) {
+    const button = panel.locator(`[data-action="${id}"]`);
+    await expect(button.locator('.ps-action-label')).toBeVisible();
+    await expect(button.locator('.ps-action-sub')).toBeVisible();
+    const box = (await button.boundingBox())!;
+    expect(box.height, `${id} touch height >= 44`).toBeGreaterThanOrEqual(44);
+  }
+  const colors = await panel.locator('button[data-action]').evaluateAll((buttons) =>
+    Object.fromEntries(buttons.map((b) => [
+      b.dataset.action,
+      getComputedStyle(b).borderTopColor
+    ]))
+  );
+  expect(new Set(Object.values(colors)).size, 'four distinct semantic accents').toBe(4);
+
+  // Rotation back to landscape must restore the desktop canvas HUD at once.
+  await page.setViewportSize(LANDSCAPE);
+  await expect(panel, 'panel clears on rotation').toBeHidden();
+  await expect.poll(async () => page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return scene.children.getByName('btn_attack')?.visible === true;
+  })).toBe(true);
 });
 
 test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', async ({ page }) => {

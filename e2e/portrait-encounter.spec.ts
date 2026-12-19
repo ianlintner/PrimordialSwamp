@@ -2,7 +2,6 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import {
   capture,
-  clickWhere,
   combatSnapshot,
   dismissHowTo,
   gameSnapshot,
@@ -46,10 +45,31 @@ async function startRunToMap(page: Page): Promise<void> {
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await waitForScene(page, 'CharacterSelectScene');
   await page.waitForTimeout(900);
-  await tapWhere(page, 'a dinosaur card', (c) =>
-    c.scene === 'CharacterSelectScene' && !['BACK', 'START RUN'].includes(c.label)
-  );
-  await tapWhere(page, 'START RUN', (c) => c.scene === 'CharacterSelectScene' && c.label === 'START RUN');
+  // Selection is applied only after the scene's camera fade/tweens settle;
+  // a tap delivered while they run is ignored. Observe real state and re-tap
+  // a card when needed instead of trusting a fixed sleep on a busy CI runner.
+  const startEnabled = () =>
+    page.evaluate(() => {
+      const scene = (window as any).__psGame?.scene?.getScene('CharacterSelectScene');
+      const button = scene?.children?.getByName('startButton');
+      return button?.getData('enabled') === true;
+    });
+  const card = (c: { scene: string; label: string }) =>
+    c.scene === 'CharacterSelectScene' && !['BACK', 'START RUN'].includes(c.label);
+  for (let attempt = 0; attempt < 10 && !(await startEnabled()); attempt++) {
+    await tapWhere(page, 'a dinosaur card', card);
+    await page.waitForTimeout(250);
+  }
+  await expect.poll(startEnabled, { timeout: 5_000, message: 'card selection enables START RUN' }).toBe(true);
+  const startRun = (c: { scene: string; label: string }) =>
+    c.scene === 'CharacterSelectScene' && c.label === 'START RUN';
+  await expect
+    .poll(async () => (await gameSnapshot(page)).clickables.some(startRun), {
+      timeout: 10_000,
+      message: 'card selection exposes a clickable START RUN'
+    })
+    .toBe(true);
+  await tapWhere(page, 'START RUN', startRun);
   await dismissHowTo(page);
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(600);
@@ -177,14 +197,17 @@ test('portrait combat panel shows live intent/vitals and a real attack changes v
 });
 
 test('portrait combat disabled actions cannot double-fire [phone]', async ({ page }) => {
-  // Install the virtual clock BEFORE any navigation/timers so Phaser's RAF
-  // loop and `time.delayedCall` are driven by Playwright's clock, not wall
-  // time. This makes the enemy-turn unlock deterministic: the second trusted
-  // touch can be held across the unlock without racing a ~1.17s CDP round-trip.
-  await page.clock.install();
+  // Install the virtual clock only AFTER reaching CombatScene. Installing it
+  // before navigation freezes Phaser's camera fade and tween clock, so card
+  // selection never registers and START RUN stays disabled (CI saw this as
+  // "No clickable START RUN"). Once in combat, driving RAF and
+  // `time.delayedCall` from the virtual clock makes the enemy-turn unlock
+  // deterministic: the second trusted touch can be held across the unlock
+  // without racing a ~1.17s CDP round-trip.
   await boot(page, PORTRAIT);
   await startRunToMap(page);
   await enterFirstFight(page);
+  await page.clock.install();
 
   const snapshot = await combatSnapshot(page);
   expect(snapshot.active).toBe(true);
