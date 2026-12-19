@@ -22,6 +22,20 @@ const BANNER_STORAGE_KEY = 'primordial_swamp_unlock_banner';
 const BANNER_PREFIX = 'Unlocked: ';
 
 /**
+ * Header layout. The title/banner sits high enough that even the two-line
+ * worst case clears the biome toggle (whose top edge is BIOME_Y - 26) by at
+ * least 16px. The divider sits in the gap, never touching either element.
+ */
+const TITLE_Y = 28;
+const TITLE_FONT_SIZE = 36;
+const BANNER_Y = 28;
+const BANNER_FONT_SIZE = 18;
+const DIVIDER_Y = 84;
+const BIOME_Y = 118;
+/** Card top edge = CARD_Y - 210; pager hit area starts at y=610. */
+const CARD_Y = 388;
+
+/**
  * Only canonical species names may appear in a restored banner. Crafted or
  * arbitrary sessionStorage values are ignored rather than rendered verbatim.
  */
@@ -48,7 +62,8 @@ export function requirementText(dino: DinoData): string {
   const condition = dino.unlockCondition;
   if (condition?.description) return condition.description;
   if (!condition || condition.type === 'always') return '';
-  return `Unlock requirement: ${condition.type}${condition.value !== undefined ? ` ${condition.value}` : ''}`;
+  const type = condition.type.replace(/_/g, ' ');
+  return `Unlock requirement: ${type}${condition.value !== undefined ? ` ${condition.value}` : ''}`;
 }
 
 export class CharacterSelectScene extends Phaser.Scene {
@@ -248,16 +263,18 @@ export class CharacterSelectScene extends Phaser.Scene {
   private restoreTitle(): void {
     this.titleShadow
       ?.setText('SELECT YOUR DINOSAUR')
-      .setFontSize(42)
-      .setY(63)
+      .setFontSize(TITLE_FONT_SIZE)
+      .setY(TITLE_Y + 3)
       .setColor('#1a1a1a')
-      .setStroke('#1a1a1a', 0);
+      .setStroke('#1a1a1a', 0)
+      .setName('titleShadow');
     this.titleMain
       ?.setText('SELECT YOUR DINOSAUR')
-      .setFontSize(42)
-      .setY(60)
+      .setFontSize(TITLE_FONT_SIZE)
+      .setY(TITLE_Y)
       .setColor('#4a9d5f')
-      .setStroke('#2a5a3a', 2);
+      .setStroke('#2a5a3a', 2)
+      .setName('titleMain');
   }
 
   /** Read-only probe for the one-shot banner state (E2E and unit regressions). */
@@ -267,7 +284,7 @@ export class CharacterSelectScene extends Phaser.Scene {
 
   /** Rebuild all cards and page controls for the current page. */
   private rebuildCards(): void {
-    const { WIDTH, HEIGHT } = GAME_CONFIG;
+    const { WIDTH } = GAME_CONFIG;
     // Cancel every prior tween and handler before discarding old card objects.
     for (const card of this.dinosaurCards.values()) {
       this.tweens.killTweensOf(card);
@@ -289,7 +306,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     // Final page has one card, centred; all other pages are evenly spread.
     const totalWidth = (cardWidth * species.length) + (cardSpacing * (species.length - 1));
     const startX = (WIDTH - totalWidth) / 2 + cardWidth / 2;
-    const cardY = HEIGHT / 2 + 20;
+    const cardY = CARD_Y;
 
     species.forEach((dino, index) => {
       const x = startX + (index * (cardWidth + cardSpacing));
@@ -328,7 +345,7 @@ export class CharacterSelectScene extends Phaser.Scene {
 
     // The biome toggle is created after every species card and pager so the
     // first non-Back/non-Start clickable on entry is always an enabled species.
-    this.createBiomeToggle(WIDTH / 2, 118);
+    this.createBiomeToggle(WIDTH / 2, BIOME_Y);
   }
 
   /** Non-wrapping page change: clears the stale selection but keeps the biome. */
@@ -388,36 +405,36 @@ export class CharacterSelectScene extends Phaser.Scene {
 
   private createTitle(width: number): void {
     const title = this.unlockBanner || 'SELECT YOUR DINOSAUR';
-    // Shadow
-    const shadow = this.add.text(width / 2 + 3, 45, title, {
-      fontSize: '22px',
+    const isBanner = Boolean(this.unlockBanner);
+    const fontSize = isBanner ? BANNER_FONT_SIZE : TITLE_FONT_SIZE;
+    const y = isBanner ? BANNER_Y : TITLE_Y;
+    const shadow = this.add.text(width / 2 + 3, y + 3, title, {
+      fontSize: `${fontSize}px`,
       color: '#1a1a1a',
-      fontFamily: 'Courier New, monospace',
-      fontStyle: 'bold',
-      wordWrap: { width: 1200 },
-      align: 'center'
-    }).setOrigin(0.5, 0);
-    // Main banner occupies y=14..76, 22px centered, max two lines, above toggle.
-    const main = this.add.text(width / 2, 45, title, {
-      fontSize: '22px',
-      color: '#ffd43b',
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold',
       wordWrap: { width: 1200 },
       align: 'center',
       lineSpacing: 2
-    }).setOrigin(0.5, 0);
+    }).setOrigin(0.5, 0).setName('titleShadow');
+    // Header occupies the top strip only; the biome toggle starts at y=92.
+    const main = this.add.text(width / 2, y, title, {
+      fontSize: `${fontSize}px`,
+      color: isBanner ? '#ffd43b' : '#4a9d5f',
+      fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold',
+      wordWrap: { width: 1200 },
+      align: 'center',
+      lineSpacing: 2
+    }).setOrigin(0.5, 0).setName(isBanner ? 'unlockBanner' : 'titleMain');
     this.titleShadow = shadow;
     this.titleMain = main;
-    if (!this.unlockBanner) {
-      shadow.setFontSize(42).setY(63);
-      main.setFontSize(42).setY(60).setColor('#4a9d5f').setStroke('#2a5a3a', 2);
-    }
+    if (!isBanner) main.setStroke('#2a5a3a', 2);
 
-    // Decorative line
+    // Decorative line sits in the clean gap below the header and above the toggle.
     const line = this.add.graphics();
     line.lineStyle(2, 0x4a9d5f, 0.5);
-    line.lineBetween(width / 2 - 200, 90, width / 2 + 200, 90);
+    line.lineBetween(width / 2 - 200, DIVIDER_Y, width / 2 + 200, DIVIDER_Y);
   }
 
   private createDinosaurCard(
@@ -463,14 +480,17 @@ export class CharacterSelectScene extends Phaser.Scene {
       wordWrap: { width: cardWidth - CARD_PADDING * 2 }
     }).setOrigin(0.5);
 
-    // Role badge
-    const roleBg = this.add.rectangle(0, -10, 100, 22, this.getRoleColor(dinoData.role), 0.3);
-    roleBg.setStrokeStyle(1, this.getRoleColor(dinoData.role));
-    const role = this.add.text(0, -10, dinoData.role.toUpperCase(), {
+    // Role badge: show a human label (never a raw enum) and size the pill from
+    // the rendered text so long roles cannot touch the border.
+    const roleLabel = dinoData.role.replace(/_/g, ' ').toUpperCase();
+    const role = this.add.text(0, -10, roleLabel, {
       fontSize: '12px',
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0.5);
+    const roleWidth = Math.min(cardWidth - CARD_PADDING * 2, Math.max(100, role.width + 24));
+    const roleBg = this.add.rectangle(0, -10, roleWidth, 22, this.getRoleColor(dinoData.role), 0.3);
+    roleBg.setStrokeStyle(1, this.getRoleColor(dinoData.role));
 
     const innerWidth = cardWidth - CARD_PADDING * 2;
     // Locked cards replace the stat block with a wrapped truthful requirement.
@@ -485,15 +505,17 @@ export class CharacterSelectScene extends Phaser.Scene {
       : this.add.container(0, 22);
 
     const requirement = requirementText(dinoData);
-    const description = this.add.text(0, selectable ? 122 : 34,
+    const description = this.add.text(0, selectable ? 116 : 32,
       selectable ? dinoData.description : requirement, {
         fontSize: selectable ? '12px' : '14px',
-        color: selectable ? '#888888' : '#ffd43b',
+        color: selectable ? '#b8c8ba' : '#ffd43b',
         fontFamily: 'Courier New, monospace',
         wordWrap: { width: innerWidth },
         align: 'center',
-        lineSpacing: 4
-      }).setOrigin(0.5, 0);
+        // Tight leading keeps five-line descriptions (e.g. Pteranodon) clear
+        // of the card's bottom border.
+        lineSpacing: 2
+      }).setOrigin(0.5, 0).setName(`description:${dinoData.id}`);
 
     container.add([shadow, bg, accent, iconBg, dinoGraphics, name, roleBg, role, detail, description]);
 
@@ -555,7 +577,7 @@ export class CharacterSelectScene extends Phaser.Scene {
       // Label
       const label = this.add.text(left, y, stat.label, {
         fontSize: '11px',
-        color: '#888888',
+        color: '#b8c8ba',
         fontFamily: 'Courier New, monospace'
       });
 
@@ -591,7 +613,10 @@ export class CharacterSelectScene extends Phaser.Scene {
       scout: 0xffd43b,
       apex: 0x9d4a9d
     };
-    return colors[role.toLowerCase()] || 0x4a9d5f;
+    const normalized = role.toLowerCase().replace(/_/g, ' ');
+    // Compound roles keep the colour of their dominant trait, e.g.
+    // AQUATIC_HUNTER reads as hunter.
+    return colors[normalized] || colors[normalized.split(' ').pop() ?? ''] || 0x4a9d5f;
   }
 
   private selectDinosaur(dinosaur: DinosaurType): void {

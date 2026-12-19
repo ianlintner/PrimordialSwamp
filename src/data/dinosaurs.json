@@ -904,7 +904,7 @@
     "unlockCondition": {
       "type": "discoveries",
       "value": 15,
-      "description": "Discover 15 distinct enemy codex ids to unlock"
+      "description": "Discover 15 unique enemies in the Codex to unlock"
     },
     "description": "A hadrosaur with a distinctive tubular crest used for communication. Excels at supporting allies with warning calls and herd coordination.",
     "scientificFacts": [
@@ -997,7 +997,7 @@
     "unlockCondition": {
       "type": "discoveries",
       "value": 30,
-      "description": "Discover 30 distinct enemy codex ids, including a boss, to unlock the smartest dinosaur"
+      "description": "Discover 30 unique enemies in the Codex, including a boss, to unlock the smartest dinosaur"
     },
     "description": "The most intelligent dinosaur known, with large eyes for night hunting. Excels at tactical combat and exploiting enemy weaknesses.",
     "scientificFacts": [
@@ -1183,7 +1183,7 @@
     "unlockCondition": {
       "type": "discoveries",
       "value": 20,
-      "description": "Discover 20 distinct enemy codex ids to unlock"
+      "description": "Discover 20 unique enemies in the Codex to unlock"
     },
     "description": "One of the smallest known dinosaurs, about the size of a chicken. Controls a swarm of tiny predators for overwhelming numbers tactics.",
     "scientificFacts": [

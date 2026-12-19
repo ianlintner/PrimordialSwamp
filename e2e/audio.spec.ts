@@ -241,7 +241,7 @@ test.describe('sfx probe', () => {
         const scene = (window as any).__psGame.scene.getScene('SettingsScene');
         const walk = (objects: any[]): any => {
           for (const o of objects ?? []) {
-            if (o?.name === 'muteToggleStatus') return o;
+            if (o?.name === 'settings:muted:status') return o;
             const found = Array.isArray(o?.list) ? walk(o.list) : undefined;
             if (found) return found;
           }
@@ -252,7 +252,7 @@ test.describe('sfx probe', () => {
 
     expect(await status(), 'mute starts off').toBe('OFF');
     await clickWhere(page, 'Settings mute toggle', (c) =>
-      c.scene === 'SettingsScene' && c.name === 'muteToggle'
+      c.scene === 'SettingsScene' && c.name === 'settings:muted'
     );
     await expect.poll(async () => (await probe(page)).muted).toBe(true);
     expect(await status()).toBe('ON');

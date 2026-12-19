@@ -58,6 +58,16 @@ async function openCharacterSelect(page: Page): Promise<void> {
   await page.waitForTimeout(1500);
 }
 
+/** Advance the species pager `steps` times, waiting for the card tween each hop. */
+async function nextSpeciesPage(page: Page, steps = 1): Promise<void> {
+  for (let i = 0; i < steps; i++) {
+    await clickWhere(page, 'NEXT', (c) =>
+      c.scene === 'CharacterSelectScene' && c.parentName === 'pageNext' && /NEXT/.test(c.label)
+    );
+    await page.waitForTimeout(350);
+  }
+}
+
 async function openMap(page: Page): Promise<void> {
   await openCharacterSelect(page);
   await clickWhere(page, 'a dinosaur card', (c) =>
@@ -252,6 +262,95 @@ test('layout: CharacterSelectScene biome toggle is centered at 640,118 and 360x5
   await expectNoOffenders(page, ['CharacterSelectScene']);
 });
 
+/** Read-only bounds probe for the header and biome toggle. */
+async function headerBounds(page: Page): Promise<{
+  header: { name: string; text: string; top: number; bottom: number }[];
+  toggleTop: number;
+}> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    const out = { header: [] as { name: string; text: string; top: number; bottom: number }[], toggleTop: -1 };
+    const walk = (objects: any[]): void => {
+      for (const object of objects ?? []) {
+        if (object?.name === 'titleMain' || object?.name === 'unlockBanner' || object?.name === 'titleShadow') {
+          const box = object.getBounds();
+          out.header.push({
+            name: object.name,
+            text: object.text ?? '',
+            top: box.top,
+            bottom: box.bottom
+          });
+        }
+        if (object?.name === 'biomeToggle' && object?.type === 'Rectangle') {
+          out.toggleTop = object.getBounds().top;
+        }
+        if (Array.isArray(object?.list)) walk(object.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    return out;
+  });
+}
+
+async function expectHeaderClearance(page: Page, where: string): Promise<void> {
+  const { header, toggleTop } = await headerBounds(page);
+  expect(header.length, `${where}: header text found`).toBeGreaterThan(0);
+  expect(toggleTop, `${where}: biome toggle found`).toBeGreaterThan(0);
+  for (const entry of header) {
+    expect(toggleTop - entry.bottom, `${where}: ${entry.name} clears the toggle by >=16px`).toBeGreaterThanOrEqual(16);
+  }
+}
+
+test('layout: CharacterSelectScene header clears the biome toggle on normal entry', async ({ page }) => {
+  await openCharacterSelect(page);
+  await expectHeaderClearance(page, 'normal entry');
+  await expectNoOffenders(page, ['CharacterSelectScene']);
+});
+
+test('layout: CharacterSelectScene unlock banner clears the biome toggle', async ({ page }) => {
+  await page.goto(`/?seed=${SEED}`);
+  await page.evaluate(() => sessionStorage.setItem(
+    'primordial_swamp_unlock_banner',
+    'Unlocked: Spinosaurus, Tyrannosaurus Rex, Utahraptor, Pachycephalosaurus, Ankylosaurus'
+  ));
+  await waitForScene(page, 'MenuScene');
+  await clickWhere(page, 'START NEW RUN', (c) =>
+    c.scene === 'MenuScene' && c.label.includes('START NEW RUN')
+  );
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(300);
+  const { header } = await headerBounds(page);
+  expect(header.some((entry) => entry.name === 'unlockBanner'), 'unlock banner rendered').toBe(true);
+  await expectHeaderClearance(page, 'unlock entry');
+  await expectNoOffenders(page, ['CharacterSelectScene']);
+});
+
+test('layout: CharacterSelectScene longest unlock banner still clears the biome toggle', async ({ page }) => {
+  await page.goto(`/?seed=${SEED}`);
+  // Every gated species in one banner: the longest legal banner. It must stay
+  // inside the header strip above the toggle; `validateStoredBanner` accepts
+  // only canonical names, so this is also the widest message reachable.
+  const bannerText = 'Unlocked: Tyrannosaurus Rex, Spinosaurus, Pachycephalosaurus, Utahraptor, ' +
+    'Therizinosaurus, Carnotaurus, Parasaurolophus, Troodon, Baryonyx, Compsognathus';
+  await page.evaluate((msg) => sessionStorage.setItem('primordial_swamp_unlock_banner', msg), bannerText);
+  await waitForScene(page, 'MenuScene');
+  await clickWhere(page, 'START NEW RUN', (c) =>
+    c.scene === 'MenuScene' && c.label.includes('START NEW RUN')
+  );
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(300);
+  const { header, toggleTop } = await headerBounds(page);
+  const banner = header.find((entry) => entry.name === 'unlockBanner');
+  expect(banner, 'banner rendered').toBeTruthy();
+  // The longest legal banner (all gated names) must fit on one line: with a
+  // 1200px wordWrap no valid `Unlocked: ...` message can wrap, so the banner's
+  // single-line bottom edge is the real worst case and must clear the toggle.
+  const lines = banner!.text.split('\n').length;
+  expect(lines, `longest banner stays single-line (${lines} line(s))`).toBe(1);
+  expect(toggleTop - banner!.bottom, 'banner clears the toggle by >=16px').toBeGreaterThanOrEqual(16);
+  await expectNoOffenders(page, ['CharacterSelectScene']);
+});
+
 test('layout: CharacterSelectScene leaves a gap between stat rows and the description', async ({ page }) => {
   await openCharacterSelect(page);
   const gaps = await page.evaluate(() => {
@@ -284,6 +383,50 @@ test('layout: CharacterSelectScene leaves a gap between stat rows and the descri
   }
 });
 
+test('layout: CharacterSelectScene descriptions keep bottom padding inside every card on every page', async ({ page }) => {
+  await openCharacterSelect(page);
+  // Probe every page, not just the default starter page: pages 2-5 hold the
+  // locked cards (14px wrapped unlock requirements) that prompted the audit.
+  const pageCount = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    return scene?.pageCount ?? 0;
+  });
+  expect(pageCount, 'page count reported').toBeGreaterThan(0);
+
+  const allCards: string[] = [];
+  for (let p = 0; p < pageCount; p++) {
+    if (p > 0) await nextSpeciesPage(page);
+    const gaps = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+      const out: { card: string; locked: boolean; padding: number }[] = [];
+      for (const card of scene.children.list as any[]) {
+        if (card.type !== 'Container' || !String(card.getData?.('panel')).startsWith('card-')) continue;
+        const panel = card.list.find((o: any) => o.name === `panel:${card.getData('panel')}`);
+        const description = card.list.find((o: any) =>
+          typeof o.name === 'string' && o.name.startsWith('description:')
+        );
+        if (!panel || !description) continue;
+        const bg = card.list.find((o: any) => o.input?.enabled);
+        out.push({
+          card: card.getData('panel'),
+          locked: !bg,
+          padding: panel.getBounds().bottom - description.getBounds().bottom
+        });
+      }
+      return out;
+    });
+    expect(gaps.length, `page ${p + 1} has cards with named descriptions`).toBeGreaterThanOrEqual(1);
+    for (const gap of gaps) {
+      expect(gap.padding, `${gap.card} (${gap.locked ? 'locked' : 'selectable'}): bottom padding`).toBeGreaterThanOrEqual(8);
+      allCards.push(`${gap.card}:${gap.locked ? 'locked' : 'selectable'}`);
+    }
+  }
+  // Sanity: the sweep must have visited a locked card (the overflow class this
+  // test exists to catch) and a selectable one, not just the 3 starters.
+  expect(allCards.some((id) => id.endsWith(':locked')), `swept a locked card across ${allCards.join(', ')}`).toBe(true);
+  expect(allCards.some((id) => id.endsWith(':selectable')), 'swept a selectable card').toBe(true);
+});
+
 test('layout: CharacterSelectScene stays clean with a card selected', async ({ page }) => {
   await openCharacterSelect(page);
   await clickWhere(page, 'a dinosaur card', (c) =>
@@ -309,6 +452,22 @@ test('layout: SettingsScene panels contain labels, sliders, toggles and readouts
       .filter(Boolean);
   });
   expect(texts.join('|')).not.toMatch(/coming soon/i);
+
+  const names = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('SettingsScene');
+    const out: string[] = [];
+    const walk = (objects: any[]): void => {
+      for (const object of objects ?? []) {
+        if (typeof object?.name === 'string' && object.name.startsWith('settings:')) out.push(object.name);
+        if (Array.isArray(object?.list)) walk(object.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    return out;
+  });
+  for (const control of ['masterVolume', 'musicVolume', 'sfxVolume', 'muted', 'highContrast', 'reducedMotion']) {
+    expect(names, `${control} has a descriptive accessible name`).toContain(`settings:${control}`);
+  }
 });
 
 test('layout: HowToScene overlay panel contains its copy', async ({ page }) => {
