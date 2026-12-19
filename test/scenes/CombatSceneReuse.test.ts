@@ -166,6 +166,17 @@ describe('CombatScene reused instance state', () => {
     expect(scene.backdrop).not.toBe(first);
   });
 
+  it('registers the shutdown hook only once across reused create() calls', () => {
+    const scene = makeScene();
+    init(scene);
+    // Three visits through the same scene instance.
+    scene.create();
+    scene.create();
+    scene.create();
+    const shutdowns = scene.events.once.mock.calls.filter((call: any[]) => call[0] === 'shutdown');
+    expect(shutdowns).toHaveLength(1);
+  });
+
   it('dims the ability button and shows the cooldown while it is active', () => {
     const scene = makeScene();
     init(scene);

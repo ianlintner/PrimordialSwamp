@@ -16,6 +16,9 @@ export class MenuScene extends Phaser.Scene {
   private settingsButton!: Phaser.GameObjects.Container;
   private particles!: Phaser.GameObjects.Particles.ParticleEmitter;
   private backdrop?: Backdrop;
+  /** Guards the one-time shutdown hook so repeated create() calls (Phaser
+   * reuses scene instances) never stack duplicate once-listeners. */
+  private backdropShutdownHooked = false;
 
   constructor() {
     super({ key: SCENE_KEYS.MENU });
@@ -129,7 +132,12 @@ export class MenuScene extends Phaser.Scene {
 
     // Phaser reuses scene instances. Release the backdrop's Graphics on
     // shutdown so a later create() cannot animate graphics from this visit.
-    this.events.once('shutdown', () => this.disposeBackdrop());
+    // Registered only once per instance: repeated create() calls must not
+    // stack duplicate once-listeners.
+    if (!this.backdropShutdownHooked) {
+      this.backdropShutdownHooked = true;
+      this.events.once('shutdown', () => this.disposeBackdrop());
+    }
   }
 
   /** Destroys the backdrop once; safe to call more than once. */

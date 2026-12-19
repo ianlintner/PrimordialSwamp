@@ -3,7 +3,8 @@
  * grounded shadows and rebalanced map composition. No mocks, no AI assets.
  *
  * Captures default to Playwright's per-test outputDir (under test-results/),
- * which CI retains; PS_AUDIT_DIR can override it for deliberate collection.
+ * which CI retains on failure; PS_ARTIFACT_DIR can override it for deliberate
+ * collection into an evidence directory (e.g. ~/lab/artifacts/...).
  */
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';

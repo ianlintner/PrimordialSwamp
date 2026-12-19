@@ -149,6 +149,9 @@ export class CombatScene extends Phaser.Scene {
   private playerSprite?: Phaser.GameObjects.Container;
   private enemySprite?: Phaser.GameObjects.Container;
   private backdrop?: Backdrop;
+  /** Guards the one-time shutdown hook so repeated create() calls (Phaser
+   * reuses scene instances) never stack duplicate once-listeners. */
+  private backdropShutdownHooked = false;
   private actionCallbacks: Record<string, () => void> = {};
 
   constructor() {
@@ -266,8 +269,12 @@ export class CombatScene extends Phaser.Scene {
 
     // Phaser reuses scene instances; release the previous fight's backdrop
     // graphics and stop future update() calls from touching destroyed objects.
+    // The shutdown hook is registered only once per instance.
     this.disposeBackdrop();
-    this.events.once('shutdown', () => this.disposeBackdrop());
+    if (!this.backdropShutdownHooked) {
+      this.backdropShutdownHooked = true;
+      this.events.once('shutdown', () => this.disposeBackdrop());
+    }
 
     // Atmospheric combat background
     this.createCombatBackground(WIDTH, HEIGHT);

@@ -63,6 +63,9 @@ export class MapScene extends Phaser.Scene {
   private availablePulse?: Phaser.Tweens.Tween;
   private backdrop?: Backdrop;
   private transitioning = false;
+  /** Guards the one-time shutdown hook so repeated create() calls (Phaser
+   * reuses scene instances) never stack duplicate once-listeners. */
+  private backdropShutdownHooked = false;
 
   constructor() {
     super({ key: SCENE_KEYS.MAP });
@@ -130,9 +133,13 @@ export class MapScene extends Phaser.Scene {
 
   create(): void {
     // Phaser reuses scene instances; dispose any backdrop left by a prior
-    // visit before this one builds a new one.
+    // visit before this one builds a new one. The shutdown hook is registered
+    // only once per instance so repeated create() calls never stack listeners.
     this.disposeBackdrop();
-    this.events.once('shutdown', () => this.disposeBackdrop());
+    if (!this.backdropShutdownHooked) {
+      this.backdropShutdownHooked = true;
+      this.events.once('shutdown', () => this.disposeBackdrop());
+    }
 
     if (this.redirectScene) {
       this.scene.start(this.redirectScene);
