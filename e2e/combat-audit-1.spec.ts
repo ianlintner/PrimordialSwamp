@@ -134,17 +134,22 @@ test.describe('PS-AUDIT-1 combat UX', () => {
     mkdirSync(CAPTURE_DIR, { recursive: true });
     await page.screenshot({ path: `${CAPTURE_DIR}/desk-audit1-ability-cooldown.png` });
 
+    const blockedBefore = await page.evaluate(() =>
+      (window as any).__psAudio.counts.actionBlocked ?? 0
+    );
     for (let i = 0; i < 4; i++) {
       await page.keyboard.press('s');
     }
+    const blockedAfter = await page.evaluate(() =>
+      (window as any).__psAudio.counts.actionBlocked ?? 0
+    );
+    expect(blockedAfter - blockedBefore).toBeGreaterThanOrEqual(4);
     const rejections = await page.evaluate(() => {
       const scene = (window as any).__psGame.scene.getScene('CombatScene');
       return scene.combatLog.filter((line: string) => line.includes('cooldown'));
     });
     expect(rejections).toHaveLength(1);
-    expect(rejections[0]).toContain('(x4)');
-    const cues = await page.evaluate(() => ({ ...(window as any).__psAudio.counts }));
-    expect(cues.actionBlocked).toBeGreaterThanOrEqual(4);
+    expect(rejections[0]).toContain(`(x${blockedAfter - blockedBefore})`);
   });
 
   test('a second fight starts at Turn 1 and flee plays its cue', async ({ page }) => {
@@ -166,9 +171,32 @@ test.describe('PS-AUDIT-1 combat UX', () => {
       c.scene === 'RewardsScene' && c.label.includes('CONTINUE EXPEDITION')
     );
     await waitForScene(page, 'MapScene');
-    await clickWhere(page, 'next available map node', (c) =>
-      c.scene === 'MapScene' && /^1-/.test(c.parentName)
-    );
+    // Depth 1 may offer a rest/resource node instead of combat; walk available
+    // nodes until a second CombatScene starts (bounded by the map's columns).
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const nodeId = await page.evaluate(() => {
+        const scene = (window as any).__psGame.scene.getScene('MapScene');
+        for (const column of scene.nodes ?? []) {
+          const combat = column.find((n: any) => n.available && !n.visited && n.type === 'combat');
+          if (combat) return combat.id;
+        }
+        const any = (scene.nodes ?? []).flat().find((n: any) => n.available && !n.visited);
+        return any?.id;
+      });
+      if (!nodeId) throw new Error('No available map node for the second fight');
+      await clickWhere(page, 'next available map node', (c) =>
+        c.scene === 'MapScene' && c.parentName === nodeId
+      );
+      await page.waitForTimeout(600);
+      const scenes = await gameSnapshot(page);
+      if (scenes.scenes.includes('CombatScene')) break;
+      // Non-combat node: resolve it (rest / resource / event) and continue.
+      const rest = scenes.clickables.find((c) => c.scene === 'RestScene');
+      if (rest) {
+        await clickWhere(page, 'REST', (c) => c.scene === 'RestScene' && c.name === 'rest_rest');
+      }
+      await waitForScene(page, 'MapScene');
+    }
     await waitForScene(page, 'CombatScene');
     await expect.poll(async () => page.evaluate(() =>
       (window as any).__psGame.scene.getScene('CombatScene').turn
@@ -177,11 +205,18 @@ test.describe('PS-AUDIT-1 combat UX', () => {
     await page.screenshot({ path: `${CAPTURE_DIR}/desk-audit1-second-fight-turn1.png` });
 
     // Flee path: the cue must be recorded on a normal (non-boss) fight.
-    const before = await page.evaluate(() => ({ ...(window as any).__psAudio.counts }));
+    const before = await page.evaluate(() => ({
+      counts: { ...(window as any).__psAudio.counts },
+      state: (window as any).__psAudio.contextState,
+      actions: (window as any).__psGame.scene.getScene('CombatScene').playerActionCount
+    }));
     await clickWhere(page, 'FLEE', (c) =>
       c.scene === 'CombatScene' && c.parentName === 'btn_flee'
     );
-    const after = await page.evaluate(() => ({ ...(window as any).__psAudio.counts }));
-    expect(after.flee).toBeGreaterThan(before.flee ?? 0);
+    await expect.poll(async () => {
+      const counts = await page.evaluate(() => ({ ...(window as any).__psAudio.counts }));
+      return counts.flee ?? 0;
+    }, { timeout: 10_000, message: `flee cue should be counted after the button press (before=${JSON.stringify(before)})` })
+      .toBeGreaterThan(before.counts.flee ?? 0);
   });
 });
