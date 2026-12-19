@@ -9,7 +9,10 @@ export type SfxCue =
   | 'defeat'
   | 'uiClick'
   | 'uiConfirm'
-  | 'nodeSelect';
+  | 'nodeSelect'
+  | 'actionBlocked'
+  | 'flee'
+  | 'fossilPickup';
 
 export type AudioContextState = 'none' | 'suspended' | 'running' | 'closed';
 
@@ -33,7 +36,10 @@ const CUES: SfxCue[] = [
   'defeat',
   'uiClick',
   'uiConfirm',
-  'nodeSelect'
+  'nodeSelect',
+  'actionBlocked',
+  'flee',
+  'fossilPickup'
 ];
 
 const MAX_VOICES = 8;
@@ -57,7 +63,13 @@ const SHAPES: Record<SfxCue, CueShape> = {
   defeat: { frequency: 330, endFrequency: 82, duration: 0.45, wave: 'sawtooth', peak: 0.35 },
   uiClick: { frequency: 660, endFrequency: 660, duration: 0.05, wave: 'sine', peak: 0.25 },
   uiConfirm: { frequency: 440, endFrequency: 880, duration: 0.14, wave: 'sine', peak: 0.3 },
-  nodeSelect: { frequency: 392, endFrequency: 587, duration: 0.1, wave: 'triangle', peak: 0.3 }
+  nodeSelect: { frequency: 392, endFrequency: 587, duration: 0.1, wave: 'triangle', peak: 0.3 },
+  // Short low muted buzz for rejected actions (cooldown / low stamina / boss flee).
+  actionBlocked: { frequency: 130, endFrequency: 72, duration: 0.13, wave: 'square', peak: 0.28, noise: true },
+  // Quick descending sweep when the player escapes combat.
+  flee: { frequency: 880, endFrequency: 180, duration: 0.24, wave: 'sine', peak: 0.32 },
+  // Crisp high chime when fossils are collected.
+  fossilPickup: { frequency: 740, endFrequency: 1480, duration: 0.16, wave: 'triangle', peak: 0.34 }
 };
 
 const isHitCue = (cue: SfxCue): cue is 'playerHit' | 'enemyHit' =>

@@ -206,6 +206,53 @@ export class TooltipHelper {
 }
 
 /**
+ * Combat action tooltip geometry. The action row sits at y=550 (HEIGHT-170)
+ * with its hints at y=600 and the turn indicator at y=680; the combatant
+ * nameplates/bars occupy y=450..535. Dock the info card just ABOVE the action
+ * row's short hover offset but clear of those vitals: the top-left of the
+ * free strip at y=536 is only ~14px tall, so the card instead docks at the
+ * top of the action row's column, inside the canvas and right of the log.
+ * Returns a top-left origin; the caller draws children from (0,0).
+ */
+export interface CombatTooltipGeometry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function layoutCombatTooltip(
+  contentWidth: number,
+  contentHeight: number,
+  anchorX: number,
+  opts: { width: number; height: number; actionRowY?: number; margin?: number } = {
+    width: GAME_CONFIG.WIDTH,
+    height: GAME_CONFIG.HEIGHT
+  }
+): CombatTooltipGeometry {
+  const margin = opts.margin ?? 12;
+  const width = Math.min(contentWidth, opts.width - margin * 2);
+  const height = contentHeight;
+  // The free band between the combat log (bottom y=224) and the combatant
+  // nameplates (top y=435) is the only strip clear of every HUD element and
+  // the action row (y=550). Dock there, clamped to both the canvas and the
+  // strip, so no hover card can ever cover a nameplate, bar or button.
+  const bandTop = 236;
+  const bandBottom = 435;
+  const x = Phaser.Math.Clamp(
+    anchorX - width / 2,
+    margin,
+    Math.max(margin, opts.width - width - margin)
+  );
+  const y = Phaser.Math.Clamp(
+    bandTop,
+    margin,
+    Math.min(bandBottom - height, opts.height - height - margin)
+  );
+  return { x, y: Math.max(margin, y), width, height };
+}
+
+/**
  * Tooltip content definitions for combat actions
  */
 export const COMBAT_TOOLTIPS = {

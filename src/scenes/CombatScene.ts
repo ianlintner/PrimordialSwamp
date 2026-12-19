@@ -6,7 +6,7 @@ import { StatusEffect, StatusEffectType } from '../types/Combat.types';
 import dinosaursData from '../data/dinosaurs.json';
 import { GameStateManager } from '../managers/GameStateManager';
 import { drawSpecies } from '../art/DinoArt';
-import { COMBAT_TOOLTIPS } from '../utils/TooltipHelper';
+import { COMBAT_TOOLTIPS, layoutCombatTooltip } from '../utils/TooltipHelper';
 import { buildVictorySummary, depthFromNodeId } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
 import { getRunMaxStats } from '../utils/RunStats';
@@ -57,6 +57,23 @@ const LOG_HISTORY_LIMIT = 30;
 /** Species art box (px) and its centre y for both combatants. */
 const ART_SIZE = 140;
 const ART_Y = 310;
+
+/**
+ * Rejection messages are deduplicated per turn: repeating a cooldown / low
+ * stamina / boss-flee click must not push the real combat log off screen.
+ * The first occurrence stays verbatim; later ones append a compact (xN).
+ */
+export function dedupeRejectionLog(entries: string[], message: string, turn: number): string[] {
+  const tagged = `[T${turn}] ${message}`;
+  const base = tagged.replace(/( \(x\d+\))?$/, '');
+  const last = entries[entries.length - 1];
+  if (last && last.replace(/( \(x\d+\))?$/, '') === base) {
+    const countMatch = /(?: \(x(\d+)\))?$/.exec(last);
+    const count = countMatch?.[1] ? Number(countMatch[1]) : 1;
+    return [...entries.slice(0, -1), `${base} (x${count + 1})`];
+  }
+  return [...entries, tagged];
+}
 
 interface Combatant {
   id?: string;
@@ -140,6 +157,14 @@ export class CombatScene extends Phaser.Scene {
     this.enemyId = data.enemy || 'random';
     this.nodeType = data.nodeType || NodeType.COMBAT;
     this.nodeId = data.nodeId;
+    // Phaser reuses scene instances: every fight must start at turn 1 with
+    // clean defensive flags, otherwise a new run inherits "Turn 285".
+    this.turn = 1;
+    this.playerDefending = false;
+    this.enemyDefending = false;
+    this.playerCanAct = true;
+    this.playerActionCount = 0;
+    this.combatLog = [];
     this.forceNextEnemyAttack = false;
     this.intent = 'attack';
     this.enemyIntentText = undefined;
@@ -225,6 +250,10 @@ export class CombatScene extends Phaser.Scene {
     this.playerCanAct = true;
     this.playerActionCount = 0;
     this.combatLog = [];
+    // Guard as well as init(): create() may run after a restart without init.
+    this.turn = 1;
+    this.playerDefending = false;
+    this.enemyDefending = false;
     
     // Fade in (kept short so clickable controls stay above the helper's alpha cut-off).
     fadeInScene(this, 300);
@@ -267,6 +296,9 @@ export class CombatScene extends Phaser.Scene {
 
     // Always-reachable field guide, including mid-combat
     this.createHelpButton();
+
+    // Reflect initial availability (cooldown/stamina/boss) before first input.
+    this.updateActionButtons();
 
     // Combat log
     this.createCombatLog();
@@ -727,24 +759,33 @@ export class CombatScene extends Phaser.Scene {
     
     container.add([shadow, bg, accent, button]);
     container.setSize(buttonWidth, buttonHeight);
-    
-    // Cost indicator below button
-    if (costText) {
-      const costIndicator = this.add.text(0, buttonHeight/2 + 12, costText, {
-        fontSize: '11px',
-        color: hexToColorString(GAME_CONFIG.COLORS.TEXT_MUTED),
-        fontFamily: 'Courier New, monospace'
-      }).setOrigin(0.5);
+    container.setData('bg', bg);
+    container.setData('accent', accent);
+    container.setData('label', button);
+    container.setData('accentColor', accentColor);
+    container.setData('baseLabel', text);
+    container.setData('actionType', actionType);
+    const costIndicator = costText
+      ? this.add.text(0, buttonHeight/2 + 12, costText, {
+          fontSize: '11px',
+          color: hexToColorString(GAME_CONFIG.COLORS.TEXT_MUTED),
+          fontFamily: 'Courier New, monospace'
+        }).setOrigin(0.5)
+      : undefined;
+    if (costIndicator) {
       container.add(costIndicator);
+      container.setData('costIndicator', costIndicator);
+      container.setData('baseCostText', costText);
     }
     
     // Make interactive
     bg.setInteractive({ useHandCursor: true });
     
     bg.on('pointerover', () => {
-      bg.setFillStyle(accentColor, 0.2);
-      button.setColor('#ffffff');
-      this.tweens.add({
+      const disabled = container.getData('disabled') === true;
+      bg.setFillStyle(disabled ? 0x000000 : accentColor, disabled ? 0.35 : 0.2);
+      button.setColor(disabled ? '#777777' : '#ffffff');
+      if (!disabled) this.tweens.add({
         targets: container,
         scaleX: 1.05,
         scaleY: 1.05,
@@ -754,8 +795,7 @@ export class CombatScene extends Phaser.Scene {
     });
     
     bg.on('pointerout', () => {
-      bg.setFillStyle(0x1a1a1a, 1);
-      button.setColor(`#${accentColor.toString(16).padStart(6, '0')}`);
+      this.updateActionButtons();
       this.tweens.add({
         targets: container,
         scaleX: 1,
@@ -788,7 +828,7 @@ export class CombatScene extends Phaser.Scene {
     });
   }
 
-  private showActionTooltip(x: number, y: number, actionType: string): void {
+  private showActionTooltip(x: number, _y: number, actionType: string): void {
     // Remove existing tooltip
     this.hideActionTooltip();
     
@@ -796,53 +836,73 @@ export class CombatScene extends Phaser.Scene {
     const tooltipData = COMBAT_TOOLTIPS[actionType as keyof typeof COMBAT_TOOLTIPS];
     if (!tooltipData) return;
     
-    const container = this.add.container(x, y);
-    container.setName('actionTooltip');
-    container.setDepth(100);
-    
-    // Background
-    const bg = this.add.rectangle(0, 0, 220, 80, GAME_CONFIG.COLORS.BACKGROUND, 0.95);
-    bg.setStrokeStyle(2, GAME_CONFIG.COLORS.PRIMARY);
-    
-    // Title
-    const title = this.add.text(-100, -30, tooltipData.title, {
+    const padding = 12;
+    const innerWidth = 200;
+    const tipWithOptional = tooltipData as {
+      warning?: string;
+      cost?: string;
+      title: string;
+      description: string;
+      shortcut: string;
+    };
+
+    // Measure first, then size the background and dock the whole card in the
+    // free band (log bottom y=224 .. nameplate top y=435). No fixed 80px box
+    // and no hardcoded extraText offset: wrapped description and warning can
+    // never collide.
+    const title = this.add.text(0, 0, tooltipData.title, {
       fontSize: '16px',
       color: hexToColorString(GAME_CONFIG.COLORS.PRIMARY),
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
     });
-    
-    // Description (shortened for in-game display)
     const shortDesc = tooltipData.description.split('.')[0] + '.';
-    const desc = this.add.text(-100, -8, shortDesc, {
+    const desc = this.add.text(0, 0, shortDesc, {
       fontSize: '12px',
       color: hexToColorString(GAME_CONFIG.COLORS.TEXT_SECONDARY),
       fontFamily: 'Courier New, monospace',
-      wordWrap: { width: 200 }
+      wordWrap: { width: innerWidth }
     });
-    
-    // Extra info (cost/warning) - use type assertion to handle optional properties
-    const tipWithOptional = tooltipData as { 
-      warning?: string; 
-      cost?: string; 
-      title: string; 
-      description: string; 
-      shortcut: string; 
-    };
-    const extraInfo = tipWithOptional.warning 
-      ? `⚠ ${tipWithOptional.warning}` 
+    const extraInfo = tipWithOptional.warning
+      ? `⚠ ${tipWithOptional.warning}`
       : (tipWithOptional.cost ? `Cost: ${tipWithOptional.cost}` : '');
-    const extraText = extraInfo ? this.add.text(-100, 18, extraInfo, {
+    const extraText = extraInfo ? this.add.text(0, 0, extraInfo, {
       fontSize: '11px',
-      color: tipWithOptional.warning 
-        ? hexToColorString(GAME_CONFIG.COLORS.WARNING) 
+      color: tipWithOptional.warning
+        ? hexToColorString(GAME_CONFIG.COLORS.WARNING)
         : hexToColorString(GAME_CONFIG.COLORS.INFO),
-      fontFamily: 'Courier New, monospace'
+      fontFamily: 'Courier New, monospace',
+      wordWrap: { width: innerWidth }
     }) : null;
-    
-    container.add([bg, title, desc]);
-    if (extraText) container.add(extraText);
-    
+
+    const measuredWidth = Math.max(title.width, desc.width, extraText?.width ?? 0);
+    const width = Math.min(260, Math.max(innerWidth, measuredWidth + padding * 2));
+    const textWidth = width - padding * 2;
+    desc.setWordWrapWidth(textWidth);
+    extraText?.setWordWrapWidth(textWidth);
+    const height =
+      padding + title.height + 6 + desc.height + (extraText ? 6 + extraText.height : 0) + padding;
+    const geometry = layoutCombatTooltip(width, height, x);
+
+    const container = this.add.container(geometry.x, geometry.y);
+    container.setName('actionTooltip');
+    container.setDepth(100);
+
+    // Opaque background: HUD text behind the card can never bleed through.
+    const bg = this.add.rectangle(width / 2, height / 2, width, height, GAME_CONFIG.COLORS.BACKGROUND, 1);
+    bg.setStrokeStyle(2, GAME_CONFIG.COLORS.PRIMARY);
+
+    title.setPosition(padding, padding);
+    desc.setPosition(padding, padding + title.height + 6);
+    let cursorY = desc.y + desc.height;
+    if (extraText) {
+      cursorY += 6;
+      extraText.setPosition(padding, cursorY);
+      cursorY += extraText.height;
+    }
+    void cursorY;
+    container.add(extraText ? [bg, title, desc, extraText] : [bg, title, desc]);
+
     // Fade in
     container.setAlpha(0);
     this.tweens.add({
@@ -851,6 +911,53 @@ export class CombatScene extends Phaser.Scene {
       duration: 100,
       ease: 'Power2'
     });
+  }
+
+  /**
+   * Reflect availability on the canvas buttons. A cooldown/low-stamina/boss
+   * action must never look usable (bright gold ABILITY was the audit bug).
+   */
+  private updateActionButtons(): void {
+    const states: Record<string, { enabled: boolean; label?: string; cost?: string }> = {
+      attack: {
+        enabled: this.player.stamina >= ATTACK_STAMINA_COST,
+        cost: this.player.stamina < ATTACK_STAMINA_COST ? 'LOW STA' : undefined
+      },
+      defend: { enabled: true },
+      ability: {
+        enabled: this.player.abilityCooldown === 0 && this.player.stamina >= ABILITY_STAMINA_COST,
+        label: this.player.abilityCooldown > 0 ? `ABILITY (${this.player.abilityCooldown})` : undefined,
+        cost: this.player.abilityCooldown > 0
+          ? `CD: ${this.player.abilityCooldown}T`
+          : this.player.stamina < ABILITY_STAMINA_COST ? 'LOW STA' : undefined
+      },
+      flee: {
+        enabled: this.nodeType !== NodeType.BOSS,
+        label: this.nodeType === NodeType.BOSS ? 'NO FLEE' : undefined,
+        cost: this.nodeType === NodeType.BOSS ? 'BLOCKED' : undefined
+      }
+    };
+
+    for (const [action, state] of Object.entries(states)) {
+      const button = this.children.getByName(`btn_${action}`) as Phaser.GameObjects.Container | undefined;
+      if (!button || !button.getData) continue;
+      const bg = button.getData('bg') as Phaser.GameObjects.Rectangle | undefined;
+      const accent = button.getData('accent') as Phaser.GameObjects.Rectangle | undefined;
+      const label = button.getData('label') as Phaser.GameObjects.Text | undefined;
+      const costIndicator = button.getData('costIndicator') as Phaser.GameObjects.Text | undefined;
+      const accentColor = button.getData('accentColor') as number;
+      button.setData('disabled', !state.enabled);
+      if (bg) bg.setFillStyle(0x1a1a1a, 1);
+      if (accent) accent.setFillStyle(state.enabled ? accentColor : 0x555555, state.enabled ? 0.5 : 0.3);
+      if (label) {
+        label.setText(state.label ?? button.getData('baseLabel') ?? '');
+        label.setColor(state.enabled ? `#${accentColor.toString(16).padStart(6, '0')}` : '#777777');
+      }
+      if (costIndicator) {
+        costIndicator.setText(state.cost ?? button.getData('baseCostText') ?? '');
+        costIndicator.setColor(state.enabled ? '#888888' : '#cc7755');
+      }
+    }
   }
 
   private hideActionTooltip(): void {
@@ -907,6 +1014,17 @@ export class CombatScene extends Phaser.Scene {
       }
       this.combatLog[0] = logText.text;
     }
+  }
+
+  /**
+   * Rejected actions share one cue and one deduplicated log line per turn, so
+   * mashing a disabled control cannot hide real combat events.
+   */
+  private rejectAction(message: string): void {
+    Sfx.getInstance().play('actionBlocked');
+    this.combatLog = dedupeRejectionLog(this.combatLog, message, this.turn);
+    const logText = this.children.getByName('combatLogText') as Phaser.GameObjects.Text;
+    if (logText) logText.setText(this.combatLog.join('\n'));
   }
 
   private processStatusEffects(combatant: Combatant): void {
@@ -987,7 +1105,7 @@ export class CombatScene extends Phaser.Scene {
     if (!this.playerCanAct) return;
     const staminaCost = ATTACK_STAMINA_COST;
     if (this.player.stamina < staminaCost) {
-      this.addLog('Not enough stamina!');
+      this.rejectAction('Not enough stamina!');
       return;
     }
     this.playerCanAct = false;
@@ -1049,13 +1167,13 @@ export class CombatScene extends Phaser.Scene {
   private playerAbility(): void {
     if (!this.playerCanAct) return;
     if (this.player.abilityCooldown > 0) {
-      this.addLog(`Ability on cooldown! (${this.player.abilityCooldown} turns)`);
+      this.rejectAction(`Ability on cooldown! (${this.player.abilityCooldown} turns)`);
       return;
     }
 
     const staminaCost = ABILITY_STAMINA_COST;
     if (this.player.stamina < staminaCost) {
-      this.addLog('Not enough stamina!');
+      this.rejectAction('Not enough stamina!');
       return;
     }
     this.playerCanAct = false;
@@ -1102,11 +1220,12 @@ export class CombatScene extends Phaser.Scene {
   private playerFlee(): void {
     if (!this.playerCanAct) return;
     if (this.nodeType === NodeType.BOSS) {
-      this.addLog('You cannot flee from the boss!');
+      this.rejectAction('You cannot flee from the boss!');
       return;
     }
     this.playerCanAct = false;
     this.playerActionCount++;
+    Sfx.getInstance().play('flee');
 
     // Chance based on speed difference
     const speedDiff = this.player.speed - this.enemy.speed;
@@ -1292,7 +1411,9 @@ export class CombatScene extends Phaser.Scene {
           },
           {
             id: 'ability',
-            label: `ABILITY (${ABILITY_STAMINA_COST} STA)`,
+            label: this.player.abilityCooldown > 0
+              ? `ABILITY (${this.player.abilityCooldown}T)`
+              : `ABILITY (${ABILITY_STAMINA_COST} STA)`,
             enabled:
               canAct &&
               this.player.abilityCooldown === 0 &&
@@ -1364,6 +1485,7 @@ export class CombatScene extends Phaser.Scene {
     // cannot resume the exact turn, but the map must not silently roll back the
     // HP/stamina the player actually spent getting here.
     GameStateManager.getInstance().updatePlayerStats(this.player.hp, this.player.stamina);
+    this.updateActionButtons();
     refreshPortraitBinding();
   }
 
@@ -1404,6 +1526,7 @@ export class CombatScene extends Phaser.Scene {
     
     // Add fossils to run
     GameStateManager.getInstance().updateResources(fossilsEarned);
+    if (fossilsEarned > 0) Sfx.getInstance().play('fossilPickup');
 
     const isBossVictory = this.nodeType === NodeType.BOSS;
     const manager = GameStateManager.getInstance();
