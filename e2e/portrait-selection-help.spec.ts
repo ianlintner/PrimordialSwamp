@@ -107,7 +107,8 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
   }
   const species = initial.actions.filter((a) => a.id.startsWith('species_'));
   expect(species.length).toBeGreaterThan(1);
-  expect(initial.actions[species.length]?.id, 'toggle follows the species').toBe('biome_toggle');
+  expect(initial.actions[species.length]?.id, 'pager follows the species').toBe('page_prev');
+  expect(initial.actions[species.length + 1]?.id, 'toggle follows the pager').toBe('biome_toggle');
   await capture(page, 'ps-bar-species-before-390x844.png', dir);
 
   // Toggling by stable id must change the full name in the decision, never
@@ -199,6 +200,62 @@ test('portrait biome toggle saves Fern and starts the run with it [phone]', asyn
   const decision = (await panelMetrics(page)).decision.text;
   expect(decision).toContain('Fern Prairies');
   expect(decision).not.toMatch(/Swamp|next biome|biome exit/i);
+});
+
+test('portrait species pages keep three starters, full page number and 44px pager targets [phone]', async ({ page }, testInfo: TestInfo) => {
+  const dir = artifactDir(testInfo);
+  mkdirSync(dir, { recursive: true });
+  await freshMenu(page, PORTRAIT);
+  await openSpecies(page);
+  let metrics = await panelMetrics(page);
+  expect(metrics.decision.text).toContain('Page 1/5');
+  const species = metrics.actions.filter((a) => a.id.startsWith('species_'));
+  expect(species.map((a) => a.id)).toEqual(['species_deinonychus', 'species_ankylosaurus', 'species_pteranodon']);
+  expect(species.every((a) => a.enabled), 'all three starters selectable').toBe(true);
+  expect(metrics.actions.find((a) => a.id === 'page_prev')?.enabled, 'PREV disabled on first page').toBe(false);
+  expect(metrics.actions.find((a) => a.id === 'page_next')?.enabled).toBe(true);
+  for (const action of metrics.actions) {
+    expect(action.w).toBeGreaterThanOrEqual(44);
+    expect(action.h).toBeGreaterThanOrEqual(44);
+  }
+  await capture(page, 'ps-content-page1-390x844.png', dir);
+
+  await tapPanel(page, 'page_next');
+  await expect.poll(async () => (await panelMetrics(page)).decision.text).toContain('Page 2/5');
+  metrics = await panelMetrics(page);
+  expect(metrics.decision.text).toContain('Coastal Wetlands');
+  for (const id of ['page_prev', 'page_next', 'biome_toggle']) {
+    const action = metrics.actions.find((a) => a.id === id)!;
+    expect(action.w, `${id} width >= 44`).toBeGreaterThanOrEqual(44);
+    expect(action.h, `${id} height >= 44`).toBeGreaterThanOrEqual(44);
+  }
+  await capture(page, 'ps-content-page2-390x844.png', dir);
+
+  for (let n = 3; n <= 5; n++) {
+    await tapPanel(page, 'page_next');
+    await expect.poll(async () => (await panelMetrics(page)).decision.text).toContain(`Page ${n}/5`);
+  }
+  metrics = await panelMetrics(page);
+  expect(metrics.actions.find((a) => a.id === 'page_next')?.enabled, 'NEXT disabled on final page').toBe(false);
+  expect(metrics.actions.filter((a) => a.id.startsWith('species_'))).toHaveLength(1);
+  expect(metrics.actions.find((a) => a.id === 'start')?.enabled, 'stale selection cleared on paging').toBe(false);
+  await capture(page, 'ps-content-page5-390x844.png', dir);
+});
+
+test('portrait actions stay inside 360x740 with >=44px tap targets [phone]', async ({ page }, testInfo: TestInfo) => {
+  const dir = artifactDir(testInfo);
+  mkdirSync(dir, { recursive: true });
+  await freshMenu(page, { width: 360, height: 740 });
+  await openSpecies(page);
+  const metrics = await panelMetrics(page);
+  expect(metrics.decision.fontSize).toBeGreaterThanOrEqual(16);
+  for (const action of metrics.actions) {
+    expect(action.w, `${action.id} width >= 44`).toBeGreaterThanOrEqual(44);
+    expect(action.h, `${action.id} height >= 44`).toBeGreaterThanOrEqual(44);
+    expect(action.top, `${action.id} top inside viewport`).toBeGreaterThanOrEqual(0);
+    expect(action.bottom, `${action.id} bottom inside viewport`).toBeLessThanOrEqual(740);
+  }
+  await capture(page, 'ps-content-360x740-selection.png', dir);
 });
 
 test('portrait panel Start starts exactly one run by real touch [phone]', async ({ page }) => {

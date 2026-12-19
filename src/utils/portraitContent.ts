@@ -1,5 +1,10 @@
 import type { PortraitContentSection } from '../ui/portraitPanel';
 
+/** One-shot award feedback, rendered as the first portrait content section. */
+export function unlockBannerContent(message: string): PortraitContentSection {
+  return { heading: 'UNLOCKED', text: message };
+}
+
 /** Upright, readable species copy built from the same JSON the canvas cards use. */
 export function speciesPortraitContent(dino: {
   name: string;

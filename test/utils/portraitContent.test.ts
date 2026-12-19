@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { speciesPortraitContent, howToPortraitContent } from '../../src/utils/portraitContent';
+import { speciesPortraitContent, howToPortraitContent, unlockBannerContent } from '../../src/utils/portraitContent';
 
 const dino = {
   name: 'Deinonychus',
@@ -19,6 +19,12 @@ describe('portrait reading content', () => {
     expect(text).toContain('12');
     expect(text).toContain('An agile pack hunter.');
     expect(content.every((section) => section.heading && section.text)).toBe(true);
+  });
+
+  it('formats the one-shot unlock banner as a readable portrait section', () => {
+    const section = unlockBannerContent('Unlocked: Spinosaurus, Tyrannosaurus Rex');
+    expect(section.heading).toBe('UNLOCKED');
+    expect(section.text).toBe('Unlocked: Spinosaurus, Tyrannosaurus Rex');
   });
 
   it('preserves all four field-guide sections and their actual instructions', () => {

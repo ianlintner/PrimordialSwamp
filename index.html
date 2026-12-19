@@ -274,11 +274,12 @@
     /* Species copy is intentionally compact: the panel's 296px host must keep
        every 44px control in the viewport. The copy scrolls inside its own body
        with touch-action:pan-y so all stat text remains readable. */
-    /* Two columns, exactly three rows: species, biome toggle, then Back/Start.
-       Every action is at least 44px and the species copy scrolls on its own. */
+    /* Three columns, exactly three rows: species (up to three), pager, then
+       Back/Start. Every action is >=44px and each is placed explicitly by
+       data-action, including on the final single-card page. */
     #portrait-panel[data-bound-scene='CharacterSelectScene'] .ps-portrait-actions {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       grid-template-rows: repeat(3, minmax(44px, auto));
       position: sticky;
       bottom: 0;
@@ -287,8 +288,21 @@
       padding: 4px 0 2px;
     }
 
+    #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action^='species_'] { grid-row: 1; }
+
+    #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='page_prev'] {
+      grid-row: 2;
+      grid-column: 1 / 2;
+    }
+
     #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='biome_toggle'] {
       grid-row: 2;
+      grid-column: 2 / 3;
+    }
+
+    #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='page_next'] {
+      grid-row: 2;
+      grid-column: 3 / 4;
     }
 
     #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='back'] {
@@ -298,7 +312,7 @@
 
     #portrait-panel[data-bound-scene='CharacterSelectScene'] [data-action='start'] {
       grid-row: 3 / 4;
-      grid-column: 2 / 3;
+      grid-column: 2 / 4;
     }
 
     #portrait-panel[data-bound-scene='CharacterSelectScene'] .ps-portrait-content {
