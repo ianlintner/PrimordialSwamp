@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import dinosaursData from '@/data/dinosaurs.json';
-import enemiesData from '@/data/enemies.json';
+import { describe, expect, it } from "vitest";
+import dinosaursData from "@/data/dinosaurs.json";
+import enemiesData from "@/data/enemies.json";
 import {
   CLADE_FEATURES,
   CODEX_PANEL_BG,
@@ -10,9 +10,9 @@ import {
   drawSpecies,
   getSpeciesArtSpec,
   isGroundedClade,
-  type SpeciesClade
-} from '@/art/DinoArt';
-import { deriveInk, makeTones, shade } from '@/art/DinoArtPrimitives';
+  type SpeciesClade,
+} from "@/art/DinoArt";
+import { deriveInk, makeTones, shade } from "@/art/DinoArtPrimitives";
 
 /** Minimal Phaser-like scene/graphics recorder: captures every drawn point. */
 class RecordingGraphics {
@@ -53,7 +53,7 @@ class RecordingGraphics {
   fillEllipse(x: number, y: number, w: number, h: number) {
     this.capture([
       { x: x - w / 2, y: y - h / 2 },
-      { x: x + w / 2, y: y + h / 2 }
+      { x: x + w / 2, y: y + h / 2 },
     ]);
     return this;
   }
@@ -63,7 +63,7 @@ class RecordingGraphics {
   fillCircle(x: number, y: number, r: number) {
     this.capture([
       { x: x - r, y: y - r },
-      { x: x + r, y: y + r }
+      { x: x + r, y: y + r },
     ]);
     return this;
   }
@@ -73,14 +73,14 @@ class RecordingGraphics {
   lineBetween(x1: number, y1: number, x2: number, y2: number) {
     this.capture([
       { x: x1, y: y1 },
-      { x: x2, y: y2 }
+      { x: x2, y: y2 },
     ]);
     return this;
   }
 }
 
 class RecordingContainer {
-  name = '';
+  name = "";
   size = { w: 0, h: 0 };
   scale = { x: 1, y: 1 };
   constructor(readonly scene: RecordingScene) {}
@@ -108,39 +108,49 @@ class RecordingScene {
     graphics: () => {
       this.lastGraphics = new RecordingGraphics(this);
       return this.lastGraphics;
-    }
+    },
   };
 }
 
 const ids = [...dinosaursData, ...enemiesData].map((entry) => entry.id);
 
-describe('DinoArt rendering', () => {
-  it('renders every registered species id in both modes without error', () => {
+describe("DinoArt rendering", () => {
+  it("renders every registered species id in both modes without error", () => {
     for (const id of ids) {
       for (const silhouette of [false, true]) {
         const scene = new RecordingScene();
         let container!: RecordingContainer;
         expect(() => {
-          container = drawSpecies(scene as never, id, { size: 96, facing: 'right', silhouette }) as never;
+          container = drawSpecies(scene as never, id, {
+            size: 96,
+            facing: "right",
+            silhouette,
+          }) as never;
         }, `${id} silhouette=${silhouette}`).not.toThrow();
         expect(container.name).toBe(`speciesArt:${id}`);
         expect(container.size).toEqual({ w: 96, h: 96 });
-        expect(scene.lastGraphics!.points.length, `${id} geometry`).toBeGreaterThan(20);
+        expect(
+          scene.lastGraphics!.points.length,
+          `${id} geometry`,
+        ).toBeGreaterThan(20);
       }
     }
   });
 
-  it('mirrors left-facing species without changing the drawn geometry', () => {
+  it("mirrors left-facing species without changing the drawn geometry", () => {
     const scene = new RecordingScene();
-    const container = drawSpecies(scene as never, 'deinonychus', { size: 64, facing: 'left' }) as never as RecordingContainer;
+    const container = drawSpecies(scene as never, "deinonychus", {
+      size: 64,
+      facing: "left",
+    }) as never as RecordingContainer;
     expect(container.scale.x).toBe(-1);
     expect(container.scale.y).toBe(1);
   });
 
-  it('keeps geometry inside the 100x100 design box for every species', () => {
+  it("keeps geometry inside the 100x100 design box for every species", () => {
     for (const id of ids) {
       const scene = new RecordingScene();
-      drawSpecies(scene as never, id, { size: 100, facing: 'right' });
+      drawSpecies(scene as never, id, { size: 100, facing: "right" });
       const { points } = scene.lastGraphics!;
       const xs = points.map((p) => p.x);
       const ys = points.map((p) => p.y);
@@ -151,35 +161,40 @@ describe('DinoArt rendering', () => {
     }
   });
 
-  it('plants every terrestrial species on the shared ground baseline', () => {
+  it("plants every terrestrial species on the shared ground baseline", () => {
     for (const id of ids) {
       const clade: SpeciesClade = getSpeciesArtSpec(id).clade;
       if (!isGroundedClade(clade)) continue;
       const scene = new RecordingScene();
-      drawSpecies(scene as never, id, { size: 100, facing: 'right' });
+      drawSpecies(scene as never, id, { size: 100, facing: "right" });
       const lowest = Math.max(...scene.lastGraphics!.points.map((p) => p.y));
-      expect(lowest, `${id} (${clade}) foot baseline`).toBeCloseTo(SPECIES_GROUND_Y + 2, 0);
+      expect(lowest, `${id} (${clade}) foot baseline`).toBeCloseTo(
+        SPECIES_GROUND_Y + 2,
+        0,
+      );
     }
   });
 
-  it('centres airborne and aquatic species without a ground line', () => {
+  it("centres airborne and aquatic species without a ground line", () => {
     for (const id of ids) {
       const clade = getSpeciesArtSpec(id).clade;
       if (isGroundedClade(clade)) continue;
-      expect(['pterosaur', 'marineReptile', 'shark', 'turtle']).toContain(clade);
+      expect(["pterosaur", "marineReptile", "shark", "turtle"]).toContain(
+        clade,
+      );
     }
   });
 
-  it('registers renderers for all 18 clades with unique silhouettes', () => {
+  it("registers renderers for all 18 clades with unique silhouettes", () => {
     expect(Object.keys(CLADE_FEATURES)).toHaveLength(18);
     for (const [clade, features] of Object.entries(CLADE_FEATURES)) {
       expect(features.length, clade).toBeGreaterThanOrEqual(3);
-      expect(typeof clade).toBe('string');
+      expect(typeof clade).toBe("string");
     }
   });
 
-  it('uses dark ink and separated 3-tone shading derived from the palette', () => {
-    const spec = getSpeciesArtSpec('deinonychus');
+  it("uses dark ink and separated 3-tone shading derived from the palette", () => {
+    const spec = getSpeciesArtSpec("deinonychus");
     const tones = makeTones(spec.palette, false);
     expect(tones.ink).not.toBe(spec.palette.body);
     expect(shade(spec.palette.body, 1.25)).toBeGreaterThan(spec.palette.body);
@@ -189,12 +204,14 @@ describe('DinoArt rendering', () => {
     expect(deriveInk(spec.palette.marking, true)).toBe(0x2d4534);
   });
 
-  it('keeps silhouette ink and tones visible against the Codex panel', () => {
-    expect(contrastRatio(SILHOUETTE_PALETTE.body, CODEX_PANEL_BG)).toBeGreaterThanOrEqual(4.5);
+  it("keeps silhouette ink and tones visible against the Codex panel", () => {
+    expect(
+      contrastRatio(SILHOUETTE_PALETTE.body, CODEX_PANEL_BG),
+    ).toBeGreaterThanOrEqual(4.5);
     for (const channel of Object.values(SILHOUETTE_PALETTE)) {
       expect(contrastRatio(channel, CODEX_PANEL_BG)).toBeGreaterThanOrEqual(3);
     }
-    const tones = makeTones(getSpeciesArtSpec('tyrannosaurus').palette, true);
+    const tones = makeTones(getSpeciesArtSpec("tyrannosaurus").palette, true);
     expect(tones.ink).toBe(0x2d4534);
     expect(tones.body).toBe(SILHOUETTE_PALETTE.body);
   });

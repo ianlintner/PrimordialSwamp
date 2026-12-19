@@ -9,7 +9,7 @@
  * The coordinate space is 100x100 with the origin at the creature's centre;
  * terrestrial clades place their feet at y = +40.
  */
-import type Phaser from 'phaser';
+import type Phaser from "phaser";
 
 export type Point = { x: number; y: number };
 export const pt = (x: number, y: number): Point => ({ x, y });
@@ -26,7 +26,8 @@ export interface Tones {
   marking: number;
 }
 
-const clampChannel = (value: number): number => Math.max(0, Math.min(255, Math.round(value)));
+const clampChannel = (value: number): number =>
+  Math.max(0, Math.min(255, Math.round(value)));
 
 /** Scale a colour's luminance by a factor while preserving its hue. */
 export function shade(color: number, factor: number): number {
@@ -54,7 +55,7 @@ export function deriveInk(marking: number, silhouette: boolean): number {
  */
 export function makeTones(
   palette: { body: number; belly: number; accent: number; marking: number },
-  silhouette: boolean
+  silhouette: boolean,
 ): Tones {
   const body = silhouette ? 0x6f9379 : palette.body;
   const belly = silhouette ? 0x86a892 : palette.belly;
@@ -68,7 +69,7 @@ export function makeTones(
     highlight: shade(body, 1.25),
     accent,
     accentShadow: shade(accent, 0.72),
-    marking
+    marking,
   };
 }
 
@@ -79,7 +80,7 @@ export class Painter {
   constructor(
     readonly g: Phaser.GameObjects.Graphics,
     readonly tones: Tones,
-    readonly silhouette: boolean
+    readonly silhouette: boolean,
   ) {}
 
   fill(color: ToneName, alpha = 1): this {
@@ -93,7 +94,12 @@ export class Painter {
   }
 
   /** Polygon with a crisp dark outline. */
-  poly(points: Point[], color: ToneName, outline = 1.6, outlineColor: ToneName = 'ink'): void {
+  poly(
+    points: Point[],
+    color: ToneName,
+    outline = 1.6,
+    outlineColor: ToneName = "ink",
+  ): void {
     if (outline > 0) {
       this.stroke(outlineColor, outline * 2);
       this.g.strokePoints(points, true, true);
@@ -109,23 +115,37 @@ export class Painter {
   }
 
   /** Ellipse with a crisp dark outline. */
-  ell(x: number, y: number, w: number, h: number, color: ToneName, outline = 1.6): void {
+  ell(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    color: ToneName,
+    outline = 1.6,
+  ): void {
     if (outline > 0) {
-      this.stroke('ink', outline * 2);
+      this.stroke("ink", outline * 2);
       this.g.strokeEllipse(x, y, w, h);
     }
     this.fill(color);
     this.g.fillEllipse(x, y, w, h);
   }
 
-  flatEll(x: number, y: number, w: number, h: number, color: ToneName, alpha = 1): void {
+  flatEll(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    color: ToneName,
+    alpha = 1,
+  ): void {
     this.fill(color, alpha);
     this.g.fillEllipse(x, y, w, h);
   }
 
   circ(x: number, y: number, r: number, color: ToneName, outline = 1.4): void {
     if (outline > 0) {
-      this.stroke('ink', outline * 2);
+      this.stroke("ink", outline * 2);
       this.g.strokeCircle(x, y, r);
     }
     this.fill(color);
@@ -136,14 +156,22 @@ export class Painter {
     this.poly([a, b, c], color, outline);
   }
 
-  line(x1: number, y1: number, x2: number, y2: number, color: ToneName, width = 2, alpha = 1): void {
+  line(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    color: ToneName,
+    width = 2,
+    alpha = 1,
+  ): void {
     this.stroke(color, width, alpha);
     this.g.lineBetween(x1, y1, x2, y2);
   }
 
   /** Thin bright rim along a polyline (dorsal highlights, membrane spars). */
   highlight(points: Point[], width = 1.6, alpha = 1): void {
-    this.stroke('highlight', width, alpha);
+    this.stroke("highlight", width, alpha);
     this.g.strokePoints(points, false, false);
   }
 }
@@ -151,10 +179,10 @@ export class Painter {
 /** Eye with dark socket, pale sclera, iris and a specular glint. */
 export function eye(p: Painter, x: number, y: number, r = 2.6): void {
   if (p.silhouette) return;
-  p.circ(x, y, r + 0.8, 'ink', 0);
-  p.circ(x, y, r, 'belly', 0);
-  p.circ(x + 0.3, y, r * 0.55, 'marking', 0);
-  p.circ(x + 0.8, y - 0.8, r * 0.22, 'highlight', 0);
+  p.circ(x, y, r + 0.8, "ink", 0);
+  p.circ(x, y, r, "belly", 0);
+  p.circ(x + 0.3, y, r * 0.55, "marking", 0);
+  p.circ(x + 0.8, y - 0.8, r * 0.22, "highlight", 0);
 }
 
 /** Row of triangular scutes / osteoderms / feathers along a path. */
@@ -164,10 +192,15 @@ export function scutes(
   baseY: number,
   height: number,
   color: ToneName,
-  width = 5
+  width = 5,
 ): void {
   for (const x of xs) {
-    p.tri(pt(x - width, baseY), pt(x, baseY - height), pt(x + width, baseY), color);
+    p.tri(
+      pt(x - width, baseY),
+      pt(x, baseY - height),
+      pt(x + width, baseY),
+      color,
+    );
   }
 }
 
@@ -177,21 +210,27 @@ export function limb(
   from: Point,
   to: Point,
   width: number,
-  color: ToneName = 'body'
+  color: ToneName = "body",
 ): void {
-  p.stroke('ink', width + 2.4);
+  p.stroke("ink", width + 2.4);
   p.g.lineBetween(from.x, from.y, to.x, to.y);
   p.stroke(color, width);
   p.g.lineBetween(from.x, from.y, to.x, to.y);
   // Highlight along the upper/leading edge.
-  p.stroke('highlight', Math.max(1, width * 0.22), 0.75);
+  p.stroke("highlight", Math.max(1, width * 0.22), 0.75);
   p.g.lineBetween(from.x - width * 0.22, from.y, to.x - width * 0.22, to.y);
 }
 
 /** Three-toed foot planted at the ground baseline. */
-export function foot(p: Painter, x: number, y: number, color: ToneName = 'body'): void {
+export function foot(
+  p: Painter,
+  x: number,
+  y: number,
+  color: ToneName = "body",
+): void {
   p.line(x - 4.5, y, x + 5.5, y, color, 2.6);
-  for (const dx of [-4, 0, 4]) p.line(x + dx, y, x + dx + 1.5, y + 2, color, 1.6);
+  for (const dx of [-4, 0, 4])
+    p.line(x + dx, y, x + dx + 1.5, y + 2, color, 1.6);
 }
 
 /**
@@ -203,14 +242,24 @@ export function leg(
   hip: Point,
   knee: Point,
   ankle: Point,
-  opts: { back?: boolean; width?: number; claw?: boolean } = {}
+  opts: { back?: boolean; width?: number; claw?: boolean } = {},
 ): void {
   const w = opts.width ?? 7;
-  const main: ToneName = opts.back ? 'shadow' : 'body';
+  const main: ToneName = opts.back ? "shadow" : "body";
   p.ell(hip.x, hip.y, w * 1.7, w * 1.9, main, 1.3);
   limb(p, hip, knee, w, main);
   limb(p, knee, ankle, w * 0.62, main);
-  if (!opts.back) p.highlight([pt(hip.x - w * 0.25, hip.y - w * 0.2), pt(knee.x - w * 0.2, knee.y)]);
+  if (!opts.back)
+    p.highlight([
+      pt(hip.x - w * 0.25, hip.y - w * 0.2),
+      pt(knee.x - w * 0.2, knee.y),
+    ]);
   foot(p, ankle.x, ankle.y, main);
-  if (opts.claw) p.tri(pt(ankle.x + 3, ankle.y - 1), pt(ankle.x + 9, ankle.y + 1), pt(ankle.x + 3, ankle.y + 3), 'accent');
+  if (opts.claw)
+    p.tri(
+      pt(ankle.x + 3, ankle.y - 1),
+      pt(ankle.x + 9, ankle.y + 1),
+      pt(ankle.x + 3, ankle.y + 3),
+      "accent",
+    );
 }
