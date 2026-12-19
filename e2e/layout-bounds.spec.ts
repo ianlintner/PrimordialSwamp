@@ -252,6 +252,69 @@ test('layout: CharacterSelectScene biome toggle is centered at 640,118 and 360x5
   await expectNoOffenders(page, ['CharacterSelectScene']);
 });
 
+/** Read-only bounds probe for the header and biome toggle. */
+async function headerBounds(page: Page): Promise<{
+  header: { name: string; text: string; top: number; bottom: number }[];
+  toggleTop: number;
+}> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    const out = { header: [] as { name: string; text: string; top: number; bottom: number }[], toggleTop: -1 };
+    const walk = (objects: any[]): void => {
+      for (const object of objects ?? []) {
+        if (object?.name === 'titleMain' || object?.name === 'unlockBanner' || object?.name === 'titleShadow') {
+          const box = object.getBounds();
+          out.header.push({
+            name: object.name,
+            text: object.text ?? '',
+            top: box.top,
+            bottom: box.bottom
+          });
+        }
+        if (object?.name === 'biomeToggle' && object?.type === 'Rectangle') {
+          out.toggleTop = object.getBounds().top;
+        }
+        if (Array.isArray(object?.list)) walk(object.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    return out;
+  });
+}
+
+async function expectHeaderClearance(page: Page, where: string): Promise<void> {
+  const { header, toggleTop } = await headerBounds(page);
+  expect(header.length, `${where}: header text found`).toBeGreaterThan(0);
+  expect(toggleTop, `${where}: biome toggle found`).toBeGreaterThan(0);
+  for (const entry of header) {
+    expect(toggleTop - entry.bottom, `${where}: ${entry.name} clears the toggle by >=16px`).toBeGreaterThanOrEqual(16);
+  }
+}
+
+test('layout: CharacterSelectScene header clears the biome toggle on normal entry', async ({ page }) => {
+  await openCharacterSelect(page);
+  await expectHeaderClearance(page, 'normal entry');
+  await expectNoOffenders(page, ['CharacterSelectScene']);
+});
+
+test('layout: CharacterSelectScene unlock banner clears the biome toggle', async ({ page }) => {
+  await page.goto(`/?seed=${SEED}`);
+  await page.evaluate(() => sessionStorage.setItem(
+    'primordial_swamp_unlock_banner',
+    'Unlocked: Spinosaurus, Tyrannosaurus Rex, Utahraptor, Pachycephalosaurus, Ankylosaurus'
+  ));
+  await waitForScene(page, 'MenuScene');
+  await clickWhere(page, 'START NEW RUN', (c) =>
+    c.scene === 'MenuScene' && c.label.includes('START NEW RUN')
+  );
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(300);
+  const { header } = await headerBounds(page);
+  expect(header.some((entry) => entry.name === 'unlockBanner'), 'unlock banner rendered').toBe(true);
+  await expectHeaderClearance(page, 'unlock entry');
+  await expectNoOffenders(page, ['CharacterSelectScene']);
+});
+
 test('layout: CharacterSelectScene leaves a gap between stat rows and the description', async ({ page }) => {
   await openCharacterSelect(page);
   const gaps = await page.evaluate(() => {
@@ -309,6 +372,22 @@ test('layout: SettingsScene panels contain labels, sliders, toggles and readouts
       .filter(Boolean);
   });
   expect(texts.join('|')).not.toMatch(/coming soon/i);
+
+  const names = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('SettingsScene');
+    const out: string[] = [];
+    const walk = (objects: any[]): void => {
+      for (const object of objects ?? []) {
+        if (typeof object?.name === 'string' && object.name.startsWith('settings:')) out.push(object.name);
+        if (Array.isArray(object?.list)) walk(object.list);
+      }
+    };
+    walk(scene?.children?.list ?? []);
+    return out;
+  });
+  for (const control of ['masterVolume', 'musicVolume', 'sfxVolume', 'muted', 'highContrast', 'reducedMotion']) {
+    expect(names, `${control} has a descriptive accessible name`).toContain(`settings:${control}`);
+  }
 });
 
 test('layout: HowToScene overlay panel contains its copy', async ({ page }) => {

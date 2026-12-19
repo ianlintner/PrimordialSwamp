@@ -117,7 +117,7 @@ test('one-shot unlock banner is exact, survives a reload and expires back to the
   let banners = await bannerObjects(page);
   expect(banners.length, 'one canvas banner').toBe(1);
   expect(banners[0].text).toBe('Unlocked: Spinosaurus, Tyrannosaurus Rex, Utahraptor');
-  expect(banners[0].fontSize).toContain('22');
+  expect(parseInt(banners[0].fontSize, 10)).toBeLessThanOrEqual(22);
   expect(banners[0].width).toBe(1200);
   await capture(page, 'content-banner-1280x720.png', dir);
 

@@ -6,6 +6,7 @@ import dinosaursData from '../data/dinosaurs.json';
 import { Sfx } from '../audio/Sfx';
 import { fadeToScene } from '../utils/transition';
 import { portraitEndBinding } from '../utils/portraitEndBinding';
+import { drawSpecies } from '../art/DinoArt';
 import { END_SCREEN_BUTTON_COLORS, END_SCREEN_VICTORY_BG } from '../utils/endScreenColors';
 import type { PortraitSceneBinding } from '../ui/portraitShell';
 
@@ -49,6 +50,18 @@ export class VictoryScene extends Phaser.Scene {
   private speciesName(): string {
     const id = this.summary?.dinosaur;
     return (id && dinosaursData.find((dino) => dino.id === id)?.name) || String(id ?? 'Unknown');
+  }
+
+  /** Draw the actual victory species, never a generic T-Rex emoji stand-in. */
+  private createSpeciesIcon(x: number, y: number): void {
+    const id = this.summary?.dinosaur as string | undefined;
+    try {
+      const art = drawSpecies(this, id ?? 'deinonychus', { size: 36, facing: 'right' });
+      art.add(this.add.zone(0, 0, 36, 36).setName('artBounds'));
+      art.setPosition(x, y).setName('victorySpeciesArt');
+    } catch {
+      this.add.text(x, y, '🦴', { fontSize: '28px' }).setOrigin(0.5).setName('victorySpeciesArt');
+    }
   }
 
   private newRun(): void {
@@ -110,7 +123,7 @@ export class VictoryScene extends Phaser.Scene {
     const dinosaurName = this.speciesName();
 
     const stats = [
-      { icon: '🦖', label: 'Dinosaur', value: dinosaurName },
+      { icon: '', label: 'Dinosaur', value: dinosaurName },
       { icon: '🗺️', label: 'Depth Reached', value: `Level ${summary.depth}` },
       { icon: '⚔️', label: 'Combats Won', value: `${summary.combatsWon}` },
       { icon: '🦴', label: 'Fossils Collected', value: `${summary.fossilsCollected}` },
@@ -124,7 +137,12 @@ export class VictoryScene extends Phaser.Scene {
     stats.forEach((stat, index) => {
       const y = panelY - 85 + index * 44;
 
-      this.add.text(panelX - 220, y, stat.icon, { fontSize: '28px' }).setOrigin(0.5);
+      if (index === 0) {
+        // The real species art replaces the inaccurate 🦖 stand-in.
+        this.createSpeciesIcon(panelX - 220, y);
+      } else {
+        this.add.text(panelX - 220, y, stat.icon, { fontSize: '28px' }).setOrigin(0.5);
+      }
 
       this.add.text(panelX - 150, y, stat.label, {
         fontSize: '20px',
@@ -148,7 +166,7 @@ export class VictoryScene extends Phaser.Scene {
       `Expeditions Won: ${metaProgress.victories} 🏆   Fossil Collection: ${metaProgress.fossilFragments} 🦴`,
       {
         fontSize: '18px',
-        color: '#888888',
+        color: '#b0c2b4',
         fontFamily: 'Courier New, monospace',
       }
     ).setOrigin(0.5);
@@ -163,7 +181,8 @@ export class VictoryScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace',
       backgroundColor: hex(newRunColors.fill),
       padding: { x: 25, y: 12 },
-    }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+      align: 'center',
+    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true });
 
     newRunBtn.on('pointerover', () => {
       newRunBtn.setColor(hex(newRunColors.hoverLabel));
@@ -182,7 +201,8 @@ export class VictoryScene extends Phaser.Scene {
       fontFamily: 'Courier New, monospace',
       backgroundColor: hex(menuColors.fill),
       padding: { x: 25, y: 12 },
-    }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+      align: 'center',
+    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true });
 
     menuBtn.on('pointerover', () => {
       menuBtn.setColor(hex(menuColors.hoverLabel));
@@ -200,7 +220,7 @@ export class VictoryScene extends Phaser.Scene {
       '🔬 Birds are living dinosaurs — the lineage never truly ended.',
       {
         fontSize: '14px',
-        color: '#666666',
+        color: '#b0c2b4',
         fontFamily: 'Courier New, monospace',
         wordWrap: { width: 800 },
       }
