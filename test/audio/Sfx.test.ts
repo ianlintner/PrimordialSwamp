@@ -180,7 +180,10 @@ describe('Sfx audio engine', () => {
         'defeat',
         'uiClick',
         'uiConfirm',
-        'nodeSelect'
+        'nodeSelect',
+        'actionBlocked',
+        'flee',
+        'fossilPickup'
       ] as SfxCue[]).sort()
     );
   });
@@ -282,6 +285,25 @@ describe('Sfx audio engine', () => {
     expect(musicBus.gain.value).toBeCloseTo(0.25);
     expect(context.createOscillator).toHaveBeenCalledTimes(4);
     expect(sfx.getProbe().musicPlaying).toBe(true);
+  });
+
+  it('plays the new procedural actionBlocked / flee / fossilPickup cues', async () => {
+    const sfx = Sfx.getInstance();
+    sfx.unlock();
+    await flush();
+    const context = FakeAudioContext.instances[0];
+    sfx.play('actionBlocked');
+    const created = () => context.createOscillator.mock.results.map((r) => (r.value as FakeNode).type);
+    expect(created()).toContain('square');
+    sfx.play('flee');
+    expect((context.createOscillator.mock.results.at(-1)?.value as FakeNode).frequency.exponentialRampToValueAtTime).toHaveBeenCalled();
+    sfx.play('fossilPickup');
+
+    const probe = sfx.getProbe();
+    expect(probe.counts.actionBlocked).toBe(1);
+    expect(probe.counts.flee).toBe(1);
+    expect(probe.counts.fossilPickup).toBe(1);
+    expect(probe.total).toBe(3);
   });
 
   it('Sfx.setMuted reaches the same persisted mute value a fresh load observes', async () => {
