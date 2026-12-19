@@ -124,6 +124,17 @@ describe('createMuteButton', () => {
     (GameStateManager as any).instance = undefined;
   });
 
+  it('labels the explicit ON/OFF state and keeps a high-contrast pill', () => {
+    const { button, events, scene } = makeHarness();
+    createMuteButton(scene as never, 100, 40);
+    expect(button.text).toContain('SOUND: ON');
+
+    GameStateManager.getInstance().setMuted(true);
+    events.emit('update', 0, 16);
+    expect(button.text).toContain('SOUND: OFF');
+    expect(button.text).toContain('MUTED');
+  });
+
   it('does not redraw text or style when repeated UPDATE sees an unchanged mute value', () => {
     const { button, events, scene } = makeHarness();
     createMuteButton(scene as never, 100, 40);

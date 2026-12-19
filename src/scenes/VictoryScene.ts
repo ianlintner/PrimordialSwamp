@@ -58,7 +58,7 @@ export class VictoryScene extends Phaser.Scene {
     try {
       const art = drawSpecies(this, id ?? 'deinonychus', { size: 36, facing: 'right' });
       art.add(this.add.zone(0, 0, 36, 36).setName('artBounds'));
-      art.setPosition(x, y).setName('victorySpeciesArt');
+      art.setPosition(x, y).setData('victorySpeciesArt', true);
     } catch {
       this.add.text(x, y, '🦴', { fontSize: '28px' }).setOrigin(0.5).setName('victorySpeciesArt');
     }
