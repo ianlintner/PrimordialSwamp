@@ -304,9 +304,11 @@ export function getSpeciesArtSpec(id: string): SpeciesArtSpec {
 export const CODEX_PANEL_BG = 0x222222;
 
 /**
- * Muted monochrome ink for undisclosed species. Every channel clears 3:1
- * against CODEX_PANEL_BG and the body clears 4.5:1 (asserted in Vitest), so a
- * locked silhouette is visible rather than a near-black patch on dark grey.
+ * Muted monochrome ink for undisclosed species. The static channels clear 3:1
+ * against CODEX_PANEL_BG (the body clears 4.5:1), and `makeTones` derives the
+ * shadow/ink/accentShadow fills from them with the same floor — so every tone
+ * that paints a locked silhouette is visible rather than a near-black patch on
+ * dark grey. All channels are asserted in Vitest, including derived tones.
  */
 export const SILHOUETTE_PALETTE: SpeciesPalette = {
   body: 0x6f9379,
@@ -386,21 +388,22 @@ function membrane(
   alpha = 0.82,
 ): void {
   p.poly([root, tip, trailing], "accent", 1.4, "ink");
-  p.g.fillStyle(p.tones.accentShadow, alpha * 0.35);
-  p.g.fillPoints(
+  p.flat(
     [root, tip, pt((tip.x + trailing.x) / 2, (tip.y + trailing.y) / 2)],
-    true,
+    "accentShadow",
+    alpha * 0.35,
   );
-  p.stroke("ink", 1.1, 0.7);
-  p.g.lineBetween(root.x, root.y, tip.x, tip.y);
+  p.line(root.x, root.y, tip.x, tip.y, "ink", 1.1, 0.7);
   p.highlight([root, tip], 1.3, 0.85);
   for (const t of [0.35, 0.65]) {
-    p.g.lineStyle(0.8, p.tones.ink, 0.5);
-    p.g.lineBetween(
+    p.line(
       root.x + (tip.x - root.x) * t,
       root.y + (tip.y - root.y) * t,
       root.x + (trailing.x - root.x) * t * 0.9,
       root.y + (trailing.y - root.y) * t * 0.9,
+      "ink",
+      0.8,
+      0.5,
     );
   }
 }

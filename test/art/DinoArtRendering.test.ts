@@ -201,18 +201,59 @@ describe("DinoArt rendering", () => {
     expect(shade(spec.palette.body, 0.72)).toBeLessThan(spec.palette.body);
     expect(tones.highlight).toBeGreaterThan(tones.body);
     expect(tones.shadow).toBeLessThan(tones.body);
-    expect(deriveInk(spec.palette.marking, true)).toBe(0x2d4534);
+    expect(deriveInk(spec.palette.marking, true)).toBeLessThan(
+      makeTones(spec.palette, true).body,
+    );
   });
 
-  it("keeps silhouette ink and tones visible against the Codex panel", () => {
+  it("keeps every derived silhouette tone visible against the Codex panel", () => {
     expect(
       contrastRatio(SILHOUETTE_PALETTE.body, CODEX_PANEL_BG),
     ).toBeGreaterThanOrEqual(4.5);
     for (const channel of Object.values(SILHOUETTE_PALETTE)) {
       expect(contrastRatio(channel, CODEX_PANEL_BG)).toBeGreaterThanOrEqual(3);
     }
-    const tones = makeTones(getSpeciesArtSpec("tyrannosaurus").palette, true);
-    expect(tones.ink).toBe(0x2d4534);
-    expect(tones.body).toBe(SILHOUETTE_PALETTE.body);
+    // makeTones, not SILHOUETTE_PALETTE, supplies the fills and ink strokes
+    // that actually paint a locked creature — assert those too, for every id.
+    for (const id of ids) {
+      const tones = makeTones(getSpeciesArtSpec(id).palette, true);
+      expect(tones.body).toBe(SILHOUETTE_PALETTE.body);
+      for (const [name, color] of Object.entries(tones)) {
+        expect(
+          contrastRatio(color, CODEX_PANEL_BG),
+          `${id} silhouette ${name}`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+      expect(tones.ink, `${id} ink stays darker than body`).toBeLessThan(
+        tones.body,
+      );
+      expect(tones.shadow, `${id} shadow stays darker than body`).toBeLessThan(
+        tones.body,
+      );
+    }
+  });
+
+  it("paints locked species only with tones that clear the panel contrast floor", () => {
+    for (const id of ids) {
+      const scene = new RecordingScene();
+      drawSpecies(scene as never, id, {
+        size: 100,
+        facing: "right",
+        silhouette: true,
+      });
+      const tones = makeTones(getSpeciesArtSpec(id).palette, true);
+      const allowed = new Set(Object.values(tones));
+      const painted = new Set(scene.lastGraphics!.styles);
+      expect(
+        [...painted].every((color) => allowed.has(color)),
+        `${id} silhouette colors`,
+      ).toBe(true);
+      for (const color of painted) {
+        expect(
+          contrastRatio(color, CODEX_PANEL_BG),
+          `${id} painted ${color.toString(16)}`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 });

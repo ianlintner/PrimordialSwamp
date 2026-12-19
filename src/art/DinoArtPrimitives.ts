@@ -44,9 +44,22 @@ export function mix(a: number, b: number, t: number): number {
   return (channel(16) << 16) | (channel(8) << 8) | channel(0);
 }
 
-/** Dark, near-black ink derived from a species' marking tone. */
+/**
+ * Dark ink derived from a species' marking tone. The silhouette branch is a
+ * deliberate blend toward the silhouette body: a near-black #2d4534 ink only
+ * measures 1.53:1 against CODEX_PANEL_BG (0x222222) and disappears, while the
+ * blend stays clearly darker than the body yet clears the documented 3:1
+ * contrast floor for every tone painted in locked mode.
+ */
 export function deriveInk(marking: number, silhouette: boolean): number {
-  return silhouette ? 0x2d4534 : mix(marking, 0x0e1610, 0.62);
+  return silhouette
+    ? mix(0x547760, 0x6f9379, 0.35)
+    : mix(marking, 0x0e1610, 0.62);
+}
+
+/** Silhouette shadow fill: dark enough for depth, still >=3:1 on the panel. */
+export function deriveSilhouetteShadow(): number {
+  return mix(0x6f9379, 0x547760, 0.5);
 }
 
 /**
@@ -63,7 +76,7 @@ export function makeTones(
   const marking = silhouette ? 0x547760 : palette.marking;
   return {
     ink: deriveInk(marking, silhouette),
-    shadow: shade(body, 0.72),
+    shadow: silhouette ? deriveSilhouetteShadow() : shade(body, 0.72),
     body,
     belly,
     highlight: shade(body, 1.25),
