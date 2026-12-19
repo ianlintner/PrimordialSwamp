@@ -263,7 +263,12 @@ export class CombatScene extends Phaser.Scene {
     
     // Fade in (kept short so clickable controls stay above the helper's alpha cut-off).
     fadeInScene(this, 300);
-    
+
+    // Phaser reuses scene instances; release the previous fight's backdrop
+    // graphics and stop future update() calls from touching destroyed objects.
+    this.disposeBackdrop();
+    this.events.once('shutdown', () => this.disposeBackdrop());
+
     // Atmospheric combat background
     this.createCombatBackground(WIDTH, HEIGHT);
     
@@ -328,7 +333,14 @@ export class CombatScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
-    if (this.backdrop) updateBackdrop(this.backdrop, time, delta);
+    if (this.backdrop && this.scene.isActive()) updateBackdrop(this.backdrop, time, delta);
+  }
+
+  /** Destroys the backdrop once; safe to call more than once. */
+  private disposeBackdrop(): void {
+    const backdrop = this.backdrop;
+    this.backdrop = undefined;
+    backdrop?.destroy();
   }
 
   private createCombatTitle(width: number): void {
@@ -428,7 +440,11 @@ export class CombatScene extends Phaser.Scene {
     // Grounded contact shadows directly under each combatant's feet (the old
     // floating ellipse sat below the nameplate and read as a platform).
     const shadow = this.add.graphics().setName(isPlayer ? 'playerShadow' : 'enemyShadow');
-    drawContactShadow(shadow, x, ART_Y + ART_SIZE / 2 - 4, ART_SIZE * 0.95, color);
+    const shadowY = ART_Y + ART_SIZE / 2 - 4;
+    drawContactShadow(shadow, x, shadowY, ART_SIZE * 0.95, color);
+    // Expose the drawn contact point so layout/e2e checks can verify the
+    // shadow is grounded at the combatant's feet, not floating by its HUD.
+    shadow.setData('contactX', x).setData('contactY', shadowY);
     
     // Shared procedural species art; the enemy is mirrored to face the player.
     const art = this.createSpeciesArt(x, isPlayer);

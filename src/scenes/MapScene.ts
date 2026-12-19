@@ -129,6 +129,11 @@ export class MapScene extends Phaser.Scene {
   }
 
   create(): void {
+    // Phaser reuses scene instances; dispose any backdrop left by a prior
+    // visit before this one builds a new one.
+    this.disposeBackdrop();
+    this.events.once('shutdown', () => this.disposeBackdrop());
+
     if (this.redirectScene) {
       this.scene.start(this.redirectScene);
       return;
@@ -202,7 +207,14 @@ export class MapScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
-    if (this.backdrop) updateBackdrop(this.backdrop, time, delta);
+    if (this.backdrop && this.scene.isActive()) updateBackdrop(this.backdrop, time, delta);
+  }
+
+  /** Destroys the backdrop once; safe to call more than once. */
+  private disposeBackdrop(): void {
+    const backdrop = this.backdrop;
+    this.backdrop = undefined;
+    backdrop?.destroy();
   }
 
   private createHelpButton(): void {

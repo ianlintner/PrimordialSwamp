@@ -142,6 +142,30 @@ describe('CombatScene reused instance state', () => {
     expect(scene.enemyDefending).toBe(false);
   });
 
+  it('releases the procedural backdrop on shutdown and rebuilds it on the next create', () => {
+    const scene = makeScene();
+    init(scene);
+    scene.create();
+    const first = scene.backdrop;
+    expect(first).toBeTruthy();
+    const before = scene.children.list.filter((o: any) =>
+      typeof o.name === 'string' && o.name.startsWith('arena:')
+    ).map((o: any) => o.destroy);
+    expect(before.length).toBeGreaterThan(0);
+    const shutdown = scene.events.once.mock.calls.find((call: any[]) => call[0] === 'shutdown');
+    expect(shutdown).toBeTruthy();
+    shutdown![1]();
+    expect(scene.backdrop).toBeUndefined();
+    // The backdrop's Graphics were destroyed; a second visit cannot animate
+    // the disposed instance, and repeated shutdown is a no-op.
+    for (const destroy of before) expect(destroy).toHaveBeenCalledTimes(1);
+    shutdown![1]();
+    for (const destroy of before) expect(destroy).toHaveBeenCalledTimes(1);
+    scene.create();
+    expect(scene.backdrop).toBeTruthy();
+    expect(scene.backdrop).not.toBe(first);
+  });
+
   it('dims the ability button and shows the cooldown while it is active', () => {
     const scene = makeScene();
     init(scene);

@@ -126,13 +126,25 @@ export class MenuScene extends Phaser.Scene {
     
     // Fun fact at bottom
     this.displayRandomFact();
+
+    // Phaser reuses scene instances. Release the backdrop's Graphics on
+    // shutdown so a later create() cannot animate graphics from this visit.
+    this.events.once('shutdown', () => this.disposeBackdrop());
+  }
+
+  /** Destroys the backdrop once; safe to call more than once. */
+  private disposeBackdrop(): void {
+    const backdrop = this.backdrop;
+    this.backdrop = undefined;
+    backdrop?.destroy();
   }
 
   update(time: number, delta: number): void {
-    if (this.backdrop) updateBackdrop(this.backdrop, time, delta);
+    if (this.backdrop && this.scene.isActive()) updateBackdrop(this.backdrop, time, delta);
   }
 
   private createAtmosphericBackground(width: number, height: number): void {
+    this.disposeBackdrop();
     const reducedMotion =
       GameStateManager.getInstance().getSettings().accessibility.reducedMotion === true;
     this.backdrop = createMenuBackdrop(this, {
