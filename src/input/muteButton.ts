@@ -54,16 +54,17 @@ export function createMuteButton(
     .setInteractive({ useHandCursor: true });
   button.setStroke(COLOR_UNMUTED, 2);
 
-  // Landscape FIT scales the 1280x720 canvas down to 844x390. Grow the hit
-  // rectangle to >=44 CSS px in that worst case while leaving the visible
-  // pill untouched. `input` is absent in the unit harness, so this is guarded.
-  const hitArea = button.input?.hitArea as Phaser.Geom.Rectangle | undefined;
-  if (hitArea && typeof hitArea.setSize === 'function') {
+  const ensureHitArea = (): void => {
+    // Text.updateText() resets hitArea width/height to the rendered glyph box,
+    // so the >=44 CSS px touch target must be re-applied after every repaint.
+    const area = button.input?.hitArea as Phaser.Geom.Rectangle | undefined;
+    if (!area || typeof area.setSize !== 'function') return;
     const half = 44;
-    hitArea.setSize(half * 2, half * 2);
-    hitArea.x = button.displayOriginX - half;
-    hitArea.y = button.displayOriginY - half;
-  }
+    area.setSize(half * 2, half * 2);
+    area.x = button.displayOriginX - half;
+    area.y = button.displayOriginY - half;
+  };
+  ensureHitArea();
 
   // The effective rendered state: the mute value plus whether the pointer is
   // hovering. `refresh` only re-rasterizes the text when this changes, so the
@@ -88,6 +89,7 @@ export function createMuteButton(
     const background = isHover ? BG_HOVER : isMuted ? BG_MUTED : BG_UNMUTED;
     // The unit harness stubs the text with only the style setters it needs.
     button.setBackgroundColor?.(background);
+    ensureHitArea();
   };
 
   const refresh = (): void => {
