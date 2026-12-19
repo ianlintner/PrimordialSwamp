@@ -43,11 +43,17 @@ function shortLabel(dino: SpeciesLike): string {
 }
 
 function speciesRequirement(dino: SpeciesLike): string {
-  // Selectable species never render a lock requirement, even when their data
-  // has no description (e.g. starters with no condition).
-  if (dino.selectable !== false && !dino.unavailable && !dino.unlockText && !dino.unlockCondition) return '';
+  // Selectable species never render a lock requirement. Production always
+  // supplies an explicit boolean (the scene mapper sets `selectable` from the
+  // same eligibility check used for clicks and Start), including starters
+  // with an `always` condition and saved unlocks with a real depth/win
+  // condition. Never label either of those as LOCKED.
+  if (dino.selectable === true) return '';
   if (dino.unavailable) return 'UNAVAILABLE — no in-game unlock is available for this species.';
   if (dino.unlockText) return `LOCKED — ${dino.unlockText}`;
+  // Legacy caller without an explicit flag: treat a species with no lock
+  // markers at all as selectable, preserving the pre-boolean behaviour.
+  if (dino.selectable === undefined && !dino.unavailable && !dino.unlockText && !dino.unlockCondition) return '';
   const condition = dino.unlockCondition;
   if (condition?.description) return `LOCKED — ${condition.description}`;
   if (!condition || condition.type === 'always') return 'LOCKED — no unlock requirement is available.';

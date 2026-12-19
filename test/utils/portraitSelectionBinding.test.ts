@@ -156,23 +156,53 @@ describe('species selection portrait binding', () => {
     expect(binding().selectedAction, 'selection marker').toBe('species_a');
   });
 
-  it('gives a condition without a description a truthful non-empty requirement instead of blank content', () => {
+  it('gives a locked condition without a description a truthful non-empty requirement', () => {
     const { scene, state } = makeScene();
-    const noDescription = { ...BETA, id: 'nodefault', name: 'NoDefault', unlockCondition: { type: 'wins', value: 3 } };
-    const always = { ...BETA, id: 'always', name: 'Always', unlockCondition: { type: 'always' } };
+    const noDescription = {
+      ...BETA, id: 'nodefault', name: 'NoDefault', selectable: false,
+      unlockCondition: { type: 'wins', value: 3 }
+    };
+    const conditionlessLocked = { ...BETA, id: 'lockednotype', name: 'LockedNoType', selectable: false };
     const binding = speciesSelectionBinding(
-      scene as any, [ALPHA, noDescription, always] as any, () => state.selected
+      scene as any, [ALPHA, noDescription, conditionlessLocked] as any, () => state.selected
     );
     const content = binding().content?.map((s) => `${s.heading} ${s.text}`).join(' ') ?? '';
-    expect(content).toContain('Unlock requirement: wins 3');
-    expect(content).toContain('no unlock requirement is available');
+    expect(content).toContain('LOCKED — Unlock requirement: wins 3');
+    expect(content).toContain('LOCKED — no unlock requirement is available');
     const actions = binding().actions;
     expect(actions.find((a) => a.id === 'species_nodefault')!.enabled).toBe(false);
-    expect(actions.find((a) => a.id === 'species_always')!.enabled).toBe(true);
+    expect(actions.find((a) => a.id === 'species_lockednotype')!.enabled).toBe(false);
     // A stale handler for a locked species stays inert.
     state.selected = null;
     actions.find((a) => a.id === 'species_nodefault')!.activate();
     expect(state.selected, 'locked action never selects').toBeNull();
+  });
+
+  it('never marks a selectable species LOCKED, even with an unlockCondition object', () => {
+    const { scene, state } = makeScene();
+    // Exact production mapping: the scene always sets `selectable` and keeps
+    // the species' real unlockCondition (starters = always; saved unlocks =
+    // depth/wins with a description).
+    const starter = {
+      ...ALPHA, id: 'starter', name: 'Starter', selectable: true,
+      unlockCondition: { type: 'always' }
+    };
+    const earned = {
+      ...BETA, id: 'earned', name: 'Earned', selectable: true,
+      unlockCondition: { type: 'depth', value: 3, description: 'Log a visit at depth 3' }
+    };
+    const binding = speciesSelectionBinding(
+      scene as any, [starter, earned] as any, () => state.selected
+    );
+    const current = binding();
+    const lockedCopy = current.content?.filter((s) => /LOCKED/.test(s.text)) ?? [];
+    expect(lockedCopy, 'no selectable species is described as locked').toEqual([]);
+    expect(current.actions.find((a) => a.id === 'species_starter')!.enabled).toBe(true);
+    expect(current.actions.find((a) => a.id === 'species_earned')!.enabled).toBe(true);
+    // Stale handlers on selectable cards still work, and the scene mapper's
+    // boolean is the only source of truth for eligibility.
+    current.actions.find((a) => a.id === 'species_earned')!.activate();
+    expect(state.selected).toBe('earned');
   });
 
   it('puts the unlock banner first in the portrait content and keeps the full decision', () => {

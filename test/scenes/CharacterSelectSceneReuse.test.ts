@@ -402,6 +402,30 @@ describe('CharacterSelectScene reused-instance safety', () => {
     );
   });
 
+  it('scene mapping never describes a selectable starter or saved unlock as LOCKED in portrait content', () => {
+    // Production mapping: the scene sets `selectable` from isSelectable() and
+    // forwards the species' real unlockCondition (starters use `always`).
+    withMeta([starters[0].id, 'spinosaurus']);
+    const scene = makeScene();
+    scene.create();
+    for (let n = 1; n <= 5; n++) {
+      const binding = scene.getPortraitBinding()();
+      const lockedCopy = binding.content?.filter((s: any) => /LOCKED/.test(s.text)) ?? [];
+      const selectableIds = binding.actions
+        .filter((a: any) => a.id.startsWith('species_') && a.enabled)
+        .map((a: any) => a.id.replace('species_', ''));
+      for (const id of selectableIds) {
+        expect(
+          lockedCopy.some((s: any) => s.heading.toUpperCase().startsWith(
+            (dinosaursData as any[]).find((d: any) => d.id === id)!.name.toUpperCase().slice(0, 5)
+          )),
+          `selectable ${id} must not be labelled LOCKED on page ${n}`
+        ).toBe(false);
+      }
+      if (n < 5) scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    }
+  });
+
   it('rebuilds cards on page change, cancelling prior tweens and handlers', () => {
     withMeta(eligibleIds);
     const scene = makeScene();
