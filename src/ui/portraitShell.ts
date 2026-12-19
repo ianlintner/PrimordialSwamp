@@ -21,8 +21,31 @@ export type { PortraitSceneBinding } from './portraitPanel';
  * panel never owns game state and there is only one action pipeline.
  */
 let activePanel: PortraitPanel | null = null;
+const portraitListeners = new Set<() => void>();
+
 export function refreshPortraitBinding(): void {
   activePanel?.refresh();
+}
+
+/**
+ * PS-AUDIT-5: read-only portrait-companion state hook. CombatScene uses it to
+ * hide its tiny desktop HUD while the panel is the authoritative touch deck,
+ * and restores the HUD immediately when the panel closes or rotation changes.
+ * With a scene key, only that scene's own bound panel counts as active.
+ */
+export function isPortraitCompanionActive(sceneKey?: string): boolean {
+  if (!activePanel?.isVisible()) return false;
+  return sceneKey ? activePanel.boundScene === sceneKey : true;
+}
+
+/** Subscribe to portrait-panel visibility/rebind changes; returns unsubscribe. */
+export function onPortraitCompanionChange(listener: () => void): () => void {
+  portraitListeners.add(listener);
+  return () => portraitListeners.delete(listener);
+}
+
+function notifyPortraitListeners(): void {
+  for (const listener of portraitListeners) listener();
 }
 
 /**
@@ -36,6 +59,7 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
   if (!host) return null;
   const panel = new PortraitPanel(host);
   activePanel = panel;
+  panel.visibilityChanged = notifyPortraitListeners;
 
   const media = window.matchMedia('(orientation: portrait) and (max-width: 600px)');
   const syncOrientation = (): void => {

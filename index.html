@@ -73,6 +73,14 @@
       #rotate-overlay:not(.dismissed) {
         display: flex;
       }
+
+      /* PS-AUDIT-5: dock the 16:9 stage directly under the safe-area top.
+         Centring it vertically wasted ~312px (37% of a 390x844 screen) and
+         left no meaningful room for the portrait companion panel. Horizontal
+         centring (justify-content) and desktop/landscape centring are kept. */
+      #game-container {
+        align-items: flex-start;
+      }
     }
 
     .rotate-card {
@@ -202,6 +210,135 @@
     #portrait-panel[data-bound-scene='CombatScene'] .ps-portrait-actions {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* PS-AUDIT-5: scannable combat readout. The decision line stays as the
+       compact screen-reader/text mirror; these rows make turn, intent, vitals
+       and the latest combat feedback readable without wrapping into a wall. */
+    #portrait-panel[data-bound-scene='CombatScene'] .ps-portrait-decision {
+      margin-bottom: 6px;
+    }
+
+    .ps-portrait-readout {
+      display: none;
+      margin: 0 0 10px;
+      border-top: 1px solid #2c4a32;
+      border-bottom: 1px solid #2c4a32;
+      padding: 8px 0;
+    }
+
+    .ps-portrait-readout-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .ps-portrait-readout-row + .ps-portrait-readout-row {
+      margin-top: 8px;
+    }
+
+    .ps-portrait-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 24px;
+      padding: 3px 8px;
+      border: 1px solid #4a9d5f;
+      border-radius: 6px;
+      background: #102014;
+      color: #e8f2e8;
+      font-size: 16px;
+      line-height: 1.2;
+    }
+
+    .ps-portrait-badge[data-tone='danger'] { border-color: #ff4d4d; color: #ff8a7a; }
+    .ps-portrait-badge[data-tone='warning'] { border-color: #ffb453; color: #ffd08a; }
+    .ps-portrait-badge[data-tone='info'] { border-color: #5fa8ff; color: #9fcbff; }
+    .ps-portrait-badge[data-tone='stamina'] { border-color: #4a8bd9; color: #8fbfff; }
+    .ps-portrait-badge[data-tone='enemy'] { border-color: #d94a3d; color: #ff9d91; }
+
+    .ps-portrait-vital {
+      flex: 1 1 128px;
+      min-width: 0;
+    }
+
+    .ps-portrait-vital-label {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 16px;
+      line-height: 1.2;
+    }
+
+    .ps-portrait-vital-track {
+      height: 8px;
+      margin-top: 4px;
+      border: 1px solid #4a9d5f;
+      border-radius: 4px;
+      background: #102014;
+      overflow: hidden;
+    }
+
+    .ps-portrait-vital-fill {
+      height: 100%;
+      width: 0;
+      background: #4a9d5f;
+    }
+
+    .ps-portrait-vital[data-tone='enemy'] .ps-portrait-vital-track { border-color: #d94a3d; }
+    .ps-portrait-vital[data-tone='enemy'] .ps-portrait-vital-fill { background: #d94a3d; }
+    .ps-portrait-vital[data-tone='stamina'] .ps-portrait-vital-track { border-color: #4a8bd9; }
+    .ps-portrait-vital[data-tone='stamina'] .ps-portrait-vital-fill { background: #4a8bd9; }
+
+    .ps-portrait-log {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.35;
+      color: #cfdccf;
+      overflow-wrap: anywhere;
+      white-space: pre-line;
+    }
+
+    /* Semantic touch colours: each combat role has its own accent and a
+       second line carrying the cost/cooldown, instead of uniform green. */
+    #portrait-panel[data-bound-scene='CombatScene'] .ps-portrait-actions {
+      gap: 10px;
+    }
+
+    #portrait-panel[data-bound-scene='CombatScene'] .ps-portrait-actions button {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 2px;
+      min-height: 60px;
+      padding: 8px 12px;
+      text-align: left;
+      background: #102014;
+    }
+
+    #portrait-panel[data-bound-scene='CombatScene'] .ps-portrait-actions button .ps-action-label {
+      font-size: 17px;
+      line-height: 1.1;
+      letter-spacing: 0.5px;
+      pointer-events: none;
+    }
+
+    #portrait-panel[data-bound-scene='CombatScene'] .ps-portrait-actions button .ps-action-sub {
+      font-size: 16px;
+      line-height: 1.1;
+      opacity: 0.9;
+      pointer-events: none;
+    }
+
+    #portrait-panel[data-bound-scene='CombatScene'] [data-action='attack'] { border-color: #d94a3d; color: #ff8a7a; }
+    #portrait-panel[data-bound-scene='CombatScene'] [data-action='defend'] { border-color: #4a8bd9; color: #9fcbff; }
+    #portrait-panel[data-bound-scene='CombatScene'] [data-action='ability'] { border-color: #ffd43b; color: #ffd43b; }
+    #portrait-panel[data-bound-scene='CombatScene'] [data-action='flee'] {
+      border-color: #6d7d6d;
+      color: #aab8aa;
+      background: transparent;
     }
 
     .ps-portrait-content {
@@ -334,6 +471,11 @@
       letter-spacing: 0.5px;
       cursor: pointer;
       touch-action: manipulation;
+    }
+
+    .ps-portrait-actions button .ps-action-label,
+    .ps-portrait-actions button .ps-action-sub {
+      pointer-events: none;
     }
 
     .ps-portrait-actions button:disabled {

@@ -18,7 +18,12 @@ import { createCombatRng } from '../utils/CombatRandom';
 import { Sfx } from '../audio/Sfx';
 import { damageNumberContent } from '../utils/damageNumbers';
 import { fadeInScene, fadeToScene } from '../utils/transition';
-import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
+import {
+  refreshPortraitBinding,
+  isPortraitCompanionActive,
+  onPortraitCompanionChange,
+  type PortraitSceneBinding
+} from '../ui/portraitShell';
 import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
 import { normalizeBiome } from '../systems/Biomes';
 import {
@@ -153,6 +158,8 @@ export class CombatScene extends Phaser.Scene {
    * reuses scene instances) never stack duplicate once-listeners. */
   private backdropShutdownHooked = false;
   private actionCallbacks: Record<string, () => void> = {};
+  /** PS-AUDIT-5: unsubscribe from portrait-shell changes on scene shutdown. */
+  private unsubscribePortrait?: () => void;
 
   constructor() {
     super({ key: SCENE_KEYS.COMBAT });
@@ -276,7 +283,14 @@ export class CombatScene extends Phaser.Scene {
       this.events.once('shutdown', () => {
         this.disposeBackdrop();
         this.backdropShutdownHooked = false;
+        this.unsubscribePortrait?.();
+        this.unsubscribePortrait = undefined;
       });
+    }
+    // The portrait panel owns the touch deck while active; its visibility hook
+    // restores the canvas HUD immediately on rotation or scene exit.
+    if (!this.unsubscribePortrait) {
+      this.unsubscribePortrait = onPortraitCompanionChange(() => this.syncPortraitHud());
     }
 
     // Atmospheric combat background
@@ -329,6 +343,28 @@ export class CombatScene extends Phaser.Scene {
     
     // Add initial log entry
     this.addLog(`Combat begins! ${this.player.name} vs ${this.enemy.name}`);
+    this.syncPortraitHud();
+  }
+
+  /**
+   * PS-AUDIT-5: the portrait panel is the single authoritative mobile deck.
+   * While it renders this scene's actions, hide the tiny duplicated desktop
+   * buttons, hotkey hints and Turn pill on the canvas. The stage (species art,
+   * backdrop, enemy intent and vital bars) stays untouched.
+   */
+  private syncPortraitHud(): void {
+    const hidden = isPortraitCompanionActive(SCENE_KEYS.COMBAT);
+    type Visible = Phaser.GameObjects.GameObject & { setVisible: (value: boolean) => unknown };
+    const hide = (name: string): void => {
+      const object = this.children.getByName(name) as Visible | null;
+      if (object) object.setVisible(!hidden);
+    };
+    for (const action of ['attack', 'defend', 'ability', 'flee']) hide(`btn_${action}`);
+    hide('turnPill');
+    hide('turnText');
+    for (const object of this.children.list as Visible[]) {
+      if (object.name === 'keyboardHint') object.setVisible(!hidden);
+    }
   }
 
   private createCombatBackground(width: number, height: number): void {
@@ -431,6 +467,7 @@ export class CombatScene extends Phaser.Scene {
   private createTurnIndicator(width: number, height: number): void {
     const turnBg = this.add.rectangle(width / 2, height - 40, 120, 35, 0x1a1a1a, 0.8);
     turnBg.setStrokeStyle(1, 0x4a9d5f, 0.5);
+    turnBg.setName('turnPill');
     
     this.add.text(width / 2, height - 40, `Turn ${this.turn}`, {
       fontSize: '20px',
@@ -840,7 +877,7 @@ export class CombatScene extends Phaser.Scene {
         fontSize: '12px',
         color: hexToColorString(GAME_CONFIG.COLORS.TEXT_DISABLED),
         fontFamily: 'Courier New, monospace'
-      }).setOrigin(0, 0.5);
+      }).setOrigin(0, 0.5).setName('keyboardHint');
     });
   }
 
@@ -1399,41 +1436,82 @@ export class CombatScene extends Phaser.Scene {
         this.playerDefending
       );
       const canAct = this.playerCanAct && this.player.hp > 0 && this.enemy.hp > 0;
+      const intentTone =
+        this.intent === 'heavy' ? 'danger' :
+        this.intent === 'attack' ? 'warning' :
+        this.intent === 'defend' ? 'info' : 'neutral';
+      // formatIntentLabel already carries the INTENT: prefix; never repeat it
+      // inside the structured badge.
+      const intentValue = intent.replace(/^INTENT:\s*/i, '');
+      const cooldown = this.player.abilityCooldown;
+      const isBoss = this.nodeType === NodeType.BOSS;
       return {
         scene: SCENE_KEYS.COMBAT,
         title: 'COMBAT',
+        // Compact text mirror: keeps turn/intent/vitals readable by assistive
+        // tech and by the earlier e2e probes; the structured rows below carry
+        // the visual hierarchy.
         decision:
           `T${this.turn} · ${intent} · ` +
           `You ${this.player.hp}/${this.player.maxHp} HP ${this.player.stamina}/${this.player.maxStamina} STA · ` +
           `Enemy ${this.enemy.hp}/${this.enemy.maxHp} HP`,
+        readout: {
+          badges: [
+            { text: `TURN ${this.turn}`, tone: 'neutral' },
+            { text: `ENEMY INTENT: ${intentValue}`, tone: intentTone }
+          ],
+          vitals: [
+            {
+              label: 'YOU · HP',
+              value: `${this.player.hp}/${this.player.maxHp}`,
+              current: this.player.hp,
+              max: this.player.maxHp,
+              tone: 'hp'
+            },
+            {
+              label: 'STA',
+              value: `${this.player.stamina}/${this.player.maxStamina}`,
+              current: this.player.stamina,
+              max: this.player.maxStamina,
+              tone: 'stamina'
+            },
+            {
+              label: `ENEMY · ${this.enemy.name}`.toUpperCase(),
+              value: `${this.enemy.hp}/${this.enemy.maxHp}`,
+              current: this.enemy.hp,
+              max: this.enemy.maxHp,
+              tone: 'enemy'
+            }
+          ],
+          log: this.combatLog.slice(-2)
+        },
         actions: [
           {
             id: 'attack',
-            label: `ATTACK (${ATTACK_STAMINA_COST} STA)`,
+            label: 'ATTACK',
+            subLabel: `${ATTACK_STAMINA_COST} STA`,
             enabled: canAct && this.player.stamina >= ATTACK_STAMINA_COST,
             activate: () => this.actionCallbacks.attack()
           },
           {
             id: 'defend',
-            label: `DEFEND (+${DEFEND_STAMINA_RECOVERY} STA)`,
+            label: 'DEFEND',
+            subLabel: `+${DEFEND_STAMINA_RECOVERY} STA`,
             enabled: canAct,
             activate: () => this.actionCallbacks.defend()
           },
           {
             id: 'ability',
-            label: this.player.abilityCooldown > 0
-              ? `ABILITY (${this.player.abilityCooldown}T)`
-              : `ABILITY (${ABILITY_STAMINA_COST} STA)`,
-            enabled:
-              canAct &&
-              this.player.abilityCooldown === 0 &&
-              this.player.stamina >= ABILITY_STAMINA_COST,
+            label: 'ABILITY',
+            subLabel: cooldown > 0 ? `CD: ${cooldown}` : `${ABILITY_STAMINA_COST} STA`,
+            enabled: canAct && cooldown === 0 && this.player.stamina >= ABILITY_STAMINA_COST,
             activate: () => this.actionCallbacks.ability()
           },
           {
             id: 'flee',
-            label: this.nodeType === NodeType.BOSS ? 'FLEE (BLOCKED)' : 'FLEE',
-            enabled: canAct && this.nodeType !== NodeType.BOSS,
+            label: isBoss ? 'NO FLEE' : 'FLEE',
+            subLabel: isBoss ? 'BOSS' : 'SECONDARY',
+            enabled: canAct && !isBoss,
             activate: () => this.actionCallbacks.flee()
           }
         ]

@@ -331,7 +331,11 @@ test('portrait field guide scrolls by real touch and Continue resumes the map [p
     console.log('TOUCH_CHAIN', JSON.stringify(touchChain));
 
     const cdp = await page.context().newCDPSession(page);
-    const gestureY = 700; // verified inside the content's visible intersection
+    // PS-AUDIT-5: the stage is top-docked now, so the guide body sits higher
+    // than the old fixed y=700. Start inside its actual visible intersection.
+    const gestureY = Math.min(700, Math.floor(contentBox.y + contentBox.height - 24));
+    expect(gestureY, 'gesture starts inside the guide body').toBeGreaterThan(contentBox.y);
+    expect(gestureY, 'gesture starts inside the guide body').toBeLessThan(contentBox.y + contentBox.height);
     const sendTouch = (type: 'touchStart' | 'touchEnd' | 'touchMove', yPos: number) =>
       cdp.send('Input.dispatchTouchEvent', {
         type,

@@ -15,6 +15,8 @@
 export interface PortraitAction {
   id: string;
   label: string;
+  /** Optional second line (cost/cooldown) shown under the main label. */
+  subLabel?: string;
   enabled: boolean;
   activate: () => void;
 }
@@ -25,6 +27,22 @@ export interface PortraitContentSection {
   text: string;
 }
 
+/** A combat vital shown as a labelled, bounded bar (never a wrapped string). */
+export interface PortraitVital {
+  label: string;
+  value: string;
+  current: number;
+  max: number;
+  tone?: 'hp' | 'stamina' | 'enemy';
+}
+
+/** PS-AUDIT-5: structured, scannable combat readout for the portrait deck. */
+export interface PortraitReadout {
+  badges: Array<{ text: string; tone?: 'danger' | 'warning' | 'info' | 'neutral' }>;
+  vitals: PortraitVital[];
+  log: string[];
+}
+
 export interface PortraitSceneBinding {
   scene: string;
   title: string;
@@ -32,6 +50,8 @@ export interface PortraitSceneBinding {
   actions: PortraitAction[];
   /** Optional long-form copy. Scrolls independently of the fixed actions. */
   content?: PortraitContentSection[];
+  /** Structured combat readout, rendered above the actions when supplied. */
+  readout?: PortraitReadout;
   /** Id of the action that is currently selected (non-color-only marker). */
   selectedAction?: string;
   /** Optional live foreground accent, applied to the map title on every render. */
@@ -49,6 +69,7 @@ export class PortraitPanel {
   private readonly title: HTMLDivElement;
   private readonly decision: HTMLDivElement;
   private readonly content: HTMLDivElement;
+  private readonly readout: HTMLDivElement;
   private readonly actions: HTMLDivElement;
   private readonly buttons: HTMLButtonElement[] = [];
   /**
@@ -70,6 +91,8 @@ export class PortraitPanel {
    */
   private readonly blockedGestureHistory: Array<{ seq: number; action: string }> = [];
   private gestureSeq = 0;
+  /** Notified whenever visibility/bound scene may have changed (PS-AUDIT-5). */
+  visibilityChanged: (() => void) | null = null;
   /** Fixed cap for the gesture-phase diagnostic history (see field above). */
   private static readonly GESTURE_HISTORY_CAP = 8;
 
@@ -128,7 +151,11 @@ export class PortraitPanel {
     this.actions = document.createElement('div');
     this.actions.className = 'ps-portrait-actions';
 
-    this.card.append(this.title, this.decision, this.content, this.actions);
+    this.readout = document.createElement('div');
+    this.readout.className = 'ps-portrait-readout';
+    this.readout.dataset.role = 'readout';
+
+    this.card.append(this.title, this.decision, this.readout, this.content, this.actions);
     host.appendChild(this.card);
     this.clear();
   }
@@ -179,6 +206,7 @@ export class PortraitPanel {
     this.blockedGestureHistory.length = 0;
     this.host.dataset.visible = 'false';
     this.host.style.display = 'none';
+    this.visibilityChanged?.();
   }
 
   /** Read-only gesture-phase probe for E2E lock assertions. */
@@ -193,6 +221,11 @@ export class PortraitPanel {
 
   get boundScene(): string | null {
     return this.binding?.scene ?? null;
+  }
+
+  /** True while this panel is the visible, authoritative touch deck. */
+  isVisible(): boolean {
+    return this.portrait && this.binding !== null && this.host.dataset.visible === 'true';
   }
 
   /** Position below the live canvas; never moves or resizes the canvas itself. */
@@ -215,6 +248,7 @@ export class PortraitPanel {
     if (!this.portrait || !binding) {
       this.host.dataset.visible = 'false';
       this.host.style.display = 'none';
+      this.visibilityChanged?.();
       return;
     }
 
@@ -224,6 +258,57 @@ export class PortraitPanel {
     this.decision.textContent = binding.decision;
     this.actions.replaceChildren();
     this.content.replaceChildren();
+    this.readout.replaceChildren();
+
+    if (binding.readout) {
+      const { badges, vitals, log } = binding.readout;
+      if (badges.length) {
+        const row = document.createElement('div');
+        row.className = 'ps-portrait-readout-row';
+        for (const badge of badges) {
+          const el = document.createElement('span');
+          el.className = 'ps-portrait-badge';
+          el.dataset.tone = badge.tone ?? 'neutral';
+          el.textContent = badge.text;
+          row.appendChild(el);
+        }
+        this.readout.appendChild(row);
+      }
+      if (vitals.length) {
+        const row = document.createElement('div');
+        row.className = 'ps-portrait-readout-row';
+        for (const vital of vitals) {
+          const block = document.createElement('div');
+          block.className = 'ps-portrait-vital';
+          block.dataset.tone = vital.tone ?? 'hp';
+          const label = document.createElement('div');
+          label.className = 'ps-portrait-vital-label';
+          const name = document.createElement('span');
+          name.textContent = vital.label;
+          const value = document.createElement('span');
+          value.textContent = vital.value;
+          label.append(name, value);
+          const track = document.createElement('div');
+          track.className = 'ps-portrait-vital-track';
+          const fill = document.createElement('div');
+          fill.className = 'ps-portrait-vital-fill';
+          const ratio = vital.max > 0 ? Math.max(0, Math.min(1, vital.current / vital.max)) : 0;
+          fill.style.width = `${Math.round(ratio * 100)}%`;
+          track.appendChild(fill);
+          block.append(label, track);
+          row.appendChild(block);
+        }
+        this.readout.appendChild(row);
+      }
+      if (log.length) {
+        const lines = document.createElement('div');
+        lines.className = 'ps-portrait-log';
+        lines.dataset.role = 'combat-log';
+        lines.textContent = log.join('\n');
+        this.readout.appendChild(lines);
+      }
+    }
+    this.readout.style.display = binding.readout ? 'block' : 'none';
 
     for (const section of binding.content ?? []) {
       const block = document.createElement('section');
@@ -244,15 +329,23 @@ export class PortraitPanel {
       button.type = 'button';
       button.dataset.action = action.id;
       button.dataset.testid = `ps-portrait-action-${action.id}`;
-      button.textContent = action.label;
       const selected = binding.selectedAction === action.id;
       if (selected) {
         button.dataset.selected = 'true';
         button.setAttribute('aria-pressed', 'true');
-        button.textContent = `✓ ${action.label}`;
       } else {
         button.dataset.selected = 'false';
         button.setAttribute('aria-pressed', 'false');
+      }
+      const text = document.createElement('span');
+      text.className = 'ps-action-label';
+      text.textContent = `${selected ? '✓ ' : ''}${action.label}`;
+      button.appendChild(text);
+      if (action.subLabel) {
+        const sub = document.createElement('span');
+        sub.className = 'ps-action-sub';
+        sub.textContent = action.subLabel;
+        button.appendChild(sub);
       }
       button.disabled = !action.enabled;
       button.style.minHeight = '44px';
@@ -288,5 +381,6 @@ export class PortraitPanel {
     this.host.dataset.visible = 'true';
     this.host.dataset.boundScene = binding.scene;
     this.host.style.display = '';
+    this.visibilityChanged?.();
   }
 }
