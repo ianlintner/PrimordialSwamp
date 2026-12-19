@@ -127,6 +127,16 @@ describe('species selection portrait binding', () => {
     expect(current.actions.find((a) => a.id === 'page_prev')!.enabled).toBe(true);
     current.actions.find((a) => a.id === 'page_prev')!.activate();
     expect(binding().decision).toContain('Page 1/3');
+
+    // Final page: NEXT is disabled and its stale handler is inert; PREV works.
+    state.page = 2;
+    current = binding();
+    expect(current.actions.find((a) => a.id === 'page_next')!.enabled).toBe(false);
+    expect(current.actions.find((a) => a.id === 'page_prev')!.enabled).toBe(true);
+    current.actions.find((a) => a.id === 'page_next')!.activate();
+    expect(state.page, 'stale next handler inert on final page').toBe(2);
+    current.actions.find((a) => a.id === 'page_prev')!.activate();
+    expect(state.page).toBe(1);
   });
 
   it('uppercases the first five name letters and marks lock/check in the button label', () => {
@@ -144,6 +154,25 @@ describe('species selection portrait binding', () => {
     current.actions[0].activate();
     current = binding();
     expect(binding().selectedAction, 'selection marker').toBe('species_a');
+  });
+
+  it('gives a condition without a description a truthful non-empty requirement instead of blank content', () => {
+    const { scene, state } = makeScene();
+    const noDescription = { ...BETA, id: 'nodefault', name: 'NoDefault', unlockCondition: { type: 'wins', value: 3 } };
+    const always = { ...BETA, id: 'always', name: 'Always', unlockCondition: { type: 'always' } };
+    const binding = speciesSelectionBinding(
+      scene as any, [ALPHA, noDescription, always] as any, () => state.selected
+    );
+    const content = binding().content?.map((s) => `${s.heading} ${s.text}`).join(' ') ?? '';
+    expect(content).toContain('Unlock requirement: wins 3');
+    expect(content).toContain('no unlock requirement is available');
+    const actions = binding().actions;
+    expect(actions.find((a) => a.id === 'species_nodefault')!.enabled).toBe(false);
+    expect(actions.find((a) => a.id === 'species_always')!.enabled).toBe(true);
+    // A stale handler for a locked species stays inert.
+    state.selected = null;
+    actions.find((a) => a.id === 'species_nodefault')!.activate();
+    expect(state.selected, 'locked action never selects').toBeNull();
   });
 
   it('puts the unlock banner first in the portrait content and keeps the full decision', () => {

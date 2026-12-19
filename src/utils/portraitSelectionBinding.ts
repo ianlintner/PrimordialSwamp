@@ -43,11 +43,17 @@ function shortLabel(dino: SpeciesLike): string {
 }
 
 function speciesRequirement(dino: SpeciesLike): string {
+  // Selectable species never render a lock requirement, even when their data
+  // has no description (e.g. starters with no condition).
+  if (dino.selectable !== false && !dino.unavailable && !dino.unlockText && !dino.unlockCondition) return '';
   if (dino.unavailable) return 'UNAVAILABLE — no in-game unlock is available for this species.';
   if (dino.unlockText) return `LOCKED — ${dino.unlockText}`;
   const condition = dino.unlockCondition;
   if (condition?.description) return `LOCKED — ${condition.description}`;
-  return '';
+  if (!condition || condition.type === 'always') return 'LOCKED — no unlock requirement is available.';
+  // A condition without a description still has truthful type/value data;
+  // never leave a locked card blank.
+  return `LOCKED — Unlock requirement: ${condition.type}${condition.value !== undefined ? ` ${condition.value}` : ''}`;
 }
 
 /**
@@ -73,7 +79,8 @@ export function speciesSelectionBinding(
     const pageText = `Page ${page.page + 1}/${page.total}`;
     const banner = pager?.unlockBanner?.() ?? '';
     const eligible = (candidate: SpeciesLike): boolean =>
-      candidate.selectable !== false && !candidate.unavailable && !candidate.unlockText;
+      candidate.selectable !== false && !candidate.unavailable && !candidate.unlockText
+      && (candidate.selectable === true || !candidate.unlockCondition || candidate.unlockCondition.type === 'always');
     const content = [
       ...(banner ? [unlockBannerContent(banner)] : []),
       ...(dino ? speciesPortraitContent(dino) : []),

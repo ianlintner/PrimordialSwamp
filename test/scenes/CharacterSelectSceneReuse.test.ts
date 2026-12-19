@@ -82,12 +82,14 @@ function makeScene(): any {
   scene.tweens = { add: vi.fn((config: any) => ({ stop: vi.fn(), remove: vi.fn(), targets: config?.targets })), killTweensOf: vi.fn((t: any) => killed.push(t)) };
   scene.killedTweens = killed;
   scene.children = { getByName: vi.fn(() => null), list: [], add: vi.fn(), remove: vi.fn() };
-  const delayed: Array<{ ms: number; callback: () => void }> = [];
+  const delayed: Array<{ ms: number; callback: () => void; removed: boolean }> = [];
   scene.time = { delayedCall: vi.fn((ms: number, callback: () => void) => {
-    delayed.push({ ms, callback });
-    return { remove: vi.fn() };
+    const timer = { ms, callback, removed: false };
+    delayed.push(timer);
+    return { remove: vi.fn(() => { timer.removed = true; }) };
   }) };
   scene.delayedCalls = () => scene.time.delayedCall.mock.calls;
+  scene.timers = delayed;
   scene.expireDelayedCalls = () => delayed.forEach((entry) => entry.callback());
   const texts: any[] = [];
   scene.textObjects = texts;
@@ -110,6 +112,11 @@ function makeScene(): any {
     existing: vi.fn()
   };
   scene.scene = { isActive: () => true, start: vi.fn() };
+  const eventHandlers: Record<string, Function[]> = {};
+  scene.events = { once: vi.fn((event: string, handler: Function) => {
+    (eventHandlers[event] ??= []).push(handler);
+  }) };
+  scene.fireShutdown = () => (eventHandlers.shutdown ?? []).forEach((fn) => fn());
   scene.finishFade = () => {
     fadeRunning = false;
     (fadeHandlers['camerafadeoutcomplete'] ?? []).forEach((fn) => fn());
@@ -347,6 +354,52 @@ describe('CharacterSelectScene reused-instance safety', () => {
     withMeta(eligibleIds, []);
     again.create();
     expect(again.getUnlockBanner()).toBe('');
+  });
+
+  it('cancels a pending banner timer on shutdown so a Back exit inside 4s cannot wipe the next banner', () => {
+    withMeta(eligibleIds, ['spinosaurus']);
+    const scene = makeScene();
+    scene.create();
+    expect(scene.getUnlockBanner()).toBe('Unlocked: Spinosaurus');
+    expect(scene.timers[0].removed).toBe(false);
+
+    // Back exits before the timer fires; shutdown must cancel it.
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'back')!.activate();
+    scene.finishFade();
+    scene.fireShutdown();
+    expect(scene.timers[0].removed, 'stale banner timer cancelled on shutdown').toBe(true);
+    // A fresh scene entry starts a new timer; the cancelled one must not have
+    // removed the message that the new entry is about to show.
+    withMeta(eligibleIds, ['tyrannosaurus']);
+    sessionStorage.setItem('primordial_swamp_unlock_banner', 'Unlocked: Spinosaurus');
+    scene.create();
+    expect(scene.getUnlockBanner()).toBe('Unlocked: Tyrannosaurus Rex');
+    expect(scene.timers[1].removed).toBe(false);
+    scene.fireShutdown();
+    expect(scene.timers[1].removed, 'new timer cancelled on next shutdown').toBe(true);
+  });
+
+  it('ignores crafted or non-canonical sessionStorage banner strings', () => {
+    withMeta(eligibleIds, []);
+    const scene = makeScene();
+    sessionStorage.setItem('primordial_swamp_unlock_banner', 'Unlocked: <script>alert(1)</script>');
+    scene.create();
+    expect(scene.getUnlockBanner(), 'crafted value rejected').toBe('');
+    expect(sessionStorage.getItem('primordial_swamp_unlock_banner')).toBeNull();
+
+    sessionStorage.setItem('primordial_swamp_unlock_banner', 'Unlocked: Spinosaurus, Fake Dinosaur');
+    scene.create();
+    expect(scene.getUnlockBanner(), 'partially invalid value rejected').toBe('');
+
+    sessionStorage.setItem('primordial_swamp_unlock_banner', 'You win a million dollars');
+    scene.create();
+    expect(scene.getUnlockBanner(), 'unprefixed value rejected').toBe('');
+
+    sessionStorage.setItem('primordial_swamp_unlock_banner', 'Unlocked: Spinosaurus, Tyrannosaurus Rex');
+    scene.create();
+    expect(scene.getUnlockBanner(), 'canonical names accepted verbatim').toBe(
+      'Unlocked: Spinosaurus, Tyrannosaurus Rex'
+    );
   });
 
   it('rebuilds cards on page change, cancelling prior tweens and handlers', () => {

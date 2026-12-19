@@ -19,6 +19,18 @@ const PAGE_SIZE = 3;
 const BANNER_MS = 4000;
 /** Banner survives a reload within the same browser session until it is shown/expired. */
 const BANNER_STORAGE_KEY = 'primordial_swamp_unlock_banner';
+const BANNER_PREFIX = 'Unlocked: ';
+
+/**
+ * Only canonical species names may appear in a restored banner. Crafted or
+ * arbitrary sessionStorage values are ignored rather than rendered verbatim.
+ */
+export function validateStoredBanner(raw: string | null): string {
+  if (!raw?.startsWith(BANNER_PREFIX)) return '';
+  const names = raw.slice(BANNER_PREFIX.length).split(',').map((part) => part.trim());
+  if (!names.length || names.some((name) => !name || !ALL_SPECIES.some((dino) => dino.name === name))) return '';
+  return `${BANNER_PREFIX}${names.join(', ')}`;
+}
 
 type DinoData = {
   id: string;
@@ -50,8 +62,6 @@ export class CharacterSelectScene extends Phaser.Scene {
   private bannerTimer: Phaser.Time.TimerEvent | null = null;
   private pagerObjects: Phaser.GameObjects.GameObject[] = [];
   private pageText?: Phaser.GameObjects.Text;
-  private bannerText?: Phaser.GameObjects.Text[];
-  private titleTexts: Phaser.GameObjects.Text[] = [];
   private titleShadow?: Phaser.GameObjects.Text;
   private titleMain?: Phaser.GameObjects.Text;
 
@@ -154,12 +164,9 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.currentPage = 0;
     this.dinosaurCards.clear();
     this.pagerObjects = [];
-    this.bannerText = [];
-    this.titleTexts = [];
     this.titleShadow = undefined;
     this.titleMain = undefined;
-    this.bannerTimer?.remove();
-    this.bannerTimer = null;
+    this.clearBannerTimer();
 
     // Meta is re-read here, on scene entry, never at class construction.
     const manager = GameStateManager.getInstance();
@@ -172,17 +179,21 @@ export class CharacterSelectScene extends Phaser.Scene {
       const dino = ALL_SPECIES.find((candidate) => candidate.id === id);
       return dino?.name ?? String(id);
     });
-    let pending = awarded.length ? `Unlocked: ${awarded.join(', ')}` : '';
+    let pending = awarded.length ? `${BANNER_PREFIX}${awarded.join(', ')}` : '';
     try {
       if (pending) sessionStorage.setItem(BANNER_STORAGE_KEY, pending);
-      else pending = sessionStorage.getItem(BANNER_STORAGE_KEY) ?? '';
+      else pending = validateStoredBanner(sessionStorage.getItem(BANNER_STORAGE_KEY));
+      if (!pending) sessionStorage.removeItem(BANNER_STORAGE_KEY);
     } catch {
       // Storage may be disabled; the in-memory message still works.
     }
-    this.unlockBanner = pending;
+    this.unlockBanner = validateStoredBanner(pending);
     if (this.unlockBanner) {
       this.bannerTimer = this.time.delayedCall(BANNER_MS, () => this.expireBanner());
     }
+    // A Back exit inside the four-second window must cancel the timer so a
+    // stale callback cannot fire after re-entry and wipe the new banner.
+    (this as any).events?.once('shutdown', () => this.clearBannerTimer());
 
     // Atmospheric background
     this.createBackground(WIDTH, HEIGHT);
@@ -215,8 +226,15 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.input.keyboard?.on('keydown-ENTER', () => this.startRun());
   }
 
+  /** Cancel any pending award timer and drop its reference. */
+  private clearBannerTimer(): void {
+    this.bannerTimer?.remove();
+    this.bannerTimer = null;
+  }
+
   /** Clear the banner, restore the normal title and forget the pending message. */
   private expireBanner(): void {
+    this.bannerTimer = null;
     this.unlockBanner = '';
     try {
       sessionStorage.removeItem(BANNER_STORAGE_KEY);
@@ -389,8 +407,6 @@ export class CharacterSelectScene extends Phaser.Scene {
       align: 'center',
       lineSpacing: 2
     }).setOrigin(0.5, 0);
-    this.bannerText?.push(shadow, main);
-    this.titleTexts?.push(shadow, main);
     this.titleShadow = shadow;
     this.titleMain = main;
     if (!this.unlockBanner) {
