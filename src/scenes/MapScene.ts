@@ -134,11 +134,14 @@ export class MapScene extends Phaser.Scene {
   create(): void {
     // Phaser reuses scene instances; dispose any backdrop left by a prior
     // visit before this one builds a new one. The shutdown hook is registered
-    // only once per instance so repeated create() calls never stack listeners.
+    // once per lifecycle and re-arms on fire so the next visit is covered too.
     this.disposeBackdrop();
     if (!this.backdropShutdownHooked) {
       this.backdropShutdownHooked = true;
-      this.events.once('shutdown', () => this.disposeBackdrop());
+      this.events.once('shutdown', () => {
+        this.disposeBackdrop();
+        this.backdropShutdownHooked = false;
+      });
     }
 
     if (this.redirectScene) {

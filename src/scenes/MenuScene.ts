@@ -131,12 +131,14 @@ export class MenuScene extends Phaser.Scene {
     this.displayRandomFact();
 
     // Phaser reuses scene instances. Release the backdrop's Graphics on
-    // shutdown so a later create() cannot animate graphics from this visit.
-    // Registered only once per instance: repeated create() calls must not
-    // stack duplicate once-listeners.
+    // shutdown so a later create() cannot animate graphics from this visit,
+    // and re-arm the guard so the next lifecycle registers a fresh listener.
     if (!this.backdropShutdownHooked) {
       this.backdropShutdownHooked = true;
-      this.events.once('shutdown', () => this.disposeBackdrop());
+      this.events.once('shutdown', () => {
+        this.disposeBackdrop();
+        this.backdropShutdownHooked = false;
+      });
     }
   }
 

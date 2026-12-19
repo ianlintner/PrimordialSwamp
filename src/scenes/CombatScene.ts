@@ -269,11 +269,14 @@ export class CombatScene extends Phaser.Scene {
 
     // Phaser reuses scene instances; release the previous fight's backdrop
     // graphics and stop future update() calls from touching destroyed objects.
-    // The shutdown hook is registered only once per instance.
+    // The shutdown hook re-arms on fire so every lifecycle is covered.
     this.disposeBackdrop();
     if (!this.backdropShutdownHooked) {
       this.backdropShutdownHooked = true;
-      this.events.once('shutdown', () => this.disposeBackdrop());
+      this.events.once('shutdown', () => {
+        this.disposeBackdrop();
+        this.backdropShutdownHooked = false;
+      });
     }
 
     // Atmospheric combat background
