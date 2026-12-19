@@ -16,9 +16,11 @@ export const MAP_COLUMNS = 5;
 export const NODES_PER_COLUMN = [1, 3, 3, 3, 1] as const;
 
 const MAP_START_X = 100;
-const MAP_START_Y = 120;
+// Three rows centred in the playable area below the header and above the
+// bottom-left back button (rows land at y≈190, 350, 510 on a 720px canvas).
+const MAP_START_Y = 190;
 const COLUMN_SPACING = 180;
-const NODE_SPACING = 100;
+const NODE_SPACING = 160;
 
 export function getNodeData(type: NodeType): Record<string, unknown> {
   switch (type) {

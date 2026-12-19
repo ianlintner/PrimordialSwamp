@@ -79,7 +79,10 @@ function makeScene(): any {
   scene.add = {
     graphics: () => {
       const g = track(makeObject());
-      for (const m of ['fillStyle', 'fillRect', 'lineStyle', 'lineBetween']) g[m] = vi.fn(() => g);
+      for (const m of ['fillStyle', 'fillRect', 'lineStyle', 'lineBetween',
+        'fillEllipse', 'strokeEllipse', 'fillCircle', 'fillTriangle', 'fillRoundedRect',
+        'fillPoints', 'beginPath', 'moveTo', 'lineTo', 'closePath', 'fillPath',
+        'strokePath', 'clear', 'setScale']) g[m] = vi.fn(() => g);
       return g;
     },
     rectangle: () => track(makeObject()),

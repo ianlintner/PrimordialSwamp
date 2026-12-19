@@ -34,6 +34,19 @@ describe('mapLayout', () => {
     expect(signatures.size).toBeGreaterThan(1);
   });
 
+  it('centres the three map rows in the playable viewport', () => {
+    const map = generateMapLayout('layout-seed');
+    const rows = map[1].map((node: SerializableMapNode) => node.y);
+    expect(rows).toEqual([190, 350, 510]);
+    // Single-node columns (start and boss) sit in the middle row.
+    expect(map[0][0].y).toBe(350);
+    expect(map[4][0].y).toBe(350);
+    // Node markers (62px diameter + halo) stay clear of the header and the
+    // bottom-left back button on a 720px canvas.
+    expect(Math.min(...map.flat().map((node: SerializableMapNode) => node.y))).toBeGreaterThan(140);
+    expect(Math.max(...map.flat().map((node: SerializableMapNode) => node.y))).toBeLessThan(640);
+  });
+
   it('keeps start combat, boss, and a reachable mid-run fight across many seeds', () => {
     const seeds = Array.from({ length: 600 }, (_, i) => `seed-${i}`).concat('ps-play-4-resume');
     for (const seed of seeds) {
