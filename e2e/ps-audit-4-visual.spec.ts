@@ -48,6 +48,29 @@ async function startRun(page: Page, biome: BiomeType): Promise<void> {
   await page.waitForTimeout(700);
 }
 
+test('ps-audit-6: map header clears the SOUND pill in both mute states', async ({ page }) => {
+  await startRun(page, BiomeType.COASTAL_WETLANDS);
+  const read = () => page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MapScene');
+    const button = scene.children.getByName('muteButton');
+    const header = scene.children.getByName('mapHeaderText');
+    return {
+      text: button.text,
+      muteRight: button.getBounds().right,
+      headerLeft: header.getBounds().left,
+      headerRight: header.getBounds().right
+    };
+  });
+  for (const label of ['ON', 'OFF']) {
+    const geometry = await read();
+    expect(geometry.text).toContain(`SOUND: ${label}`);
+    expect(geometry.muteRight).toBeLessThan(geometry.headerLeft);
+    expect(geometry.headerRight).toBeLessThan(900);
+    await page.keyboard.press('m');
+    await page.waitForTimeout(200);
+  }
+});
+
 test('ps-audit-4: menu backdrop and button hierarchy', async ({ page }, testInfo) => {
   await page.goto(`/?seed=${SEED}`);
   await waitForScene(page, 'MenuScene');
@@ -77,6 +100,7 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
       const mid = scene.nodes[1];
       const bounds = mid.map((n: any) => n.visual.getBounds());
       const header = scene.children.getByName('mapHeaderText');
+      const muteButton = scene.children.getByName('muteButton');
       const backdrop = scene.children.getByName('map:biomeBackdrop');
       const backButton = scene.children.list.find((o: any) =>
         typeof o?.text === 'string' && o.text.includes('BACK TO MENU'));
@@ -89,6 +113,8 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
         widths: bounds.map((b: any) => b.width),
         headerRight: header.getBounds().right,
         headerLeft: header.getBounds().left,
+        muteRight: muteButton.getBounds().right,
+        muteText: muteButton.text,
         backTop: backButton?.getBounds().top ?? Infinity,
         backdropDraws: backdrop?.commandBuffer?.length ?? 0
       };
@@ -109,6 +135,11 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
     // Header sits over the map area, clear of both the mute button and sidebar.
     expect(geometry.headerLeft).toBeGreaterThan(110);
     expect(geometry.headerRight).toBeLessThan(900);
+    // PS-AUDIT-6 regression: the SOUND pill must never clip the header's
+    // first letter, in either mute state, for either biome name.
+    expect(geometry.muteText).toContain('SOUND');
+    expect(geometry.muteRight).toBeLessThan(geometry.headerLeft);
+    expect(geometry.headerRight).toBeLessThan(1080);
     expect(geometry.backdropDraws).toBeGreaterThan(0);
   });
 
