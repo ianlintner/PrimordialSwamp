@@ -171,17 +171,35 @@ export class MapScene extends Phaser.Scene {
       .setName('mapBackground')
       .setDepth(0);
 
+    // The HUD mute control is built first so the header can be centred in the
+    // free band between it and the sidebar using real rendered bounds. Its
+    // glyph width changes with the SOUND: ON/OFF state, so a hard-coded centre
+    // can overlap the pill for the longest biome name (PS-AUDIT-6).
+    const muteButton = createMuteButton(this, 100, 40);
+
     // Header: the full live biome name replaces the old "PRIMORDIAL SWAMP"
     // copy. Only this header's foreground changes with the chosen biome.
     const coastal = biome !== BiomeType.FERN_PRAIRIES;
-    // Centre over the map area (between the mute button and the right sidebar)
-    // instead of the whole canvas, so the sidebar never looks crowded.
-    this.add.text(490, 40, `EXPEDITION · ${this.liveBiomeName()}`, {
-      fontSize: '36px',
+    const header = this.add.text(0, 40, `EXPEDITION · ${this.liveBiomeName()}`, {
+      fontSize: '32px',
       color: coastal ? '#59D9CA' : '#FFC15E',
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
     }).setOrigin(0.5).setName('mapHeaderText');
+
+    // Centre over the map area (after the mute pill, before the right
+    // sidebar), never over the whole canvas. Measure both edges so the widest
+    // biome name and the muted SOUND: OFF glyph still leave a clear gap.
+    const headerHalf = header.width / 2;
+    // Keep the header inside the map band: past the mute pill, short of the
+    // sidebar (and of x=900, the composition bound asserted by visual proof).
+    const minLeft = muteButton.getBounds().right + 16;
+    const maxRight = Math.min(SIDEBAR_X, 900) - 16;
+    header.x = Phaser.Math.Clamp(
+      (minLeft + maxRight) / 2,
+      minLeft + headerHalf,
+      maxRight - headerHalf
+    );
     
     // Stats panel
     this.createStatsPanel();
@@ -209,8 +227,8 @@ export class MapScene extends Phaser.Scene {
     this.createBackButton();
     this.createHelpButton();
 
-    // Same shared mute control as the menu, in the top-left safe area.
-    createMuteButton(this, 100, 40);
+    // The shared mute control is created above, before the header, so the
+    // header can be positioned against its measured bounds.
 
     // First-run field guide: the map is paused until the player dismisses it.
     this.maybeShowHowTo();
