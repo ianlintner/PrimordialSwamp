@@ -205,6 +205,16 @@ test('rest site STUDY opens a 1-of-3 seeded trait offer and commits the node', a
   expect(offers).toHaveLength(3);
   expect(new Set(offers).size).toBe(3);
 
+  // The study view owns the y=70 heading slot: the Rest Site heading must be
+  // gone so the two gold titles do not render stacked on top of each other.
+  const headings = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('RestScene');
+    return scene.children.list
+      .filter((o: any) => o.type === 'Text' && o.y === 70)
+      .map((o: any) => o.text);
+  });
+  expect(headings).toEqual(['🔥 STUDY FOSSILS']);
+
   // The purchase is committed only at CONTINUE; a reload here would reopen
   // the choice panel with the balance untouched.
   expect((await savedRun(page)).currentRun.fossilsSpent).toBe(0);
