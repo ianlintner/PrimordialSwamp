@@ -58,7 +58,7 @@ export class RestScene extends Phaser.Scene {
       fontSize: TYPOGRAPHY.SIZE_3XL,
       color: '#ffd43b',
       fontStyle: 'bold'
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setName('restHeading');
 
     const balance = manager.getFossilBalance();
     this.add.text(WIDTH / 2, 120, `🦴 FOSSILS: ${balance}    (one choice per site)`, {
@@ -191,13 +191,19 @@ export class RestScene extends Phaser.Scene {
     if (!run) return;
 
     this.clearOptions();
+    // The choice panel owns the y=70 heading slot. Remove its heading (and
+    // the balance line that belongs to it) before drawing the study heading,
+    // so the two gold titles do not stack on the same line.
+    for (const name of ['restHeading', 'restFossilBalance']) {
+      this.children.getByName(name)?.destroy();
+    }
     const { WIDTH, HEIGHT } = GAME_CONFIG;
     this.add.text(WIDTH / 2, 70, '🔥 STUDY FOSSILS', {
       fontFamily: TYPOGRAPHY.FONT_FAMILY,
       fontSize: TYPOGRAPHY.SIZE_3XL,
       color: '#ffd43b',
       fontStyle: 'bold'
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setName('studyHeading');
 
     // Nothing is charged or granted until CONTINUE: reloading on the offer
     // simply reopens the choice panel with the balance untouched.
