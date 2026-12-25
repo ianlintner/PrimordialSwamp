@@ -202,7 +202,7 @@ export function enableMenuNavigation(
   // cannot activate a focus item or navigate back while it is paused.
   const onKey = (event: string, fn: () => void): void => {
     const guarded = (): void => {
-      if (scene.scene?.isActive?.() === false) return;
+      if (blocked()) return;
       fn();
     };
     keyboard.set(event, guarded);
@@ -222,9 +222,24 @@ export function enableMenuNavigation(
   const pressed = (pad: Phaser.Input.Gamepad.Gamepad, button: number): boolean =>
     Boolean(pad.buttons[button]?.pressed || pad.buttons[button]?.value > DEADZONE);
 
+  /**
+   * True when a modal scene sits above this one in the active stack, or this
+   * scene is paused. Both mean input belongs to the overlay, not this menu.
+   */
+  const blocked = (): boolean => {
+    if (scene.scene?.isActive?.() === false) return true;
+    const manager = (scene.scene as unknown as { manager?: Phaser.Scenes.SceneManager })?.manager;
+    const active = manager?.getScenes(true) as unknown as Phaser.Scene[] | undefined;
+    if (!active) return false;
+    const index = active.indexOf(scene as unknown as Phaser.Scene);
+    return index >= 0 && active.slice(index + 1).some(
+      (candidate) => (candidate as Phaser.Scene & { data?: Phaser.Data.DataManager })?.data?.get?.('modal') === true
+    );
+  };
+
   const onUpdate = (time: number): void => {
     if (destroyed) return;
-    if (scene.scene?.isActive?.() === false) {
+    if (blocked()) {
       // Re-prime on resume: a button held while this scene was paused (e.g.
       // the A that dismissed the field guide) must not count as a new press.
       padPrimed = false;

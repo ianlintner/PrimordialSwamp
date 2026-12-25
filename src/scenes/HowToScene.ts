@@ -43,6 +43,9 @@ export class HowToScene extends Phaser.Scene {
 
   create(): void {
     this.createdAt = this.time.now;
+    // Shared menu navigation treats scenes above this one as modal: their
+    // confirm/back must never leak into the scene underneath.
+    this.data.set('modal', true);
     const { WIDTH, HEIGHT } = GAME_CONFIG;
     const left = WIDTH / 2 - 380;
 
