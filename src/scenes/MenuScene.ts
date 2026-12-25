@@ -3,6 +3,7 @@ import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
+import { enableMenuNavigation, type MenuNavItem, type MenuNavigation } from '../input/menuNavigation';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import {
   createMenuBackdrop, updateBackdrop, type Backdrop
@@ -16,6 +17,7 @@ export class MenuScene extends Phaser.Scene {
   private settingsButton!: Phaser.GameObjects.Container;
   private particles!: Phaser.GameObjects.Particles.ParticleEmitter;
   private backdrop?: Backdrop;
+  private navigation?: MenuNavigation;
   /** Guards the one-time shutdown hook so repeated create() calls (Phaser
    * reuses scene instances) never stack duplicate once-listeners. */
   private backdropShutdownHooked = false;
@@ -79,10 +81,10 @@ export class MenuScene extends Phaser.Scene {
       buttons.push(this.continueButton);
 
       this.add.text(WIDTH / 2, buttonY - 42, 'Starting a new run overwrites the saved expedition.', {
-        fontSize: '14px',
-        color: '#c9a24a',
+        fontSize: '18px',
+        color: '#d9e6dc',
         fontFamily: 'Courier New, monospace'
-      }).setOrigin(0.5);
+        }).setOrigin(0.5);
     }
 
     this.startButton = this.createPolishedButton(
@@ -113,13 +115,38 @@ export class MenuScene extends Phaser.Scene {
     );
     buttons.push(this.settingsButton);
 
+    // One shared keyboard/gamepad controller for the whole title menu.
+    // START NEW RUN is highlighted on entry; Arrow/W/S and D-pad move the
+    // highlight, Enter/Space/A activate, Escape/B goes back to a menu that
+    // has no parent (a no-op here, as on every first screen).
+    const navItems: MenuNavItem[] = buttons.map((button, i) => {
+      const setHighlight = button.getData('setHighlight') as (on: boolean) => void;
+      const activate = button.getData('activate') as () => void;
+      return {
+        id: `menu-${i}`,
+        x: button.x,
+        y: button.y,
+        width: button.width,
+        height: button.height,
+        activate,
+        onFocus: () => setHighlight(true),
+        onBlur: () => setHighlight(false)
+      };
+    });
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, {
+      items: navItems,
+      initialIndex: buttons.indexOf(this.startButton),
+      hint: { x: WIDTH / 2, y: HEIGHT - 112, originX: 0.5, originY: 0.5 }
+    });
+
     // Stagger button entrance animation
     this.animateButtonEntrance(buttons);
     
     // Version info with subtle styling
     this.add.text(WIDTH - 20, HEIGHT - 20, 'v0.1.0', {
-      fontSize: '12px',
-      color: '#8a9e8d',
+      fontSize: '16px',
+      color: '#b8c8ba',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(1);
 
@@ -261,7 +288,7 @@ export class MenuScene extends Phaser.Scene {
     // Button text
     const labelColor = primary ? '#102418' : `#${color.toString(16).padStart(6, '0')}`;
     const label = this.add.text(0, 0, text, {
-      fontSize: '20px',
+      fontSize: '22px',
       color: labelColor,
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
@@ -269,33 +296,26 @@ export class MenuScene extends Phaser.Scene {
     
     container.add([shadow, bg, highlight, label]);
     container.setSize(buttonWidth, buttonHeight);
+
+    const setHighlight = (on: boolean): void => {
+      this.tweens.add({
+        targets: container,
+        scaleX: on ? 1.05 : 1,
+        scaleY: on ? 1.05 : 1,
+        duration: 100,
+        ease: 'Power2'
+      });
+      bg.setFillStyle(on ? (primary ? 0x9ff0b8 : 0x2a3a2e) : (primary ? color : 0x18221c), on ? 1 : (primary ? 0.92 : 1));
+      label.setColor(on ? (primary ? '#0c1c12' : '#ffffff') : labelColor);
+    };
+    container.setData('setHighlight', setHighlight);
+    container.setData('activate', callback);
     
     // Make interactive
     bg.setInteractive({ useHandCursor: true });
     
-    bg.on('pointerover', () => {
-      this.tweens.add({
-        targets: container,
-        scaleX: 1.05,
-        scaleY: 1.05,
-        duration: 100,
-        ease: 'Power2'
-      });
-      bg.setFillStyle(primary ? 0x9ff0b8 : 0x2a3a2e, 1);
-      label.setColor(primary ? '#0c1c12' : '#ffffff');
-    });
-    
-    bg.on('pointerout', () => {
-      this.tweens.add({
-        targets: container,
-        scaleX: 1,
-        scaleY: 1,
-        duration: 100,
-        ease: 'Power2'
-      });
-      bg.setFillStyle(primary ? color : 0x18221c, primary ? 0.92 : 1);
-      label.setColor(labelColor);
-    });
+    bg.on('pointerover', () => setHighlight(true));
+    bg.on('pointerout', () => setHighlight(false));
     
     bg.on('pointerdown', () => {
       Sfx.getInstance().play('uiClick');
@@ -387,9 +407,9 @@ export class MenuScene extends Phaser.Scene {
     );
     factBg.setStrokeStyle(1, 0x4a9d5f, 0.3);
     
-    this.add.text(GAME_CONFIG.WIDTH / 2, GAME_CONFIG.HEIGHT - 60, randomFact, {
-      fontSize: '14px',
-      color: '#6ab87a',
+    this.add.text(GAME_CONFIG.WIDTH / 2, GAME_CONFIG.HEIGHT - 56, randomFact, {
+      fontSize: '18px',
+      color: '#d9e6dc',
       fontFamily: 'Courier New, monospace',
       align: 'center',
       fontStyle: 'italic',

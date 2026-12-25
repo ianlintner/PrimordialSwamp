@@ -1,0 +1,225 @@
+import Phaser from 'phaser';
+import { GAME_CONFIG } from '../utils/Constants';
+import { Sfx } from '../audio/Sfx';
+
+/**
+ * One place for the menu-style input contract shared by the title, codex,
+ * settings, rest, rewards and game-over screens.
+ *
+ * Arrow keys / W,S move the focus, Enter / Space activates, Escape / B goes
+ * back. Gamepad D-pad mirrors the arrows, A activates and B goes back. The
+ * gamepad is polled in the scene's update step so a held direction repeats at
+ * a sane rate; keyboard repeats are handled by Phaser's key events.
+ *
+ * Focus is visual as well as logical: the ring makes the keyboard/gamepad
+ * cursor as legible as the highlighted pointer hover state.
+ */
+export interface MenuNavItem {
+  /** Unique id, used only for debugging and tests. */
+  id: string;
+  /** Centre of the focus ring, in game coordinates. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  enabled?: () => boolean;
+  activate: () => void;
+  /** Optional pointer-over/out hooks so focus and mouse state agree. */
+  onFocus?: () => void;
+  onBlur?: () => void;
+}
+
+export interface MenuNavOptions {
+  items: MenuNavItem[];
+  initialIndex?: number;
+  /** Escape / B. When omitted, those inputs do nothing. */
+  back?: () => void;
+  /** Where to draw the shared key hint. Defaults to the bottom-right corner. */
+  hint?: { x: number; y: number; originX?: number; originY?: number };
+  /** Set false when the scene supplies its own comparable hint. */
+  showHint?: boolean;
+}
+
+export interface MenuNavigation {
+  focusIndex: number;
+  focus(nextIndex: number): void;
+  move(delta: number): void;
+  activate(): void;
+  setItems(items: MenuNavItem[]): void;
+  destroy(): void;
+  ring: Phaser.GameObjects.Graphics;
+}
+
+const HINT_TEXT = '↑↓/W S MOVE   ENTER/SPACE or A SELECT   ESC/B BACK';
+const DEADZONE = 0.5;
+const REPEAT_MS = 220;
+
+/**
+ * Install keyboard and gamepad navigation on a scene. Call from create() and
+ * keep the returned handle if the scene rebuilds its controls (call destroy()
+ * first, then install a fresh one with the new item list).
+ */
+export function enableMenuNavigation(
+  scene: Phaser.Scene,
+  options: MenuNavOptions
+): MenuNavigation {
+  let items = options.items;
+  let index = Math.max(0, options.initialIndex ?? 0);
+  let previousPadButtons: boolean[] = [];
+  let repeatAt = 0;
+  let destroyed = false;
+
+  const ring = scene.add.graphics().setName('menuNavFocus');
+  ring.setDepth(100);
+  const hintY = options.hint?.y ?? GAME_CONFIG.HEIGHT - 20;
+  const hint = options.showHint === false
+    ? undefined
+    : scene.add.text(
+        options.hint?.x ?? GAME_CONFIG.WIDTH - 20,
+        hintY,
+        HINT_TEXT,
+        {
+          fontFamily: 'Courier New, monospace',
+          fontSize: '14px',
+          color: '#d9e6dc',
+          backgroundColor: '#14201a',
+          padding: { x: 6, y: 3 }
+        }
+      )
+        .setOrigin(options.hint?.originX ?? 1, options.hint?.originY ?? 1)
+        .setName('menuNavHint');
+  hint?.setDepth(100);
+
+  const draw = (): void => {
+    ring.clear();
+    const item = items[index];
+    if (!item || !enabled(item)) return;
+    const w = item.width / 2 + 6;
+    const h = item.height / 2 + 6;
+    const x = item.x;
+    const y = item.y;
+    ring.lineStyle(3, 0xffd43b, 0.95);
+    ring.strokeRoundedRect(x - w, y - h, w * 2, h * 2, 6);
+    // Corner ticks keep the ring readable over both light and dark panels.
+    ring.lineStyle(3, 0xffffff, 0.9);
+    for (const [cx, cy, sx, sy] of [
+      [x - w, y - h, 1, 1],
+      [x + w, y - h, -1, 1],
+      [x - w, y + h, 1, -1],
+      [x + w, y + h, -1, -1]
+    ]) {
+      ring.lineBetween(cx, cy, cx + sx * 14, cy);
+      ring.lineBetween(cx, cy, cx, cy + sy * 10);
+    }
+  };
+
+  const enabled = (item: MenuNavItem): boolean => item.enabled?.() !== false;
+
+  const api: MenuNavigation = {
+    get focusIndex() {
+      return index;
+    },
+    set focusIndex(next: number) {
+      index = next;
+      draw();
+    },
+    focus(nextIndex: number): void {
+      if (destroyed || nextIndex === index) return;
+      items[index]?.onBlur?.();
+      index = ((nextIndex % items.length) + items.length) % items.length;
+      items[index]?.onFocus?.();
+      draw();
+    },
+    move(delta: number): void {
+      if (destroyed || !items.length) return;
+      for (let step = 1; step <= items.length; step++) {
+        const next = ((index + delta * step) % items.length + items.length) % items.length;
+        if (enabled(items[next])) {
+          api.focus(next);
+          return;
+        }
+      }
+    },
+    activate(): void {
+      if (destroyed) return;
+      const item = items[index];
+      if (!item || !enabled(item)) return;
+      Sfx.getInstance().play('uiClick');
+      item.activate();
+    },
+    setItems(nextItems: MenuNavItem[]): void {
+      items = nextItems;
+      index = Math.min(index, Math.max(0, items.length - 1));
+      draw();
+    },
+    destroy(): void {
+      if (destroyed) return;
+      destroyed = true;
+      keyboard.forEach((handler, eventName) => {
+        scene.input.keyboard?.off(eventName, handler);
+      });
+      scene.events.off('update', onUpdate);
+      ring.destroy();
+      hint?.destroy();
+    },
+    ring
+  };
+
+  const onKey = (event: string, fn: () => void): void => {
+    keyboard.set(event, fn);
+    scene.input.keyboard?.on(event, fn);
+  };
+  const keyboard = new Map<string, () => void>();
+  onKey('keydown-UP', () => api.move(-1));
+  onKey('keydown-W', () => api.move(-1));
+  onKey('keydown-DOWN', () => api.move(1));
+  // S is only a "down" key in menu contexts; combat keeps its own S=ability.
+  onKey('keydown-S', () => api.move(1));
+  onKey('keydown-ENTER', () => api.activate());
+  onKey('keydown-SPACE', () => api.activate());
+  onKey('keydown-ESC', () => options.back?.());
+  onKey('keydown-BACKSPACE', () => options.back?.());
+
+  const pressed = (pad: Phaser.Input.Gamepad.Gamepad, button: number): boolean =>
+    Boolean(pad.buttons[button]?.pressed || pad.buttons[button]?.value > DEADZONE);
+
+  const onUpdate = (time: number): void => {
+    if (destroyed) return;
+    const pads = scene.input.gamepad?.getAll() ?? [];
+    const pad = pads.find((candidate) => candidate && candidate.connected);
+    if (!pad) {
+      previousPadButtons = [];
+      return;
+    }
+    const dpadLeft = pad.leftStick.x < -DEADZONE || pad.buttons[14]?.pressed === true;
+    const dpadRight = pad.leftStick.x > DEADZONE || pad.buttons[15]?.pressed === true;
+    const dpadUp = pad.leftStick.y < -DEADZONE || pad.buttons[12]?.pressed === true;
+    const dpadDown = pad.leftStick.y > DEADZONE || pad.buttons[13]?.pressed === true;
+    if (dpadUp || dpadLeft) {
+      if (time >= repeatAt) {
+        api.move(-1);
+        repeatAt = time + REPEAT_MS;
+      }
+    } else if (dpadDown || dpadRight) {
+      if (time >= repeatAt) {
+        api.move(1);
+        repeatAt = time + REPEAT_MS;
+      }
+    } else if (!dpadUp && !dpadDown && !dpadLeft && !dpadRight) {
+      repeatAt = 0;
+    }
+
+    // Standard mapping: 0 = A (confirm), 1 = B (back). Edge-triggered only.
+    const a = pressed(pad, 0);
+    const b = pressed(pad, 1);
+    if (a && !previousPadButtons[0]) api.activate();
+    if (b && !previousPadButtons[1]) options.back?.();
+    previousPadButtons = [a, b];
+  };
+
+  scene.events.on('update', onUpdate);
+  scene.events.once('shutdown', () => api.destroy());
+  items[index]?.onFocus?.();
+  draw();
+  return api;
+}
