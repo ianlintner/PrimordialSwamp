@@ -298,7 +298,8 @@ export class CharacterSelectScene extends Phaser.Scene {
       this.navigation = enableMenuNavigation(this, {
         items,
         initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false)),
-        back: () => this.backToMenu()
+        back: () => this.backToMenu(),
+        hint: { x: WIDTH / 2, y: 616, originX: 0.5, originY: 0.5 }
       });
     } else {
       this.navigation.setItems(items);
@@ -573,14 +574,19 @@ export class CharacterSelectScene extends Phaser.Scene {
     const description = this.add.text(0, selectable ? 116 : 32,
       selectable ? dinoData.description : requirement, {
         fontSize: selectable ? '12px' : '14px',
-        color: selectable ? '#b8c8ba' : '#ffd43b',
+        color: selectable ? '#d8e8db' : '#ffd43b',
         fontFamily: 'Courier New, monospace',
         wordWrap: { width: innerWidth },
         align: 'center',
         // Tight leading keeps five-line descriptions (e.g. Pteranodon) clear
         // of the card's bottom border.
         lineSpacing: 2
-      }).setOrigin(0.5, 0).setName(`description:${dinoData.id}`);
+      })
+      .setOrigin(0.5, 0)
+      // Only the selected species shows its full description at full ink;
+      // the others stay faint so the card grid remains scannable.
+      .setAlpha(selectable ? 0.25 : 1)
+      .setName(`description:${dinoData.id}`);
 
     container.add([shadow, bg, accent, iconBg, dinoGraphics, name, roleBg, role, detail, description]);
 
@@ -629,8 +635,8 @@ export class CharacterSelectScene extends Phaser.Scene {
     const container = this.add.container(0, startY);
     const left = -width / 2;
     const right = width / 2;
-    const labelColumn = 36; // 'ATK' at 11px mono is ~20px wide
-    const valueColumn = 36; // '150' is ~20px wide
+    const labelColumn = 42; // 'ATK' at 13px mono fits with padding
+    const valueColumn = 42; // '150' at 13px mono fits with padding
     const barX = left + labelColumn;
     const barWidth = width - labelColumn - valueColumn;
     const barHeight = 8;
@@ -641,8 +647,8 @@ export class CharacterSelectScene extends Phaser.Scene {
 
       // Label
       const label = this.add.text(left, y, stat.label, {
-        fontSize: '11px',
-        color: '#b8c8ba',
+        fontSize: '13px',
+        color: '#d8e8db',
         fontFamily: 'Courier New, monospace'
       });
 
@@ -660,7 +666,7 @@ export class CharacterSelectScene extends Phaser.Scene {
 
       // Value text
       const value = this.add.text(right, y, stat.value.toString(), {
-        fontSize: '11px',
+        fontSize: '13px',
         color: '#ffffff',
         fontFamily: 'Courier New, monospace'
       }).setOrigin(1, 0);
@@ -719,6 +725,16 @@ export class CharacterSelectScene extends Phaser.Scene {
         yoyo: true,
         ease: 'Power2'
       });
+    }
+
+    // Full description at a larger size belongs to the selected animal only;
+    // every other card keeps its text (for layout proofs) but stays faint.
+    for (const [id, card] of this.dinosaurCards) {
+      const desc = card.getByName?.(`description:${id}`) as Phaser.GameObjects.Text | undefined;
+      if (!desc?.setFontSize || !desc.setY) continue;
+      const isSelected = id === dinosaur;
+      desc.setFontSize(isSelected ? 16 : 12).setAlpha(isSelected ? 1 : 0.25);
+      desc.setY(isSelected ? 100 : 116);
     }
 
     // Enable start button

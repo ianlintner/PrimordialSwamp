@@ -95,8 +95,8 @@ export function enableMenuNavigation(
         HINT_TEXT,
         {
           fontFamily: 'Courier New, monospace',
-          fontSize: '14px',
-          color: '#d9e6dc',
+          fontSize: '16px',
+          color: '#e8f2ea',
           backgroundColor: '#14201a',
           padding: { x: 6, y: 3 }
         }
