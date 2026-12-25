@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
-import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
+import { SCENE_KEYS, GAME_CONFIG, TYPOGRAPHY } from '../utils/Constants';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
 
@@ -22,6 +25,7 @@ export class SettingsScene extends Phaser.Scene {
   private reducedMotion: boolean = false;
   /** Id of the panel currently being built; tags members for the layout spec. */
   private currentPanel = '';
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.SETTINGS });
@@ -93,6 +97,54 @@ export class SettingsScene extends Phaser.Scene {
       Sfx.getInstance().play('uiConfirm');
       this.saveSettings();
       this.scene.start(SCENE_KEYS.MENU);
+    });
+
+    // Keyboard/gamepad parity: arrows walk the six controls plus Back,
+    // Enter/Space/A clicks the focused control through the same handler the
+    // pointer uses, and Escape/B saves and returns to the menu.
+    const keys = ['masterVolume', 'musicVolume', 'sfxVolume', 'muted', 'highContrast', 'reducedMotion'];
+    const items: MenuNavItem[] = keys.map((key) => {
+      const control = this.children.getByName(`settings:${key}`) as Phaser.GameObjects.GameObject & {
+        x: number; y: number; emit: (event: string, ...args: unknown[]) => void;
+      };
+      return {
+        id: `settings-${key}`,
+        x: control.x,
+        y: control.y,
+        width: key === 'muted' || key.endsWith('Contrast') || key === 'reducedMotion' ? 80 : 180,
+        height: 40,
+        activate: () => {
+          if (key === 'muted' || key === 'highContrast' || key === 'reducedMotion') {
+            control.emit('pointerdown');
+          } else {
+            // Sliders: cycle the value in 10% steps, reusing the drag handler.
+            const current = (this as unknown as Record<string, number>)[key];
+            const value = current >= 0.99 ? 0 : Math.min(1, current + 0.1);
+            (this as unknown as Record<string, number>)[key] = value;
+            control.emit('drag', undefined as never, control.x - 75 + value * 150);
+          }
+        }
+      };
+    });
+    items.push({
+      id: 'settings-back',
+      x: backBtn.x,
+      y: backBtn.y,
+      width: 320,
+      height: 60,
+      activate: () => {
+        this.saveSettings();
+        this.scene.start(SCENE_KEYS.MENU);
+      }
+    });
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: 0,
+      back: () => {
+        this.saveSettings();
+        this.scene.start(SCENE_KEYS.MENU);
+      }
     });
   }
 

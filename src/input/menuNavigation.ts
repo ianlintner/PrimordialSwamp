@@ -47,7 +47,7 @@ export interface MenuNavigation {
   activate(): void;
   setItems(items: MenuNavItem[]): void;
   destroy(): void;
-  ring: Phaser.GameObjects.Graphics;
+  ring: Phaser.GameObjects.Graphics | undefined;
 }
 
 const HINT_TEXT = '↑↓/W S MOVE   ENTER/SPACE or A SELECT   ESC/B BACK';
@@ -69,10 +69,25 @@ export function enableMenuNavigation(
   let repeatAt = 0;
   let destroyed = false;
 
-  const ring = scene.add.graphics().setName('menuNavFocus');
-  ring.setDepth(100);
+  // Test stubs in the unit suite provide only `add.text`/`add.rectangle`.
+  // Gracefully skip the purely visual chrome when the graphics factory is
+  // absent rather than breaking scene logic under those stubs.
+  const addGraphics = (scene as unknown as { add?: { graphics?: () => Phaser.GameObjects.Graphics } }).add?.graphics;
+  const ring: Phaser.GameObjects.Graphics | undefined = addGraphics
+    ? (() => {
+        const g = addGraphics.call((scene as unknown as { add: unknown }).add);
+        g.setName?.('menuNavFocus');
+        g.setDepth?.(100);
+        return g;
+      })()
+    : undefined;
+  const ringMethods = ring as unknown as Record<string, unknown> | undefined;
+  const canDrawRing = Boolean(
+    ringMethods && ['clear', 'lineStyle', 'strokeRoundedRect', 'lineBetween']
+      .every((name) => typeof ringMethods[name] === 'function')
+  );
   const hintY = options.hint?.y ?? GAME_CONFIG.HEIGHT - 20;
-  const hint = options.showHint === false
+  const hintObject = options.showHint === false
     ? undefined
     : scene.add.text(
         options.hint?.x ?? GAME_CONFIG.WIDTH - 20,
@@ -85,12 +100,17 @@ export function enableMenuNavigation(
           backgroundColor: '#14201a',
           padding: { x: 6, y: 3 }
         }
-      )
-        .setOrigin(options.hint?.originX ?? 1, options.hint?.originY ?? 1)
-        .setName('menuNavHint');
-  hint?.setDepth(100);
+      );
+  const hint = hintObject as (Phaser.GameObjects.Text & {
+    setDepth?: (d: number) => Phaser.GameObjects.Text;
+    setName?: (n: string) => Phaser.GameObjects.Text;
+  }) | undefined;
+  hint?.setOrigin?.(options.hint?.originX ?? 1, options.hint?.originY ?? 1);
+  hint?.setName?.('menuNavHint');
+  hint?.setDepth?.(100);
 
   const draw = (): void => {
+    if (!canDrawRing || !ring) return;
     ring.clear();
     const item = items[index];
     if (!item || !enabled(item)) return;
@@ -156,18 +176,19 @@ export function enableMenuNavigation(
       if (destroyed) return;
       destroyed = true;
       keyboard.forEach((handler, eventName) => {
-        scene.input.keyboard?.off(eventName, handler);
+        scene.input?.keyboard?.off?.(eventName, handler);
       });
-      scene.events.off('update', onUpdate);
-      ring.destroy();
-      hint?.destroy();
+      scene.events?.off?.('update', onUpdate);
+      if (typeof ringMethods?.destroy === 'function') (ringMethods.destroy as () => void)();
+      const hintRecord = hint as unknown as { destroy?: () => void } | undefined;
+      if (typeof hintRecord?.destroy === 'function') hintRecord.destroy();
     },
     ring
   };
 
   const onKey = (event: string, fn: () => void): void => {
     keyboard.set(event, fn);
-    scene.input.keyboard?.on(event, fn);
+    scene.input?.keyboard?.on?.(event, fn);
   };
   const keyboard = new Map<string, () => void>();
   onKey('keydown-UP', () => api.move(-1));
@@ -217,8 +238,8 @@ export function enableMenuNavigation(
     previousPadButtons = [a, b];
   };
 
-  scene.events.on('update', onUpdate);
-  scene.events.once('shutdown', () => api.destroy());
+  scene.events?.on?.('update', onUpdate);
+  scene.events?.once?.('shutdown', () => api.destroy());
   items[index]?.onFocus?.();
   draw();
   return api;

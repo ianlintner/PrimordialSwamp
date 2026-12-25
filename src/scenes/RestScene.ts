@@ -1,4 +1,7 @@
 import Phaser from 'phaser';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 import { GAME_CONFIG, REST_SITE, SCENE_KEYS, TYPOGRAPHY } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
@@ -25,6 +28,8 @@ export class RestScene extends Phaser.Scene {
   private resolving = false;
   private finishing = false;
   private chosenTraitId?: string;
+  private navActions: Array<{ name: string; y: number; enabled: boolean; activate: () => void }> = [];
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.REST });
@@ -34,6 +39,7 @@ export class RestScene extends Phaser.Scene {
     this.sceneData = data;
     this.nodeId = '';
     this.optionObjects = [];
+    this.navActions = [];
     this.resolving = false;
     this.finishing = false;
     this.chosenTraitId = undefined;
@@ -90,9 +96,29 @@ export class RestScene extends Phaser.Scene {
 
     this.add.text(WIDTH / 2, HEIGHT - 42, 'A reload on this screen returns here — the site is not visited until you choose.', {
       fontFamily: TYPOGRAPHY.FONT_FAMILY,
-      fontSize: TYPOGRAPHY.SIZE_XS,
-      color: '#a8b8aa'
+      fontSize: TYPOGRAPHY.SIZE_SM,
+      color: '#d0ded2'
     }).setOrigin(0.5);
+    this.installNavigation();
+  }
+
+  /** Rebuild the shared keyboard/gamepad focus list for the visible options. */
+  private installNavigation(): void {
+    const { WIDTH } = GAME_CONFIG;
+    const items: MenuNavItem[] = this.navActions.map((action) => ({
+      id: action.name,
+      x: WIDTH / 2,
+      y: action.y,
+      width: 940,
+      height: 118,
+      enabled: () => action.enabled,
+      activate: action.activate
+    }));
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false))
+    });
   }
 
   private addOption(
@@ -127,6 +153,7 @@ export class RestScene extends Phaser.Scene {
     }).setOrigin(1, 0.5).setName(`${name}_price`);
 
     this.optionObjects.push(bg, heading, description, priceText);
+    this.navActions.push({ name, y, enabled, activate: onClick });
 
     if (!enabled) {
       bg.setAlpha(0.45);
@@ -207,7 +234,7 @@ export class RestScene extends Phaser.Scene {
 
     // Nothing is charged or granted until CONTINUE: reloading on the offer
     // simply reopens the choice panel with the balance untouched.
-    createTraitOfferUI(this, run, `${this.nodeId}:rest`, {
+    const offer = createTraitOfferUI(this, run, `${this.nodeId}:rest`, {
       headerY: 170,
       cardY: 380,
       headerText: 'CHOOSE ONE TRAIT',
@@ -215,6 +242,7 @@ export class RestScene extends Phaser.Scene {
       onChoose: (id) => {
         this.chosenTraitId = id;
         continueBtn.setAlpha(1).setInteractive({ useHandCursor: true });
+        this.installStudyNavigation(offer.cards.map((card) => card.id));
       }
     });
 
@@ -234,6 +262,35 @@ export class RestScene extends Phaser.Scene {
       Sfx.getInstance().play('uiClick');
       this.finish();
     });
+    this.installStudyNavigation(offer.cards.map((card) => card.id));
+  }
+
+  private installStudyNavigation(ids: string[]): void {
+    const { WIDTH } = GAME_CONFIG;
+    const items: MenuNavItem[] = ids.map((id, i) => ({
+      id: `rest-trait-${id}`,
+      x: WIDTH / 2 + (i - (ids.length - 1) / 2) * 360,
+      y: 380,
+      width: 340,
+      height: 170,
+      enabled: () => !this.chosenTraitId,
+      activate: () => this.children.getByName(`traitOffer_${id}`)?.emit('pointerdown')
+    }));
+    items.push({
+      id: 'rest-continue',
+      x: WIDTH / 2,
+      y: GAME_CONFIG.HEIGHT - 70,
+      width: 320,
+      height: 60,
+      enabled: () => Boolean(this.chosenTraitId),
+      activate: () => {
+        if (this.finishing || !this.chosenTraitId) return;
+        if (GameStateManager.getInstance().getFossilBalance() < REST_SITE.STUDY_COST) return;
+        this.finish();
+      }
+    });
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, { items, initialIndex: 0 });
   }
 
   private finish(): void {

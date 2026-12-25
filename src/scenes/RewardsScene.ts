@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { createTraitOfferUI, type TraitOfferUI } from '../utils/TraitOfferUI';
@@ -21,6 +24,7 @@ interface RewardData {
 export class RewardsScene extends Phaser.Scene {
   private rewardData!: RewardData;
   private traitOffer?: TraitOfferUI;
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.REWARDS });
@@ -148,11 +152,36 @@ export class RewardsScene extends Phaser.Scene {
     const randomFact = Phaser.Math.RND.pick(facts);
 
     this.add.text(WIDTH / 2, HEIGHT - 25, `💡 ${randomFact}`, {
-      fontSize: '14px',
-      color: '#888888',
+      fontSize: '16px',
+      color: '#d9e6dc',
       fontFamily: 'Courier New, monospace',
       wordWrap: { width: 800 }
     }).setOrigin(0.5);
+
+    const rewardOffer = this.traitOffer as TraitOfferUI | undefined;
+    const items: MenuNavItem[] = (rewardOffer?.cards ?? []).map((card) => ({
+      id: `reward-${card.id}`,
+      x: card.container.x,
+      y: card.container.y,
+      width: 340,
+      height: 170,
+      enabled: () => !this.traitOffer?.chosenId,
+      activate: () => this.traitOffer?.choose(card.id)
+    }));
+    items.push({
+      id: 'reward-continue',
+      x: continueBtn.x,
+      y: continueBtn.y,
+      width: 420,
+      height: 64,
+      activate: this.continueExpedition
+    });
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: 0,
+      hint: { x: WIDTH / 2, y: HEIGHT - 118, originX: 0.5, originY: 0.5 }
+    });
   }
 
   /** Three seeded trait cards; picking one is optional and permanent for the run. */

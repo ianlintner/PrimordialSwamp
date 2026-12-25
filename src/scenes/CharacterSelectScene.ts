@@ -5,6 +5,9 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { drawSpecies } from '../art/DinoArt';
 import dinosaursData from '../data/dinosaurs.json';
 import { Sfx } from '../audio/Sfx';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 import { refreshPortraitBinding } from '../ui/portraitShell';
 import { speciesSelectionBinding } from '../utils/portraitSelectionBinding';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
@@ -79,6 +82,7 @@ export class CharacterSelectScene extends Phaser.Scene {
   private pageText?: Phaser.GameObjects.Text;
   private titleShadow?: Phaser.GameObjects.Text;
   private titleMain?: Phaser.GameObjects.Text;
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.CHARACTER_SELECT });
@@ -181,6 +185,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.pagerObjects = [];
     this.titleShadow = undefined;
     this.titleMain = undefined;
+    this.navigation = undefined;
     this.clearBannerTimer();
 
     // Meta is re-read here, on scene entry, never at class construction.
@@ -237,8 +242,67 @@ export class CharacterSelectScene extends Phaser.Scene {
     );
     startButton.setName('startButton');
 
-    // Enter starts a run once a dinosaur is selected.
-    this.input.keyboard?.on('keydown-ENTER', () => this.startRun());
+    // The shared helper owns Enter/Space; no separate scene-level Enter handler
+    // exists, so focus on BACK cannot accidentally start a run.
+    this.installNavigation();
+  }
+
+  /** Shared keyboard/gamepad focus for cards, pager, biome, start and back. */
+  private installNavigation(): void {
+    const { WIDTH } = GAME_CONFIG;
+    const species = this.pageSpecies();
+    const cardWidth = 300;
+    const cardSpacing = 40;
+    const totalWidth = (cardWidth * species.length) + (cardSpacing * (species.length - 1));
+    const startX = (WIDTH - totalWidth) / 2 + cardWidth / 2;
+    const items: MenuNavItem[] = species.map((dino, i) => ({
+      id: `species-${dino.id}`,
+      x: startX + i * (cardWidth + cardSpacing),
+      y: CARD_Y,
+      width: cardWidth,
+      height: 420,
+      enabled: () => this.isSelectable(dino),
+      activate: () => this.selectDinosaur(dino.id as DinosaurType)
+    }));
+    items.push(
+      {
+        id: 'species-prev',
+        x: 400, y: 660, width: 160, height: 52,
+        enabled: () => this.currentPage > 0,
+        activate: () => this.changePage(-1)
+      },
+      {
+        id: 'species-next',
+        x: 880, y: 660, width: 160, height: 52,
+        enabled: () => this.currentPage < this.pageCount - 1,
+        activate: () => this.changePage(1)
+      },
+      {
+        id: 'species-biome',
+        x: WIDTH / 2, y: BIOME_Y, width: 360, height: 52,
+        activate: () => this.toggleBiome()
+      },
+      {
+        id: 'species-start',
+        x: WIDTH - 100, y: GAME_CONFIG.HEIGHT - 60, width: 140, height: 40,
+        enabled: () => Boolean(this.selectedDinosaur),
+        activate: () => this.startRun()
+      },
+      {
+        id: 'species-back',
+        x: 100, y: GAME_CONFIG.HEIGHT - 60, width: 140, height: 40,
+        activate: () => this.backToMenu()
+      }
+    );
+    if (!this.navigation) {
+      this.navigation = enableMenuNavigation(this, {
+        items,
+        initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false)),
+        back: () => this.backToMenu()
+      });
+    } else {
+      this.navigation.setItems(items);
+    }
   }
 
   /** Cancel any pending award timer and drop its reference. */
@@ -357,6 +421,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.currentPage = target;
     this.selectedDinosaur = null;
     this.rebuildCards();
+    this.installNavigation();
     refreshPortraitBinding();
   }
 
