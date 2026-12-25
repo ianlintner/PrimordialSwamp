@@ -221,7 +221,8 @@ export class GameOverScene extends Phaser.Scene {
           activate: () => this.toMenu()
         }
       ],
-      back: () => this.toMenu()
+      back: () => this.toMenu(),
+      hint: { x: WIDTH / 2, y: HEIGHT - 174, originX: 0.5, originY: 0.5 }
     });
 
     // Fade in animation

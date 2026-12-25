@@ -117,7 +117,8 @@ export class RestScene extends Phaser.Scene {
     this.navigation?.destroy();
     this.navigation = enableMenuNavigation(this, {
       items,
-      initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false))
+      initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false)),
+      hint: { x: GAME_CONFIG.WIDTH - 20, y: GAME_CONFIG.HEIGHT - 108 }
     });
   }
 

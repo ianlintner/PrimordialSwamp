@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
-  clickWhere,
   combatSnapshot,
   dismissHowTo,
   gameSnapshot,
@@ -80,10 +79,8 @@ async function reachCombat(page: Page, captureDir: string): Promise<void> {
   await page.waitForTimeout(500);
   await shoot(page, `03-map`);
 
-  // MAP -> COMBAT: use the real canvas click; map has no menu navigation.
-  await clickWhere(page, 'first available map node', (c) =>
-    c.scene === 'MapScene' && /^0-/.test(c.parentName)
-  );
+  // MAP -> COMBAT: the first reachable map node is focused on entry.
+  await page.keyboard.press('Enter');
   await waitForScene(page, 'CombatScene');
   await expect.poll(async () => (await combatSnapshot(page)).turn).toBeGreaterThan(0);
   await shoot(page, `04-combat-turn-1`);
@@ -115,12 +112,12 @@ test('gamepad only: title -> species -> map -> first combat turn', async ({ page
   for (let i = 0; i < 5; i++) await tapPad(page, 13);
   await tapPad(page, 0);
 
-  await dismissHowTo(page);
+  // First-run field guide: dismiss with gamepad A, not a keyboard press.
+  await expect.poll(async () => (await gameSnapshot(page)).scenes).toContain('HowToScene');
+  await tapPad(page, 0);
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(500);
-  await clickWhere(page, 'first available map node', (c) =>
-    c.scene === 'MapScene' && /^0-/.test(c.parentName)
-  );
+  await tapPad(page, 0); // A selects the focused first map node
   await waitForScene(page, 'CombatScene');
   await expect.poll(async () => (await combatSnapshot(page)).turn).toBeGreaterThan(0);
 });

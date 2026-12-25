@@ -38,6 +38,8 @@ export interface MenuNavOptions {
   hint?: { x: number; y: number; originX?: number; originY?: number };
   /** Set false when the scene supplies its own comparable hint. */
   showHint?: boolean;
+  /** Set false for overlay scenes that need input parity without chrome. */
+  visual?: boolean;
 }
 
 export interface MenuNavigation {
@@ -72,7 +74,7 @@ export function enableMenuNavigation(
   // Test stubs in the unit suite provide only `add.text`/`add.rectangle`.
   // Gracefully skip the purely visual chrome when the graphics factory is
   // absent rather than breaking scene logic under those stubs.
-  const addGraphics = (scene as unknown as { add?: { graphics?: () => Phaser.GameObjects.Graphics } }).add?.graphics;
+  const addGraphics = options.visual === false ? undefined : (scene as unknown as { add?: { graphics?: () => Phaser.GameObjects.Graphics } }).add?.graphics;
   const ring: Phaser.GameObjects.Graphics | undefined = addGraphics
     ? (() => {
         const g = addGraphics.call((scene as unknown as { add: unknown }).add);
@@ -87,7 +89,7 @@ export function enableMenuNavigation(
       .every((name) => typeof ringMethods[name] === 'function')
   );
   const hintY = options.hint?.y ?? GAME_CONFIG.HEIGHT - 20;
-  const hintObject = options.showHint === false
+  const hintObject = options.showHint === false || options.visual === false
     ? undefined
     : scene.add.text(
         options.hint?.x ?? GAME_CONFIG.WIDTH - 20,

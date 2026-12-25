@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { enableMenuNavigation, type MenuNavigation, type MenuNavItem } from '../input/menuNavigation';
 import { SCENE_KEYS, GAME_CONFIG, hexToColorString } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { NodeType, BiomeType } from '../types/Encounter.types';
@@ -66,6 +67,7 @@ export class MapScene extends Phaser.Scene {
   /** Guards the one-time shutdown hook so repeated create() calls (Phaser
    * reuses scene instances) never stack duplicate once-listeners. */
   private backdropShutdownHooked = false;
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.MAP });
@@ -229,6 +231,36 @@ export class MapScene extends Phaser.Scene {
 
     // The shared mute control is created above, before the header, so the
     // header can be positioned against its measured bounds.
+
+    // Keyboard/gamepad parity for the map: arrows walk reachable nodes and
+    // Enter/Space/A selects the focused one, so a whole run can be driven
+    // without a pointer. enabled() is dynamic, so newly unlocked columns join
+    // the same list without rebuilding it.
+    const allNodes = this.nodes.flat();
+    const items: MenuNavItem[] = allNodes.map((node) => ({
+      id: `map-node-${node.id}`,
+      x: node.x,
+      y: node.y,
+      width: 56,
+      height: 56,
+      enabled: () => this.scene.isActive() && node.available && !node.visited,
+      activate: () => { if (this.scene.isActive()) this.selectNode(node); }
+    }));
+    items.push({
+      id: 'map-back',
+      x: 130,
+      y: GAME_CONFIG.HEIGHT - 40,
+      width: 200,
+      height: 44,
+      activate: () => this.leaveMap(SCENE_KEYS.MENU)
+    });
+    this.navigation?.destroy();
+    this.navigation = undefined;
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false)),
+      hint: { x: GAME_CONFIG.WIDTH - 24, y: GAME_CONFIG.HEIGHT - 24 }
+    });
 
     // First-run field guide: the map is paused until the player dismisses it.
     this.maybeShowHowTo();
