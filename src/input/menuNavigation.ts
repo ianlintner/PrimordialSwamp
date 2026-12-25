@@ -44,6 +44,8 @@ export interface MenuNavOptions {
 
 export interface MenuNavigation {
   focusIndex: number;
+  /** Id of the currently focused item; useful for tests and diagnostics. */
+  readonly focusedId: string | undefined;
   focus(nextIndex: number): void;
   move(delta: number): void;
   activate(): void;
@@ -68,6 +70,8 @@ export function enableMenuNavigation(
   let items = options.items;
   let index = Math.max(0, options.initialIndex ?? 0);
   let previousPadButtons: boolean[] = [];
+  let padPrimed = false;
+  let armedAt = performance.now();
   let repeatAt = 0;
   let destroyed = false;
 
@@ -141,6 +145,9 @@ export function enableMenuNavigation(
     get focusIndex() {
       return index;
     },
+    get focusedId() {
+      return items[index]?.id;
+    },
     set focusIndex(next: number) {
       index = next;
       draw();
@@ -181,6 +188,8 @@ export function enableMenuNavigation(
         scene.input?.keyboard?.off?.(eventName, handler);
       });
       scene.events?.off?.('update', onUpdate);
+      scene.events?.off?.('pause', onPadReset);
+      scene.events?.off?.('resume', onPadReset);
       if (typeof ringMethods?.destroy === 'function') (ringMethods.destroy as () => void)();
       const hintRecord = hint as unknown as { destroy?: () => void } | undefined;
       if (typeof hintRecord?.destroy === 'function') hintRecord.destroy();
@@ -188,9 +197,16 @@ export function enableMenuNavigation(
     ring
   };
 
+  // A paused overlay (e.g. the first-run guide) still receives global keyboard
+  // events from Phaser. Guard every handler so the scene behind the overlay
+  // cannot activate a focus item or navigate back while it is paused.
   const onKey = (event: string, fn: () => void): void => {
-    keyboard.set(event, fn);
-    scene.input?.keyboard?.on?.(event, fn);
+    const guarded = (): void => {
+      if (scene.scene?.isActive?.() === false) return;
+      fn();
+    };
+    keyboard.set(event, guarded);
+    scene.input?.keyboard?.on?.(event, guarded);
   };
   const keyboard = new Map<string, () => void>();
   onKey('keydown-UP', () => api.move(-1));
@@ -208,10 +224,18 @@ export function enableMenuNavigation(
 
   const onUpdate = (time: number): void => {
     if (destroyed) return;
+    if (scene.scene?.isActive?.() === false) {
+      // Re-prime on resume: a button held while this scene was paused (e.g.
+      // the A that dismissed the field guide) must not count as a new press.
+      padPrimed = false;
+      previousPadButtons = [];
+      return;
+    }
     const pads = scene.input.gamepad?.getAll() ?? [];
     const pad = pads.find((candidate) => candidate && candidate.connected);
     if (!pad) {
       previousPadButtons = [];
+      padPrimed = false;
       return;
     }
     const dpadLeft = pad.leftStick.x < -DEADZONE || pad.buttons[14]?.pressed === true;
@@ -235,13 +259,43 @@ export function enableMenuNavigation(
     // Standard mapping: 0 = A (confirm), 1 = B (back). Edge-triggered only.
     const a = pressed(pad, 0);
     const b = pressed(pad, 1);
+    // Ignore confirm/back for a short window after install or resume. A scene
+    // transition (including dismissing an overlay with A) otherwise lets one
+    // physical press activate both the overlay and the scene underneath.
+    if (performance.now() - armedAt < 180) {
+      previousPadButtons = [a, b];
+      return;
+    }
+    // A button already held when this scene appears (e.g. the A that started a
+    // run and opened the field guide) must not activate the new scene until it
+    // has been released once.
+    if (!padPrimed) {
+      padPrimed = true;
+      previousPadButtons = [a, b];
+      return;
+    }
     if (a && !previousPadButtons[0]) api.activate();
     if (b && !previousPadButtons[1]) options.back?.();
     previousPadButtons = [a, b];
   };
 
   scene.events?.on?.('update', onUpdate);
-  scene.events?.once?.('shutdown', () => api.destroy());
+  // An overlay pausing/resuming this scene changes which gamepad presses are
+  // "new" here. Re-prime on both transitions so the same A that closed the
+  // overlay cannot also activate a control in the scene underneath.
+  const onPadReset = (): void => {
+    padPrimed = false;
+    previousPadButtons = [];
+    repeatAt = 0;
+    armedAt = performance.now();
+  };
+  scene.events?.on?.('pause', onPadReset);
+  scene.events?.on?.('resume', onPadReset);
+  scene.events?.once?.('shutdown', () => {
+    api.destroy();
+    scene.events?.off?.('pause', onPadReset);
+    scene.events?.off?.('resume', onPadReset);
+  });
   items[index]?.onFocus?.();
   draw();
   return api;

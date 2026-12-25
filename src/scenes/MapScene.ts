@@ -243,7 +243,10 @@ export class MapScene extends Phaser.Scene {
       y: node.y,
       width: 56,
       height: 56,
-      enabled: () => this.scene.isActive() && node.available && !node.visited,
+      // Scene activity is guarded by the shared navigation helper; checking it
+      // here would disable every node during create() (the scene is not active
+      // yet) and move the initial focus to BACK.
+      enabled: () => node.available && !node.visited,
       activate: () => { if (this.scene.isActive()) this.selectNode(node); }
     }));
     items.push({

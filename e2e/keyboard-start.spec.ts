@@ -55,6 +55,29 @@ async function tapPad(page: Page, index: number): Promise<void> {
   await page.waitForTimeout(120);
 }
 
+/** Read the live shared navigation's focused item id (debug introspection). */
+async function focusedId(page: Page): Promise<string | undefined> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    return scene?.navigation?.focusedId;
+  });
+}
+
+/**
+ * Press Down (or D-pad down) until the shared helper focuses `id`. Navigation
+ * skips disabled items and the item order depends on the current page, so a
+ * hardcoded press count silently focuses the wrong control after data changes.
+ */
+async function focusItem(page: Page, id: string, pad: boolean): Promise<void> {
+  for (let i = 0; i < 16; i++) {
+    if ((await focusedId(page)) === id) return;
+    if (pad) await tapPad(page, 13);
+    else await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(pad ? 260 : 120);
+  }
+  throw new Error(`could not focus ${id}; focused ${await focusedId(page)}`);
+}
+
 async function reachCombat(page: Page, captureDir: string): Promise<void> {
   await page.goto(`/?seed=${SEED}`);
   await waitForScene(page, 'MenuScene');
@@ -67,11 +90,10 @@ async function reachCombat(page: Page, captureDir: string): Promise<void> {
   await page.waitForTimeout(1000);
   await shoot(page, `02-select`);
 
-  // SELECT: first card is focused; confirm it, then move to START RUN and
-  // confirm again. The helper's focus order is cards, PREV, NEXT, BIOME,
-  // START, BACK. Three cards on page one -> five Down presses.
+  // Confirm the initially focused species card first, then walk the real
+  // focus list to START and confirm that.
   await page.keyboard.press('Enter');
-  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  await focusItem(page, 'species-start', false);
   await page.keyboard.press('Enter');
 
   await dismissHowTo(page);
@@ -107,9 +129,9 @@ test('gamepad only: title -> species -> map -> first combat turn', async ({ page
   await waitForScene(page, 'CharacterSelectScene');
   await page.waitForTimeout(1000);
 
-  // A on the focused first card, D-pad down x5, A on START RUN.
+  // A on the focused first card, then D-pad down to START RUN and A again.
   await tapPad(page, 0);
-  for (let i = 0; i < 5; i++) await tapPad(page, 13);
+  await focusItem(page, 'species-start', true);
   await tapPad(page, 0);
 
   // First-run field guide: dismiss with gamepad A, not a keyboard press.
