@@ -126,7 +126,7 @@ test.describe('PS-AUDIT-1 combat UX', () => {
         alpha: btn.getData('accent').fillAlpha
       };
     })).toEqual({
-      label: 'ABILITY (2)',
+      label: 'SICKLE (2)',
       cost: 'CD: 2T',
       disabled: true,
       alpha: 0.3
