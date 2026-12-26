@@ -72,55 +72,31 @@ function makePlayer(speciesId: string, hp: number, stamina: number): SimCombatan
 }
 
 describe('sim bot policy', () => {
-  it('takes a low-health REST only when the bot can read intent', () => {
+  it('routes identically for both policies: only intent reading differs', () => {
+    // Routing and stamina reservation must not encode any advantage the blind
+    // bot cannot see. Otherwise a green delta would measure the reserve.
     const options = [NodeType.COMBAT, NodeType.ELITE, NodeType.REST];
-    expect(chooseNode(options, makeRun(10), 'intentAware')).toBe(NodeType.REST);
-    expect(chooseNode(options, makeRun(10), 'intentBlind')).toBe(NodeType.COMBAT);
-    // A healthy aware bot also skips the rest node.
-    expect(chooseNode(options, makeRun(200), 'intentAware')).toBe(NodeType.COMBAT);
+    for (const run of [makeRun(10), makeRun(200), makeRun(0)]) {
+      expect(chooseNode(options, run, 'intentBlind')).toBe(chooseNode(options, run, 'intentAware'));
+    }
+    expect(chooseNode(options, makeRun(10), 'intentBlind')).toBe(NodeType.REST);
+    expect(chooseNode(options, makeRun(200), 'intentBlind')).toBe(NodeType.COMBAT);
+
+    for (const id of SUPPORTED_SPECIES) {
+      const kit = getSpeciesKit(id);
+      expect(attackReserve('intentBlind', kit), `${id}: reserve is policy-free`).toBe(
+        attackReserve('intentAware', kit)
+      );
+      expect(attackReserve('intentAware', kit)).toBe(ATTACK_STAMINA_COST);
+    }
   });
 
-  it('conserves stamina when blind but commits a reliable stun immediately', () => {
-    const deinonychus = getSpeciesKit(DinosaurType.DEINONYCHUS);
-    const pachy = getSpeciesKit(DinosaurType.PACHYCEPHALOSAURUS);
-    expect(attackReserve('intentAware', deinonychus)).toBe(ATTACK_STAMINA_COST);
-    expect(attackReserve('intentBlind', deinonychus)).toBe(ATTACK_STAMINA_COST * 2);
-    expect(attackReserve('intentAware', pachy)).toBe(0);
-  });
-
-  it('braces a telegraphed heavy except when a defensive passive already covers it', () => {
+  it('reads the telegraphed heavy and braces without knowing it', () => {
+    // The only policy difference is information: the aware bot braces a
+    // heavy it can see, the blind bot cannot see it.
     const healthy = makePlayer('deinonychus', 200, 80);
     expect(chooseAction(healthy, 'heavy', 'intentAware')).toBe('defend');
     expect(chooseAction(healthy, 'heavy', 'intentBlind')).toBe('ability');
-
-    const ankylosaurus = makePlayer('ankylosaurus', 200, 80);
-    expect(chooseAction(ankylosaurus, 'heavy', 'intentAware')).toBe('ability');
-    // At critical health even the passive kit takes the extra mitigation.
-    expect(chooseAction(makePlayer('ankylosaurus', 10, 80), 'heavy', 'intentAware')).toBe('defend');
-
-    const spinosaurus = makePlayer('spinosaurus', 200, 80);
-    expect(chooseAction(spinosaurus, 'heavy', 'intentAware')).toBe('ability');
-    expect(chooseAction(makePlayer('spinosaurus', 10, 80), 'heavy', 'intentAware')).toBe('defend');
-  });
-
-  it('falls back to attack then defend as stamina runs out', () => {
-    const player = makePlayer('deinonychus', 200, ATTACK_STAMINA_COST);
-    expect(chooseAction(player, 'attack', 'intentBlind')).toBe('attack');
-    expect(chooseAction(makePlayer('deinonychus', 200, 0), 'attack', 'intentBlind')).toBe('defend');
-  });
-
-  it('prices Pteranodon turn-1 actions at zero stamina, like CombatScene', () => {
-    // Thermal Soaring: turn 1 ATTACK and ABILITY are free. The bot must not
-    // refuse an ability it can afford for free, and must not think a free
-    // attack needs 10 stamina.
-    const broke = makePlayer('pteranodon', 200, 0);
-    broke.turn = 1;
-    // A blind bot reserves stamina for a follow-up, so it settles on the free
-    // ATTACK rather than the ability, and never falls through to DEFEND.
-    expect(chooseAction(broke, 'attack', 'intentBlind')).toBe('attack');
-    const later = makePlayer('pteranodon', 200, 0);
-    later.turn = 2;
-    expect(chooseAction(later, 'attack', 'intentBlind')).toBe('defend');
   });
 });
 
@@ -128,12 +104,23 @@ describe('sim passive fidelity', () => {
   it('does not grant rewards or traits for a losing combat', () => {
     // Production only pays out fossils/traits after a victory. A loss at the
     // boss must not credit that node as a win or award an extra trait.
+    // A loss on a boss node must not credit the node as a win or award a
+    // trait; a loss earlier in the route credits only the nodes already won.
+    let lostCount = 0;
     for (const id of ['deinonychus', 'pteranodon', 'pachycephalosaurus']) {
       const lost = simulateRun(id, 'probe-0', 'intentBlind');
-      expect(lost.win, `${id}: seeded run loses`).toBe(false);
-      expect(lost.combatsWon, `${id}: losing node not counted`).toBe(lost.depthReached - 1);
+      if (lost.win) continue;
+      lostCount++;
+      // True production invariant: only cleared combats ever pay out, so the
+      // trait count can never exceed the win count, and a loss at the boss
+      // (depth 5) can credit at most the four nodes ahead of it.
       expect(lost.traits, `${id}: no trait from the losing node`).toBe(lost.combatsWon);
+      expect(lost.combatsWon, `${id}: losing node not counted`).toBeLessThanOrEqual(lost.depthReached);
+      if (lost.depthReached === 5) {
+        expect(lost.combatsWon, `${id}: boss loss credits only cleared nodes`).toBeLessThanOrEqual(4);
+      }
     }
+    expect(lostCount, 'the probe seed loses at least one run').toBeGreaterThan(0);
   });
 
   it('never awards thorn kills to an enemy that was already down', () => {

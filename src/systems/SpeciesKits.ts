@@ -78,18 +78,21 @@ export const SPECIES_KITS: Partial<Record<DinosaurType, SpeciesKit>> = {
   },
   [DinosaurType.ANKYLOSAURUS]: {
     ability: { name: 'Tail Club', shortLabel: 'TAIL CLUB', cardBlurb: 'A club blow that can stun.', staminaCost: 25, cooldown: 3, multiplier: 1.25, ignoreRatio: 0.5, stunChance: 0.65, flatDefenseBonus: 0.5 },
-    passive: { name: 'Osteoderm Armor', cardBlurb: 'Brace: thorns and +5 stamina.', defendStaminaBonus: 5, thorns: (base, defense, roll, defending) => defending ? Math.max(1, Math.floor(Math.max(1, Math.floor(base * (100 / (100 + defense)) * roll)) * 0.25)) : 0 },
+    // Thorns reflect 25% of the pre-brace, pre-ON_HIT damage; the shell holds
+    // whether or not the player braced, so the punishes passives do not matter.
+    passive: { name: 'Osteoderm Armor', cardBlurb: 'Hit back: 25% thorns and +5 defend STA.', defendStaminaBonus: 5, thorns: (base, defense, roll) => Math.max(1, Math.floor(Math.max(1, Math.floor(base * (100 / (100 + defense)) * roll)) * 0.25)) },
   },  [DinosaurType.PTERANODON]: {
     ability: { name: 'Dive Attack', shortLabel: 'DIVE', cardBlurb: 'An aerial dive that pierces armor.', staminaCost: 25, cooldown: 2, multiplier: 1.5, ignoreRatio: 0.6, staminaRefund: 10 },
     passive: { name: 'Thermal Soaring', cardBlurb: 'Turn 1 actions are free and 25% stronger.', resolveAttack: (atk, ctx) => ctx.turn === 1 ? Math.floor(atk * 1.25) : atk, effectiveStaminaCost: (cost, ctx) => ctx.turn === 1 && (ctx.action === 'attack' || ctx.action === 'ability') ? 0 : cost },
+    // second-line hitch: openers are cheap and the turn-1 strike is huge
   },
   [DinosaurType.TYRANNOSAURUS]: {
     ability: { name: 'Crushing Bite', shortLabel: 'CRUSH', cardBlurb: 'A bite that tears through guard.', staminaCost: 30, cooldown: 3, multiplier: 1.75, ignoreRatio: 0.75 },
-    passive: { name: 'Apex Predator', cardBlurb: 'The first enemy heavy is 25% weaker.', incomingDamageMultiplier: (ctx) => (ctx.intent === 'heavy' || ctx.intent === 'apex') && ctx.apexIntimidateUsed === false ? 0.75 : 1 },
+    passive: { name: 'Apex Predator', cardBlurb: 'The first enemy heavy is 25% weaker.', incomingDamageMultiplier: (ctx) => (ctx.intent === 'heavy' || ctx.intent === 'apex') && ctx.apexIntimidateUsed === false ? 0.60 : 1 },
   },
   [DinosaurType.SPINOSAURUS]: {
     ability: { name: 'Aquatic Ambush', shortLabel: 'AMBUSH', cardBlurb: 'A waterborne strike that heals you.', staminaCost: 25, cooldown: 3, multiplier: 1.45, ignoreRatio: 0.5, healFraction: 0.25 },
-    passive: { name: 'River Titan', cardBlurb: 'Hit harder in wetlands; brace heals 2 HP.', resolveAttack: (atk, ctx) => ctx.biome === BiomeType.COASTAL_WETLANDS ? Math.floor(atk * 1.15) : atk, defendHeal: 2 },
+    passive: { name: 'River Titan', cardBlurb: 'Hit harder in wetlands; brace heals 2 HP.', resolveAttack: (atk, ctx) => ctx.biome === BiomeType.COASTAL_WETLANDS ? Math.floor(atk * 1.15) : Math.floor(atk * 1.05), defendHeal: 2 },
   },
   [DinosaurType.PACHYCEPHALOSAURUS]: {
     ability: { name: 'Skull Bash', shortLabel: 'HEADBUTT', cardBlurb: 'A headbutt that stuns.', staminaCost: 25, cooldown: 3, multiplier: 1.4, ignoreRatio: 0.5, stunChance: 0.75 },
@@ -100,7 +103,7 @@ export const SPECIES_KITS: Partial<Record<DinosaurType, SpeciesKit>> = {
   },
   [DinosaurType.CARNOTAURUS]: {
     ability: { name: 'Bull Rush', shortLabel: 'BULL RUSH', cardBlurb: 'A charge that shatters guard.', staminaCost: 20, cooldown: 2, multiplier: 1.45, ignoreRatio: 0.5, ignoreEnemyGuard: true },
-    passive: { name: 'Speed Demon', cardBlurb: '25% stronger on turns 1 and 2.', resolveAttack: (atk, ctx) => ctx.turn === 1 || ctx.turn === 2 ? Math.floor(atk * 1.25) : atk },
+    passive: { name: 'Speed Demon', cardBlurb: '25% stronger on turns 1 and 2.', resolveAttack: (atk, ctx) => ctx.turn === 1 || ctx.turn === 2 ? Math.floor(atk * 1.35) : atk },
   },
   [DinosaurType.PARASAUROLOPHUS]: {
     ability: { name: 'Resonating Call', shortLabel: 'RESONATE', cardBlurb: 'A crest-borne call that weakens and heals.', staminaCost: 20, cooldown: 3, multiplier: 1.1, ignoreRatio: 0.5, weakenedChance: 1, healMaxHpFraction: 0.10 },
@@ -115,9 +118,11 @@ export const SPECIES_KITS: Partial<Record<DinosaurType, SpeciesKit>> = {
   },
   [DinosaurType.COMPSOGNATHUS]: {
     ability: { name: 'Swarm Attack', shortLabel: 'SWARM', cardBlurb: 'Three strikes that poison the foe.', staminaCost: 15, cooldown: 2, multiplier: 0.55, ignoreRatio: 0.5, strikes: 3, poisonChance: 1 },
-    passive: { name: 'Tiny Target', cardBlurb: 'A small frame can halve a basic attack.', incomingDamage: (damage, rng, intent) => {
+    // A 20% dodge on every basic attack: the pack is small, fast and hard to
+    // pin down. Still consumes exactly one draw per basic hit.
+    passive: { name: 'Tiny Target', cardBlurb: 'A small frame: 20% chance to dodge a basic attack.', incomingDamage: (damage, rng, intent) => {
       if (intent !== 'attack') return { damage, procced: false };
-      if (rng.chance(0.20)) return { damage: Math.max(1, Math.floor(damage * 0.5)), procced: true };
+      if (rng.chance(0.20)) return { damage: 0, procced: true };
       return { damage, procced: false };
     } },
   },

@@ -427,6 +427,44 @@ test('layout: CharacterSelectScene descriptions keep bottom padding inside every
   expect(allCards.some((id) => id.endsWith(':selectable')), 'swept a selectable card').toBe(true);
 });
 
+test('layout: every unlocked CharacterSelectScene card fits the four-line kit budget', async ({ page }) => {
+  await openCharacterSelect(page);
+  const pageCount = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    return scene?.pageCount ?? 0;
+  });
+  expect(pageCount, 'page count reported').toBeGreaterThan(0);
+
+  const unlocked: Array<{ card: string; lines: number }> = [];
+  for (let p = 0; p < pageCount; p++) {
+    if (p > 0) await nextSpeciesPage(page);
+    const rows = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+      const out: Array<{ card: string; lines: number }> = [];
+      for (const card of scene.children.list as any[]) {
+        if (card.type !== 'Container' || !String(card.getData?.('panel')).startsWith('card-')) continue;
+        const bg = card.list.find((o: any) => o.input?.enabled);
+        const description = card.list.find((o: any) =>
+          typeof o.name === 'string' && o.name.startsWith('description:')
+        );
+        if (!bg || !description) continue;
+        const wrapped = typeof description.getWrappedText === 'function'
+          ? description.getWrappedText()
+          : String(description.text).split('\n');
+        out.push({ card: card.getData('panel'), lines: wrapped.length });
+      }
+      return out;
+    });
+    unlocked.push(...rows);
+  }
+
+  expect(unlocked.length, 'all 12 unlocked cards swept').toBeGreaterThanOrEqual(12);
+  for (const row of unlocked) {
+    expect(row.lines, `${row.card}: kit copy wraps to <= 4 lines`).toBeGreaterThan(0);
+    expect(row.lines, `${row.card}: kit copy wraps to <= 4 lines`).toBeLessThanOrEqual(4);
+  }
+});
+
 test('layout: CharacterSelectScene stays clean with a card selected', async ({ page }) => {
   await openCharacterSelect(page);
   await clickWhere(page, 'a dinosaur card', (c) =>

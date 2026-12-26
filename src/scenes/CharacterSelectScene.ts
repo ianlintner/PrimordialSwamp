@@ -14,6 +14,8 @@ import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import { biomeName, SHIPPED_BIOMES } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
 import { getSpeciesKit } from '../systems/SpeciesKits';
+import { kitCardCopy } from '../utils/KitCardCopy';
+import { CARD_MAX_LINES, cardCopyFits } from '../utils/KitCardFit';
 
 /** Inner padding between a dinosaur card's edge and its content. */
 const CARD_PADDING = 16;
@@ -573,9 +575,26 @@ export class CharacterSelectScene extends Phaser.Scene {
 
     const requirement = requirementText(dinoData);
     const kit = getSpeciesKit(dinoData.id);
-    const kitCopy = `${kit.ability.name} (${kit.ability.staminaCost} STA): ${kit.ability.cardBlurb}
-` +
-      `Passive — ${kit.passive?.name ?? 'None'}: ${kit.passive?.cardBlurb ?? 'No passive.'}`;
+    // Wallet card: ability name + cost, flavor, passive. Measured against the
+    // real Phaser wrap box and trimmed to the four-line budget (full detail
+    // lives in the combat hover card).
+    const kitCopyFor = (lines: number): string => {
+      const passive = kit.passive
+        ? `Passive — ${kit.passive.name}: ${kit.passive.cardBlurb}`
+        : 'Passive — none.';
+      const abilityLine = `${kit.ability.name} (${kit.ability.staminaCost} STA): ${kit.ability.cardBlurb}`;
+      if (lines >= CARD_MAX_LINES) return kitCardCopy(kit);
+      if (lines === CARD_MAX_LINES - 1) return `${abilityLine}\n${passive}`;
+      return `${kit.ability.name} (${kit.ability.staminaCost} STA)\n${passive}`;
+    };
+    let kitCopy = kitCopyFor(2);
+    for (let lines = CARD_MAX_LINES; lines >= 2; lines--) {
+      const candidate = kitCopyFor(lines);
+      if (cardCopyFits(candidate, '12px', innerWidth, CARD_MAX_LINES)) {
+        kitCopy = candidate;
+        break;
+      }
+    }
     const description = this.add.text(0, selectable ? 98 : 32,
       selectable ? kitCopy : requirement, {
         fontSize: selectable ? '12px' : '14px',

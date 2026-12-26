@@ -417,35 +417,54 @@ test('portrait deck signature ability can be tapped and enters cooldown [phone]'
   }
 
   const beforeCombat = await combatSnapshot(page);
+  const kitStats = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return { cooldown: scene.kit.ability.cooldown };
+  });
+  expect(kitStats.cooldown, 'signature ability has a real cooldown').toBeGreaterThanOrEqual(2);
   await tapPanelAction(page, 'ability');
   // The signature ability can end the fight outright; either outcome proves
-  // the tap fired through the real portrait deck.
-  await expect
-    .poll(async () => {
-      const snapshot = await combatSnapshot(page);
+  // the tap fired through the real portrait deck. The panel re-renders on the
+  // turn transition, so wait for the enemy turn to end (the canvas buttons are
+  // refreshed) before reading the cooldown, instead of racing the refresh.
+  type AfterState = { turn: number; canAct: boolean; panelLabel: string; canvasLabel: string; cooldown: number };
+  const afterState = (await expect
+    .poll(async (): Promise<null | 'victory' | AfterState> => {
       const scenes = (await gameSnapshot(page)).scenes;
-      if (scenes.includes('RewardsScene')) return 'victory';
-      return snapshot.turn > beforeCombat.turn ? 'next-turn' : 'pending';
-    }, { timeout: 8_000 })
-    .not.toBe('pending');
-
-  const after = await panelMetrics(page);
+      if (scenes.includes('RewardsScene') || !scenes.includes('CombatScene')) return 'victory';
+      return page.evaluate(() => {
+        const scene = (window as any).__psGame.scene.getScene('CombatScene');
+        const panel = document.querySelector('[data-testid="ps-portrait-panel"] [data-action="ability"]');
+        const btn = scene.children.getByName('btn_ability');
+        return {
+          turn: scene.turn,
+          canAct: scene.playerCanAct === true || scene.playerCanAct === 1,
+          panelLabel: panel?.textContent ?? '',
+          canvasLabel: btn?.getData('label')?.text ?? '',
+          cooldown: scene.player.abilityCooldown
+        };
+      }).then((state) => (state.turn > 1 && state.canAct ? state : null));
+    }, { timeout: 10_000 })
+    .not.toBe(null)) as 'victory' | AfterState;
+  if (afterState === 'victory') {
+    await capture(page, 'ps-bar-combat-ability-used-390x844.png', dir);
+    return;
+  }
   const spent = await combatSnapshot(page);
   expect(spent.playerStamina, 'ability spends stamina').toBeLessThan(beforeCombat.playerStamina);
-  const scenesAfter = (await gameSnapshot(page)).scenes;
-  if (scenesAfter.includes('CombatScene')) {
-    // Still in combat: the deck shows the cooldown and the canvas label agrees.
-    const abilityAfter = after.actions.find((a) => a.id === 'ability');
-    expect(abilityAfter?.label ?? '').toMatch(/CD:\s*[12]/);
-    const canvasLabel = await page.evaluate(() => {
-      const scene = (window as any).__psGame.scene.getScene('CombatScene');
-      const btn = scene.children.getByName('btn_ability');
-      return { label: btn.getData('label').text, cooldown: scene.player.abilityCooldown };
-    });
-    expect(canvasLabel.cooldown).toBeGreaterThan(0);
-    expect(canvasLabel.label).toContain(`(${canvasLabel.cooldown})`);
-    expect(after.fontSize, 'decision text stays >= 16 CSS px').toBeGreaterThanOrEqual(16);
-  }
+  const state = afterState;
+  // The enemy turn has ended and the player can act again: the cooldown has
+  // ticked exactly once from the kit value, so both the deck and the canvas
+  // must show that exact number.
+  const expectedCooldown = kitStats.cooldown - 1;
+  expect(state.cooldown, 'cooldown ticked once after the enemy turn').toBe(expectedCooldown);
+  expect(state.cooldown).toBeGreaterThan(0);
+  expect(state.panelLabel, 'deck cooldown label is exact').toBe(`CD: ${expectedCooldown}`);
+  expect(state.panelLabel).not.toMatch(/CD:\s*Open/);
+  expect(state.canvasLabel, 'canvas label shows the same cooldown').toBe(
+    `${kit.shortLabel} (${expectedCooldown})`
+  );
+  expect((await panelMetrics(page)).fontSize, 'decision text stays >= 16 CSS px').toBeGreaterThanOrEqual(16);
   await capture(page, 'ps-bar-combat-ability-used-390x844.png', dir);
 });
 

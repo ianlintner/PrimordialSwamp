@@ -96,7 +96,7 @@ describe('pure passive resolvers', () => {
     const kit = getSpeciesKit(DinosaurType.ANKYLOSAURUS);
     expect(kit.passive!.defendStaminaBonus).toBe(5);
     expect(kit.passive!.thorns(40, 10, 1.0, true, 'attack')).toBe(9);
-    expect(kit.passive!.thorns(40, 10, 1.0, false, 'attack')).toBe(0);
+    expect(kit.passive!.thorns(40, 10, 1.0, false, 'attack')).toBe(9);
     expect(kit.passive!.thorns(40, 10, 1.0, true, 'heavy')).toBe(9);
   });
 
@@ -112,7 +112,7 @@ describe('pure passive resolvers', () => {
 
   it('Apex Predator reduces only the first heavy/apex of a combat', () => {
     const kit = getSpeciesKit(DinosaurType.TYRANNOSAURUS);
-    expect(kit.passive!.incomingDamageMultiplier({ intent: 'heavy', apexIntimidateUsed: false })).toBe(0.75);
+    expect(kit.passive!.incomingDamageMultiplier({ intent: 'heavy', apexIntimidateUsed: false })).toBe(0.6);
     expect(kit.passive!.incomingDamageMultiplier({ intent: 'heavy', apexIntimidateUsed: true })).toBe(1);
     expect(kit.passive!.incomingDamageMultiplier({ intent: 'attack', apexIntimidateUsed: false })).toBe(1);
   });
@@ -120,7 +120,7 @@ describe('pure passive resolvers', () => {
   it('River Titan boosts Coastal attack and heals 2 HP on defend', () => {
     const kit = getSpeciesKit(DinosaurType.SPINOSAURUS);
     expect(kit.passive!.resolveAttack(20, { biome: BiomeType.COASTAL_WETLANDS })).toBe(23);
-    expect(kit.passive!.resolveAttack(20, { biome: BiomeType.FERN_PRAIRIES })).toBe(20);
+    expect(kit.passive!.resolveAttack(20, { biome: BiomeType.FERN_PRAIRIES })).toBe(21);
     expect(kit.passive!.defendHeal).toBe(2);
   });
 
@@ -139,8 +139,8 @@ describe('pure passive resolvers', () => {
 
   it('Speed Demon boosts turns 1 and 2 only', () => {
     const kit = getSpeciesKit(DinosaurType.CARNOTAURUS);
-    expect(kit.passive!.resolveAttack(20, { turn: 1 })).toBe(25);
-    expect(kit.passive!.resolveAttack(20, { turn: 2 })).toBe(25);
+    expect(kit.passive!.resolveAttack(20, { turn: 1 })).toBe(27);
+    expect(kit.passive!.resolveAttack(20, { turn: 2 })).toBe(27);
     expect(kit.passive!.resolveAttack(20, { turn: 3 })).toBe(20);
   });
 
@@ -168,7 +168,7 @@ describe('pure passive resolvers', () => {
     let draws = 0;
     const procRng = { chance: (p: number) => { draws++; return p === 0.20; } };
     const result = kit.passive!.incomingDamage(40, procRng, 'attack');
-    expect(result.damage).toBe(20);
+    expect(result.damage).toBe(0);
     expect(result.procced).toBe(true);
     expect(draws).toBe(1);
     expect(kit.passive!.incomingDamage(40, procRng, 'heavy').procced).toBe(false);

@@ -137,9 +137,15 @@ function nodeOptions(runSeed: string, column: number): NodeType[] {
   return rng.shuffle([NodeType.COMBAT, NodeType.ELITE, NodeType.REST]);
 }
 
-export function chooseNode(options: NodeType[], run: SimRun, policy: Policy): NodeType {
+/**
+ * Map routing. Intent reading is a combat decision, so routing must be
+ * identical for both policies: a paired run then isolates the value of seeing
+ * the enemy's telegraphed move and nothing else. Low health takes the rest
+ * node, everyone else presses on to a fight.
+ */
+export function chooseNode(options: NodeType[], run: SimRun, _policy: Policy = 'intentAware'): NodeType {
   const max = getRunMaxStats(run as unknown as CurrentRunState);
-  if (policy === 'intentAware' && options.includes(NodeType.REST) && run.health < max.maxHp * LOW_HP_FRACTION) {
+  if (options.includes(NodeType.REST) && run.health < max.maxHp * LOW_HP_FRACTION) {
     return NodeType.REST;
   }
   return options.find((option) => option !== NodeType.REST) ?? NodeType.COMBAT;
@@ -150,9 +156,13 @@ export function applyKitThorns(foeHp: number, thorns: number): number {
   return Math.max(0, foeHp - thorns);
 }
 
-export function attackReserve(policy: Policy, kit: ReturnType<typeof getSpeciesKit>): number {
-  if (policy === 'intentAware' && (kit.ability.stunChance ?? 0) >= 0.75) return 0;
-  return ATTACK_STAMINA_COST * (policy === 'intentAware' ? 1 : 2);
+/**
+ * Stamina kept back for a follow-up strike. It must not depend on the policy:
+ * if the aware bot reserved less stamina the comparison would measure the
+ * reserve rather than the value of reading the enemy intent.
+ */
+export function attackReserve(_policy: Policy, _kit: ReturnType<typeof getSpeciesKit>): number {
+  return ATTACK_STAMINA_COST;
 }
 
 export function chooseAction(
