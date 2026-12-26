@@ -9,10 +9,12 @@ import {
   DINOSAURS,
   PLAYABLE_DINOSAURS,
   attackReserve,
+  applyKitThorns,
   chooseAction,
   chooseNode,
   evaluateDinosaur,
   formatBalanceTable,
+  simulateRun,
   type DinoBalance,
   type SimCombatant,
   type SimRun,
@@ -109,6 +111,25 @@ describe('sim bot policy', () => {
 });
 
 describe('sim passive fidelity', () => {
+  it('does not grant rewards or traits for a losing combat', () => {
+    // Production only pays out fossils/traits after a victory. A loss at the
+    // boss must not credit that node as a win or award an extra trait.
+    for (const id of ['deinonychus', 'pteranodon', 'pachycephalosaurus']) {
+      const lost = simulateRun(id, 'probe-0', 'intentBlind');
+      expect(lost.win, `${id}: seeded run loses`).toBe(false);
+      expect(lost.combatsWon, `${id}: losing node not counted`).toBe(lost.depthReached - 1);
+      expect(lost.traits, `${id}: no trait from the losing node`).toBe(lost.combatsWon);
+    }
+  });
+
+  it('never awards thorn kills to an enemy that was already down', () => {
+    // CombatScene.ts:1523 gates reflected kit damage on `this.enemy.hp > 0`.
+    expect(applyKitThorns(0, 25)).toBe(0);
+    expect(applyKitThorns(10, 25)).toBe(0);
+    expect(applyKitThorns(30, 25)).toBe(5);
+    expect(applyKitThorns(30, 0)).toBe(30);
+  });
+
   it('applies defensive passives in Fern Prairies instead of zeroing them', () => {
     const kit = getSpeciesKit(DinosaurType.ANKYLOSAURUS);
     expect(kit.passive?.defendStaminaBonus).toBe(5);

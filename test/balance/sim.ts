@@ -151,6 +151,15 @@ export function chooseNode(options: NodeType[], run: SimRun, policy: Policy): No
 }
 
 /**
+ * Production parity: CombatScene only applies kit thorns while the enemy is
+ * still alive, and resolves them before subtracting the player's damage.
+ */
+export function applyKitThorns(foeHp: number, thorns: number): number {
+  if (thorns <= 0 || foeHp <= 0) return foeHp;
+  return Math.max(0, foeHp - thorns);
+}
+
+/**
  * Sim bot policy: keep a follow-up attack affordable before committing to a
  * signature ability, and conserve more stamina when the enemy's intent is
  * unknown. A reliable stun is worth spending everything on: it buys a free
@@ -387,10 +396,12 @@ function simulateCombat(
           if (tiny?.procced) preMitigation = tiny.damage;
           const raw = player.defending ? defendedDamage(preMitigation) : preMitigation;
           const onHit = resolveOnHit(player.traits, raw);
+          const kitThorns = kit.passive?.thorns?.(base, defense, roll, player.defending, intent) ?? 0;
+          // Mirror CombatScene: thorns resolve before the player takes damage,
+          // and only while the enemy is still standing.
+          if (kitThorns > 0 && foe.hp > 0) foe.hp = applyKitThorns(foe.hp, kitThorns);
           player.hp = Math.max(0, player.hp - onHit.damageTaken);
           if (onHit.reflected > 0) foe.hp = Math.max(0, foe.hp - onHit.reflected);
-          const kitThorns = kit.passive?.thorns?.(base, defense, roll, player.defending, intent) ?? 0;
-          if (kitThorns > 0) foe.hp = Math.max(0, foe.hp - kitThorns);
         }
       }
     }
@@ -412,14 +423,16 @@ function simulateCombat(
 
   run.health = player.hp;
   run.stamina = player.stamina;
-  run.fossilsCollected += scaled.fossilReward;
-  run.combatsWon++;
+  const won = foe.hp <= 0 && player.hp > 0;
+  if (won) {
+    run.fossilsCollected += scaled.fossilReward;
+    run.combatsWon++;
+    // Trait pick after a win: policy takes the first seeded offered trait.
+    const offer = rollTraitOffer(run, nodeId);
+    if (offer.length > 0) run.traits.push(offer[0]);
+  }
 
-  // Trait pick after a win: policy takes the first seeded offered trait.
-  const offer = rollTraitOffer(run, nodeId);
-  if (offer.length > 0) run.traits.push(offer[0]);
-
-  return foe.hp <= 0 && player.hp > 0;
+  return won;
 }
 
 /** Play one deterministic full run from depth 1 to the boss. */
