@@ -96,8 +96,8 @@ export class HowToScene extends Phaser.Scene {
     section(355, 'COMBAT');
     line(370, 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises');
     line(395, 'defense 50% against the next hit. Your species ABILITY costs');
-    line(420, '15–30 stamina and has a 2–3 turn cooldown. FLEE is not');
-    line(445, 'allowed against a boss. HP 0 ends the run.');
+    line(420, '15–30 stamina and has a 2–3 turn cooldown.');
+    line(445, 'FLEE is not allowed against a boss. HP 0 ends the run.');
     line(470, 'Keys 1-4 (or A/D/S/F) do the same actions as the buttons.', '#8fae8f');
     line(490, "Watch the enemy's INTENT: DEFEND blocks HEAVY hits.", '#ffb453');
 
