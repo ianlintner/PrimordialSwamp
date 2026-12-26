@@ -269,10 +269,10 @@ export const COMBAT_TOOLTIPS = {
     shortcut: 'Press 2 or D'
   },
   ability: {
-    title: 'Special Ability',
-    description: 'Use your species\' unique ability for increased damage and special effects. Has a cooldown after use.',
-    cost: '30 Stamina',
-    warning: '3 turn cooldown',
+    title: 'Species Ability',
+    description: 'Use your species signature ability for increased damage and special effects.',
+    cost: '15-30 Stamina',
+    warning: '2-3 turn cooldown',
     shortcut: 'Press 3 or S'
   },
   flee: {

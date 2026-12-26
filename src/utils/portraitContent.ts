@@ -36,7 +36,7 @@ export function howToPortraitContent(): PortraitContentSection[] {
     },
     {
       heading: 'COMBAT',
-      text: 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises defense 50% against the next hit. ABILITY costs 30 stamina. FLEE is not allowed against a boss. HP 0 ends the run. Keys 1-4 (or A/D/S/F) do the same actions as the buttons. Watch the enemy\'s INTENT: DEFEND blocks HEAVY hits.'
+      text: 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises defense 50% against the next hit. Your species ABILITY costs 15–30 stamina and has a 2–3 turn cooldown. FLEE is not allowed against a boss. HP 0 ends the run. Keys 1-4 (or A/D/S/F) do the same actions as the buttons. Watch the enemy\'s INTENT: DEFEND blocks HEAVY hits.'
     },
     { heading: 'LOSING', text: 'If your HP reaches 0, the expedition ends. Try a new run!' }
   ];

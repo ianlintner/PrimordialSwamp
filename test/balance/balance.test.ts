@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { SHIPPED_BIOMES } from '../../src/systems/Biomes';
 import { SUPPORTED_SPECIES } from '../../src/systems/Species';
-import { BiomeType } from '../../src/types/Encounter.types';
+import { getSpeciesKit } from '../../src/systems/SpeciesKits';
+import { BiomeType, NodeType } from '../../src/types/Encounter.types';
+import { DinosaurType } from '../../src/types/Dinosaur.types';
+import { ATTACK_STAMINA_COST } from '../../src/systems/CombatRules';
 import {
   DINOSAURS,
   PLAYABLE_DINOSAURS,
+  attackReserve,
+  applyKitThorns,
+  chooseAction,
+  chooseNode,
   evaluateDinosaur,
   formatBalanceTable,
+  simulateRun,
   type DinoBalance,
+  type SimCombatant,
+  type SimRun,
 } from './sim';
 
 const RUNS = 400;
@@ -24,6 +34,169 @@ function assertBands(result: DinoBalance, label: string): void {
     `${label}: aware minus blind wins`
   ).toBeGreaterThanOrEqual(MIN_INTENT_ADVANTAGE_WINS);
 }
+
+function makeRun(health: number): SimRun {
+  return {
+    seed: 'ps-policy-probe',
+    dinosaur: DinosaurType.DEINONYCHUS,
+    biome: BiomeType.COASTAL_WETLANDS,
+    traits: [],
+    nodesVisited: [],
+    health,
+    stamina: 80,
+    maxHpBonus: 0,
+    maxStaminaBonus: 0,
+    fossilsCollected: 0,
+    fossilsSpent: 0,
+    depth: 1,
+    combatsWon: 0,
+  };
+}
+
+function makePlayer(speciesId: string, hp: number, stamina: number): SimCombatant {
+  return {
+    hp,
+    maxHp: 200,
+    attack: 12,
+    defense: 5,
+    stamina,
+    maxStamina: 100,
+    statuses: [],
+    traits: [],
+    cooldown: 0,
+    defending: false,
+    speciesId,
+    turn: 1,
+    biome: BiomeType.COASTAL_WETLANDS,
+  };
+}
+
+describe('sim bot policy', () => {
+  it('routes identically for both policies: only intent reading differs', () => {
+    // Routing and stamina reservation must not encode any advantage the blind
+    // bot cannot see. Otherwise a green delta would measure the reserve.
+    const options = [NodeType.COMBAT, NodeType.ELITE, NodeType.REST];
+    for (const run of [makeRun(10), makeRun(200), makeRun(0)]) {
+      expect(chooseNode(options, run, 'intentBlind')).toBe(chooseNode(options, run, 'intentAware'));
+    }
+    expect(chooseNode(options, makeRun(10), 'intentBlind')).toBe(NodeType.REST);
+    expect(chooseNode(options, makeRun(200), 'intentBlind')).toBe(NodeType.COMBAT);
+
+    for (const id of SUPPORTED_SPECIES) {
+      const kit = getSpeciesKit(id);
+      expect(attackReserve('intentBlind', kit), `${id}: reserve is policy-free`).toBe(
+        attackReserve('intentAware', kit)
+      );
+      expect(attackReserve('intentAware', kit)).toBe(ATTACK_STAMINA_COST);
+    }
+  });
+
+  it('braces a telegraphed heavy only when the bot can read intent', () => {
+    // The only policy difference is information: the aware bot braces a
+    // heavy it can see, the blind bot cannot see it.
+    const healthy = makePlayer('deinonychus', 200, 80);
+    expect(chooseAction(healthy, 'heavy', 'intentAware')).toBe('defend');
+    expect(chooseAction(healthy, 'heavy', 'intentBlind')).toBe('ability');
+  });
+
+  it('braces a visible heavy with every species at any health', () => {
+    for (const id of SUPPORTED_SPECIES) {
+      for (const hp of [200, 10]) {
+        expect(chooseAction(makePlayer(id, hp, 80), 'heavy', 'intentAware'), `${id} ${hp}`).toBe('defend');
+      }
+    }
+  });
+
+  it('falls back to attack then defend as stamina runs out', () => {
+    expect(chooseAction(makePlayer('deinonychus', 200, ATTACK_STAMINA_COST), 'attack', 'intentBlind')).toBe('attack');
+    expect(chooseAction(makePlayer('deinonychus', 200, 0), 'attack', 'intentBlind')).toBe('defend');
+  });
+
+  it('prices Pteranodon turn-1 actions at zero stamina, like CombatScene', () => {
+    const broke = makePlayer('pteranodon', 200, 0);
+    broke.turn = 1;
+    // The follow-up reserve rules out the free ability, never the free attack.
+    expect(chooseAction(broke, 'attack', 'intentBlind')).toBe('attack');
+    broke.turn = 2;
+    expect(chooseAction(broke, 'attack', 'intentBlind')).toBe('defend');
+  });
+});
+
+describe('sim passive fidelity', () => {
+  it('does not grant rewards or traits for a losing combat', () => {
+    // Production only pays out fossils/traits after a victory. A loss at the
+    // boss must not credit that node as a win or award an extra trait.
+    // A loss on a boss node must not credit the node as a win or award a
+    // trait; a loss earlier in the route credits only the nodes already won.
+    let lostCount = 0;
+    for (const id of ['deinonychus', 'pteranodon', 'pachycephalosaurus']) {
+      const lost = simulateRun(id, 'probe-0', 'intentBlind');
+      if (lost.win) continue;
+      lostCount++;
+      // True production invariant: only cleared combats ever pay out, so the
+      // trait count can never exceed the win count, and a loss at the boss
+      // (depth 5) can credit at most the four nodes ahead of it.
+      expect(lost.traits, `${id}: no trait from the losing node`).toBe(lost.combatsWon);
+      expect(lost.combatsWon, `${id}: losing node not counted`).toBeLessThanOrEqual(lost.depthReached);
+      if (lost.depthReached === 5) {
+        expect(lost.combatsWon, `${id}: boss loss credits only cleared nodes`).toBeLessThanOrEqual(4);
+      }
+    }
+    expect(lostCount, 'the probe seed loses at least one run').toBeGreaterThan(0);
+  });
+
+  it('never awards thorn kills to an enemy that was already down', () => {
+    // CombatScene.ts:1523 gates reflected kit damage on `this.enemy.hp > 0`.
+    expect(applyKitThorns(0, 25)).toBe(0);
+    expect(applyKitThorns(10, 25)).toBe(0);
+    expect(applyKitThorns(30, 25)).toBe(5);
+    expect(applyKitThorns(30, 0)).toBe(30);
+  });
+
+  it('applies defensive passives in Fern Prairies instead of zeroing them', () => {
+    const kit = getSpeciesKit(DinosaurType.ANKYLOSAURUS);
+    expect(kit.passive?.thorns).toBeDefined();
+    // Osteoderm Armor returns thorns in either biome: the kit has no biome
+    // switch, so the sim must not suppress it by biome either.
+    for (const biome of SHIPPED_BIOMES) {
+      expect(getSpeciesKit(DinosaurType.ANKYLOSAURUS).passive?.thorns?.(20, 5, 1, true, 'attack'),
+        `ankylosaurus thorns in ${biome}`).toBeGreaterThan(0);
+    }
+
+    const coastal = evaluateDinosaur(
+      DINOSAURS.find((dino) => dino.id === DinosaurType.ANKYLOSAURUS)!,
+      RUNS,
+      'ps-fun-balance',
+      BiomeType.COASTAL_WETLANDS
+    );
+    const fern = evaluateDinosaur(
+      DINOSAURS.find((dino) => dino.id === DinosaurType.ANKYLOSAURUS)!,
+      RUNS,
+      'ps-fun-balance',
+      BiomeType.FERN_PRAIRIES
+    );
+    // With the old biome suppression Fern Prairies lost its thorns and fell
+    // below Coastal. Keep the honest passives.
+    expect(fern.awareWins).toBeGreaterThan(coastal.awareWins + 40);
+  });
+
+  it('labels each biome row distinctly in the balance table', () => {
+    const row = (biome: BiomeType): DinoBalance => ({
+      id: 'ankylosaurus',
+      name: 'Ankylosaurus',
+      biome,
+      runs: 1,
+      awareWins: 1,
+      blindWins: 0,
+      awareRate: 1,
+      blindRate: 0,
+      meanDepth: 5,
+    });
+    const table = formatBalanceTable([row(BiomeType.COASTAL_WETLANDS), row(BiomeType.FERN_PRAIRIES)]);
+    expect(table).toContain(`| Ankylosaurus | ${BiomeType.COASTAL_WETLANDS} |`);
+    expect(table).toContain(`| Ankylosaurus | ${BiomeType.FERN_PRAIRIES} |`);
+  });
+});
 
 describe('headless full-run balance', () => {
   it(

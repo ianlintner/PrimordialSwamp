@@ -10,6 +10,12 @@ import {
   previewIntentDamage,
   restHeal,
   rollDamage,
+  STATUS_DURATION,
+  STATUS_TICK_DAMAGE,
+  STUN_DURATION,
+  tickStatuses,
+  withStatus,
+  type CombatStatusType,
   type EnemyIntent,
   type IntentState,
 } from '@/systems/CombatRules';
@@ -110,5 +116,50 @@ describe('CombatRules intents', () => {
     expect(formatIntentLabel('heavy', 12, 2)).toMatch(/^INTENT: HEAVY ~\d+$/);
     expect(formatIntentLabel('defend', 12, 2)).toBe('INTENT: DEFEND');
     expect(formatIntentLabel('rest', 12, 2)).toBe('INTENT: REST');
+  });
+});
+
+describe('CombatRules statuses', () => {
+  it('defines all five status types with exact tick damage and durations', () => {
+    expect(STATUS_TICK_DAMAGE).toEqual({
+      bleeding: 5,
+      poisoned: 3,
+      stunned: 0,
+      weakened: 0,
+      exposed: 0,
+    });
+    expect(STATUS_DURATION).toBe(3);
+    expect(STUN_DURATION).toBe(2);
+    const types: CombatStatusType[] = ['bleeding', 'poisoned', 'stunned', 'weakened', 'exposed'];
+    for (const type of types) {
+      const statuses = withStatus([], type, type === 'stunned' || type === 'weakened' ? 2 : 3);
+      expect(statuses[0].type).toBe(type);
+      expect(statuses[0].tickDamage).toBe(STATUS_TICK_DAMAGE[type]);
+    }
+  });
+
+  it('a duration-2 stun skips exactly one enemy action then expires', () => {
+    const applied = withStatus([], 'stunned', STUN_DURATION);
+    const first = tickStatuses(applied, 100);
+    expect(first.stunned).toBe(true);
+    expect(first.statuses[0].remainingDuration).toBe(1);
+    const second = tickStatuses(first.statuses, first.hp);
+    expect(second.stunned).toBe(false);
+    expect(second.statuses).toEqual([]);
+  });
+
+  it('weakened ticks down even when the enemy defends or rests', () => {
+    const applied = withStatus([], 'weakened', 2);
+    const first = tickStatuses(applied, 100);
+    expect(first.statuses).toHaveLength(1);
+    expect(first.statuses[0].remainingDuration).toBe(1);
+    expect(tickStatuses(first.statuses, first.hp).statuses).toEqual([]);
+  });
+
+  it('bleeding and poisoned deal their tick damage each turn', () => {
+    const statuses = [...withStatus([], 'bleeding'), ...withStatus([], 'poisoned')];
+    const tick = tickStatuses(statuses, 100);
+    expect(tick.hp).toBe(92);
+    expect(tick.statuses).toHaveLength(2);
   });
 });

@@ -388,6 +388,89 @@ test('portrait rewards show trait effects and Continue returns to the map with t
   await capture(page, 'ps-bar-rewards-continue-map-390x844.png', dir);
 });
 
+test('portrait deck signature ability can be tapped and enters cooldown [phone]', async ({ page }) => {
+  await boot(page, PORTRAIT);
+  await startRunToMap(page);
+  await enterFirstFight(page);
+  const dir = artifactDir(test.info());
+
+  const before = await panelMetrics(page);
+  const ability = before.actions.find((a) => a.id === 'ability');
+  expect(ability, 'ability action exists').toBeTruthy();
+  // The deck shows the species signature ability (not a generic ABILITY label)
+  // and its stamina cost while ready.
+  const kit = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return { species: scene.playerDinosaur, shortLabel: scene.kit.ability.shortLabel, cost: scene.kit.ability.staminaCost };
+  });
+  expect(ability!.label).toContain(kit.shortLabel);
+  expect(ability!.label).toMatch(/STA/);
+
+  if (!ability!.enabled) {
+    // Not enough stamina for the signature ability on turn 1: the disabled
+    // button must not fire.
+    const combatBefore = await combatSnapshot(page);
+    await page.locator('[data-testid="ps-portrait-panel"] [data-action="ability"]').dispatchEvent('click');
+    await page.waitForTimeout(600);
+    expect(await combatSnapshot(page)).toEqual(combatBefore);
+    return;
+  }
+
+  const beforeCombat = await combatSnapshot(page);
+  const kitStats = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return { cooldown: scene.kit.ability.cooldown };
+  });
+  expect(kitStats.cooldown, 'signature ability has a real cooldown').toBeGreaterThanOrEqual(2);
+  await tapPanelAction(page, 'ability');
+  // The signature ability can end the fight outright; either outcome proves
+  // the tap fired through the real portrait deck. The panel re-renders on the
+  // turn transition, so wait for the enemy turn to end (the canvas buttons are
+  // refreshed) before reading the cooldown, instead of racing the refresh.
+  type AfterState = { turn: number; canAct: boolean; panelLabel: string; canvasLabel: string; cooldown: number };
+  // expect.poll() resolves to nothing, so the polled value is kept here.
+  let afterState: null | 'victory' | AfterState = null;
+  await expect
+    .poll(async () => {
+      const scenes = (await gameSnapshot(page)).scenes;
+      if (scenes.includes('RewardsScene') || !scenes.includes('CombatScene')) return (afterState = 'victory');
+      const state: AfterState = await page.evaluate(() => {
+        const scene = (window as any).__psGame.scene.getScene('CombatScene');
+        const panel = document.querySelector('[data-testid="ps-portrait-panel"] [data-action="ability"]');
+        const btn = scene.children.getByName('btn_ability');
+        return {
+          turn: scene.turn,
+          canAct: scene.playerCanAct === true || scene.playerCanAct === 1,
+          panelLabel: panel?.textContent ?? '',
+          canvasLabel: btn?.getData('label')?.text ?? '',
+          cooldown: scene.player.abilityCooldown
+        };
+      });
+      return (afterState = state.turn > 1 && state.canAct ? state : null);
+    }, { timeout: 10_000 })
+    .not.toBe(null);
+  if ((afterState as unknown) === 'victory') {
+    await capture(page, 'ps-bar-combat-ability-used-390x844.png', dir);
+    return;
+  }
+  const spent = await combatSnapshot(page);
+  expect(spent.playerStamina, 'ability spends stamina').toBeLessThan(beforeCombat.playerStamina);
+  const state = afterState as unknown as AfterState;
+  // The enemy turn has ended and the player can act again: the cooldown has
+  // ticked exactly once from the kit value, so both the deck and the canvas
+  // must show that exact number.
+  const expectedCooldown = kitStats.cooldown - 1;
+  expect(state.cooldown, 'cooldown ticked once after the enemy turn').toBe(expectedCooldown);
+  expect(state.cooldown).toBeGreaterThan(0);
+  expect(state.panelLabel, 'deck cooldown label is exact').toBe(`CD: ${expectedCooldown}`);
+  expect(state.panelLabel).not.toMatch(/CD:\s*Open/);
+  expect(state.canvasLabel, 'canvas label shows the same cooldown').toBe(
+    `${kit.shortLabel} (${expectedCooldown})`
+  );
+  expect((await panelMetrics(page)).fontSize, 'decision text stays >= 16 CSS px').toBeGreaterThanOrEqual(16);
+  await capture(page, 'ps-bar-combat-ability-used-390x844.png', dir);
+});
+
 test('landscape and desktop keep the canvas-only path without a portrait panel [phone]', async ({ page }) => {
   await boot(page, LANDSCAPE);
   const panel = page.locator('[data-testid="ps-portrait-panel"]');

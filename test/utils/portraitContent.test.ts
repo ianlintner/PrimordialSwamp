@@ -35,7 +35,7 @@ describe('portrait reading content', () => {
     expect(all).toContain('lit node');
     expect(all).toContain('ATTACK costs 10 stamina');
     expect(all).toContain('DEFEND restores 15 stamina');
-    expect(all).toContain('ABILITY costs 30 stamina');
+    expect(all).toContain('Your species ABILITY costs 15–30 stamina and has a 2–3 turn cooldown');
     expect(all).toContain('FLEE is not allowed against a boss');
     expect(all).toContain('INTENT');
     expect(all).toContain('HP reaches 0');

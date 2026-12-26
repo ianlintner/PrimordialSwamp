@@ -47,7 +47,7 @@ describe('PortraitPanel rich reading content', () => {
       content: [
         { heading: 'GOAL', text: 'Cross 5 depths and defeat the boss at depth 5.' },
         { heading: 'MAP', text: 'Click a lit node to travel. Claws = combat, bone = fossil, scroll = event, horned skull = elite, campfire = rest, crown = boss. Only lit nodes can be entered.' },
-        { heading: 'COMBAT', text: 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises defense 50% against the next hit. ABILITY costs 30 stamina. FLEE is not allowed against a boss. HP 0 ends the run. Keys 1-4 (or A/D/S/F) do the same actions as the buttons. Watch the enemy\'s INTENT: DEFEND blocks HEAVY hits.' },
+        { heading: 'COMBAT', text: 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises defense 50% against the next hit. Your species ABILITY costs 15–30 stamina and has a 2–3 turn cooldown. FLEE is not allowed against a boss. HP 0 ends the run. Keys 1-4 (or A/D/S/F) do the same actions as the buttons. Watch the enemy\'s INTENT: DEFEND blocks HEAVY hits.' },
         { heading: 'LOSING', text: 'If your HP reaches 0, the expedition ends. Try a new run!' }
       ]
     }));
