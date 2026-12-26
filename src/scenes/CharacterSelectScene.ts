@@ -10,6 +10,7 @@ import { speciesSelectionBinding } from '../utils/portraitSelectionBinding';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import { biomeName, SHIPPED_BIOMES } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
+import { getSpeciesKit } from '../systems/SpeciesKits';
 
 /** Inner padding between a dinosaur card's edge and its content. */
 const CARD_PADDING = 16;
@@ -463,15 +464,15 @@ export class CharacterSelectScene extends Phaser.Scene {
 
     // Dinosaur silhouette/icon area. The shared art fits inside the 120x100
     // ellipse and stays well within the card panel.
-    const iconBg = this.add.ellipse(0, -120, 120, 100, 0x2a3a2a, 1);
+    const iconBg = this.add.ellipse(0, -132, 88, 88, 0x2a3a2a, 1);
     const dinoGraphics = drawSpecies(this, dinoData.id, { size: 100, facing: 'right' });
-    dinoGraphics.setPosition(0, -120);
+    dinoGraphics.setPosition(0, -132);
 
     // Name with LOCKED/UNAVAILABLE prefix for inaccessible species.
     const prefix = !SUPPORTED_SPECIES.includes(dinoData.id as DinosaurType)
       ? 'UNAVAILABLE: '
       : (selectable ? '' : 'LOCKED: ');
-    const name = this.add.text(0, -40, prefix + dinoData.name.toUpperCase(), {
+    const name = this.add.text(0, -62, prefix + dinoData.name.toUpperCase(), {
       fontSize: prefix ? '16px' : '22px',
       color: '#4a9d5f',
       fontFamily: 'Courier New, monospace',
@@ -483,13 +484,13 @@ export class CharacterSelectScene extends Phaser.Scene {
     // Role badge: show a human label (never a raw enum) and size the pill from
     // the rendered text so long roles cannot touch the border.
     const roleLabel = dinoData.role.replace(/_/g, ' ').toUpperCase();
-    const role = this.add.text(0, -10, roleLabel, {
+    const role = this.add.text(0, -34, roleLabel, {
       fontSize: '12px',
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0.5);
     const roleWidth = Math.min(cardWidth - CARD_PADDING * 2, Math.max(100, role.width + 24));
-    const roleBg = this.add.rectangle(0, -10, roleWidth, 22, this.getRoleColor(dinoData.role), 0.3);
+    const roleBg = this.add.rectangle(0, -34, roleWidth, 22, this.getRoleColor(dinoData.role), 0.3);
     roleBg.setStrokeStyle(1, this.getRoleColor(dinoData.role));
 
     const innerWidth = cardWidth - CARD_PADDING * 2;
@@ -501,20 +502,22 @@ export class CharacterSelectScene extends Phaser.Scene {
           { label: 'DEF', value: dinoData.baseStats.defense, max: 20, color: 0x4a8bd9 },
           { label: 'SPD', value: dinoData.baseStats.speed, max: 15, color: 0xffd43b },
           { label: 'STA', value: dinoData.baseStats.stamina, max: 100, color: 0x845ef7 }
-        ], innerWidth, 22)
-      : this.add.container(0, 22);
+        ], innerWidth, -6)
+      : this.add.container(0, -6);
 
     const requirement = requirementText(dinoData);
-    const description = this.add.text(0, selectable ? 116 : 32,
-      selectable ? dinoData.description : requirement, {
+    const kit = getSpeciesKit(dinoData.id);
+    const kitCopy = `${kit.ability.name} (${kit.ability.staminaCost} STA): ${kit.ability.cardBlurb}
+` +
+      `Passive — ${kit.passive?.name ?? 'None'}: ${kit.passive?.cardBlurb ?? 'No passive.'}`;
+    const description = this.add.text(0, selectable ? 98 : 32,
+      selectable ? kitCopy : requirement, {
         fontSize: selectable ? '12px' : '14px',
         color: selectable ? '#b8c8ba' : '#ffd43b',
         fontFamily: 'Courier New, monospace',
         wordWrap: { width: innerWidth },
         align: 'center',
-        // Tight leading keeps five-line descriptions (e.g. Pteranodon) clear
-        // of the card's bottom border.
-        lineSpacing: 2
+        lineSpacing: 1
       }).setOrigin(0.5, 0).setName(`description:${dinoData.id}`);
 
     container.add([shadow, bg, accent, iconBg, dinoGraphics, name, roleBg, role, detail, description]);
@@ -569,7 +572,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     const barX = left + labelColumn;
     const barWidth = width - labelColumn - valueColumn;
     const barHeight = 8;
-    const spacing = 18;
+    const spacing = 19;
 
     stats.forEach((stat, index) => {
       const y = index * spacing;

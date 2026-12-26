@@ -3,7 +3,7 @@
  */
 import { DinosaurType } from '../types/Dinosaur.types';
 import { BiomeType } from '../types/Encounter.types';
-import { effectiveDefense, guardedEnemyDefense, STATUS_DURATION, STUN_DURATION } from './CombatRules';
+import { effectiveDefense } from './CombatRules';
 import type { SeededRandom } from '../utils/SeededRandom';
 
 type KitRng = Pick<SeededRandom, 'chance'>;
@@ -18,6 +18,7 @@ export interface PassiveContext {
   biome?: BiomeType;
   counterReady?: boolean;
   apexIntimidateUsed?: boolean;
+  playerDefense?: number;
 }
 export interface PassiveKit {
   name: string;
@@ -124,3 +125,37 @@ export function getSpeciesKit(id: DinosaurType | string): SpeciesKit {
   return SPECIES_KITS[id as DinosaurType] ?? DEFAULT_SPECIES_KIT;
 }
 export { effectiveDefense, guardedEnemyDefense } from './CombatRules';
+/** Ability damage parameters after conditional (Troodon) and passive bonuses. */
+export interface ResolvedAbility {
+  multiplier: number;
+  ignoreRatio: number;
+  ignoreEnemyGuard: boolean;
+  baseAttack: number;
+  defense: number;
+}
+export function resolveAbilityAttack(
+  kit: SpeciesKit,
+  attack: number,
+  defense: number,
+  enemyDefending: boolean,
+  ctx: PassiveContext
+): ResolvedAbility {
+  const conditional = (ctx.intent === 'defend' || ctx.intent === 'rest') &&
+    kit.ability.conditionalMultiplier !== undefined;
+  const passiveAttack = kit.passive?.resolveAttack?.(attack, { ...ctx, action: 'ability' }) ?? attack;
+  let baseAttack = passiveAttack;
+  if (kit.ability.flatDefenseBonus !== undefined) {
+    baseAttack = passiveAttack * kit.ability.multiplier + Math.floor((ctx.playerDefense ?? 0) * kit.ability.flatDefenseBonus);
+  } else {
+    baseAttack = passiveAttack * (conditional ? kit.ability.conditionalMultiplier! : kit.ability.multiplier);
+  }
+  return {
+    multiplier: conditional ? kit.ability.conditionalMultiplier! : kit.ability.multiplier,
+    ignoreRatio: conditional ? kit.ability.conditionalIgnoreRatio ?? kit.ability.ignoreRatio : kit.ability.ignoreRatio,
+    ignoreEnemyGuard: kit.ability.ignoreEnemyGuard === true,
+    baseAttack,
+    defense: effectiveDefense(defense, enemyDefending,
+      conditional ? kit.ability.conditionalIgnoreRatio ?? kit.ability.ignoreRatio : kit.ability.ignoreRatio,
+      kit.ability.ignoreEnemyGuard === true),
+  };
+}

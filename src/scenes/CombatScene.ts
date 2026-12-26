@@ -32,6 +32,10 @@ import {
   defendedDefense,
   formatIntentLabel,
   HEAVY_MULTIPLIER,
+  DAMAGE_VARIANCE_MIN,
+  DAMAGE_VARIANCE_MAX,
+  previewDamage,
+  defendedDamage,
   restHeal,
   rollDamage,
   ABILITY_BLEED_CHANCE,
@@ -40,11 +44,13 @@ import {
   ATTACK_STAMINA_COST,
   DEFEND_STAMINA_RECOVERY,
   STATUS_DURATION,
+  STUN_DURATION,
   STATUS_TICK_DAMAGE,
   tickStatuses,
   type CombatStatusType,
   type EnemyIntent,
 } from '../systems/CombatRules';
+import { getSpeciesKit, resolveAbilityAttack } from '../systems/SpeciesKits';
 import {
   passiveStatBonuses,
   resolveAttackValue,
@@ -148,6 +154,12 @@ export class CombatScene extends Phaser.Scene {
       this.updateIntentText();
     }
   }
+  /** Species kit for this fight's signature ability and passive. */
+  private kit = getSpeciesKit('deinonychus');
+  /** T. rex Apex Predator: first heavy/apex of a combat is weakened. */
+  private apexIntimidateUsed = false;
+  /** Baryonyx Patience Predator: brace charges the next attack/ability. */
+  private counterReady = false;
   /** The action currently shown above the enemy, executed verbatim next turn. */
   private intent: EnemyIntent = 'attack';
   private enemyIntentText?: Phaser.GameObjects.Text;
@@ -181,6 +193,9 @@ export class CombatScene extends Phaser.Scene {
     this.playerActionCount = 0;
     this.combatLog = [];
     this.forceNextEnemyAttack = false;
+    this.apexIntimidateUsed = false;
+    this.counterReady = false;
+    this.kit = getSpeciesKit(data.dinosaur);
     this.intent = 'attack';
     this.enemyIntentText = undefined;
 
@@ -733,8 +748,8 @@ export class CombatScene extends Phaser.Scene {
     // Defend button with effect display (no emoji)
     this.createActionButton(startX + buttonSpacing, buttonY, 'DEFEND', '+15 STA', 'defend', 0x4a8bd9, this.actionCallbacks.defend);
     
-    // Ability button with stamina cost display (no emoji)
-    this.createActionButton(startX + buttonSpacing * 2, buttonY, 'ABILITY', '30 STA', 'ability', 0xffd43b, this.actionCallbacks.ability);
+    // Named species signature ability; shortLabel is <= 9 uppercase chars.
+    this.createActionButton(startX + buttonSpacing * 2, buttonY, this.kit.ability.shortLabel, `${this.kit.ability.staminaCost} STA`, 'ability', 0xffd43b, this.actionCallbacks.ability);
     
     // Flee button (no emoji)
     this.createActionButton(startX + buttonSpacing * 3, buttonY, 'FLEE', '', 'flee', 0x888888, this.actionCallbacks.flee);
@@ -804,7 +819,7 @@ export class CombatScene extends Phaser.Scene {
     
     // Button text
     const button = this.add.text(0, 0, text, {
-      fontSize: '16px',
+      fontSize: actionType === 'ability' && text.length > 10 ? '14px' : '16px',
       color: `#${accentColor.toString(16).padStart(6, '0')}`,
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
@@ -972,11 +987,13 @@ export class CombatScene extends Phaser.Scene {
       },
       defend: { enabled: true },
       ability: {
-        enabled: this.player.abilityCooldown === 0 && this.player.stamina >= ABILITY_STAMINA_COST,
-        label: this.player.abilityCooldown > 0 ? `ABILITY (${this.player.abilityCooldown})` : undefined,
+        enabled: this.player.abilityCooldown === 0 && this.player.stamina >= this.abilityCost(),
+        label: this.player.abilityCooldown > 0
+          ? `${this.kit.ability.shortLabel} (${this.player.abilityCooldown})`
+          : undefined,
         cost: this.player.abilityCooldown > 0
           ? `CD: ${this.player.abilityCooldown}T`
-          : this.player.stamina < ABILITY_STAMINA_COST ? 'LOW STA' : undefined
+          : this.player.stamina < this.abilityCost() ? 'LOW STA' : undefined
       },
       flee: {
         enabled: this.nodeType !== NodeType.BOSS,
@@ -997,7 +1014,11 @@ export class CombatScene extends Phaser.Scene {
       if (bg) bg.setFillStyle(0x1a1a1a, 1);
       if (accent) accent.setFillStyle(state.enabled ? accentColor : 0x555555, state.enabled ? 0.5 : 0.3);
       if (label) {
-        label.setText(state.label ?? button.getData('baseLabel') ?? '');
+        const labelText = state.label ?? button.getData('baseLabel') ?? '';
+        label.setText(labelText);
+        if (action === 'ability' && typeof label.setFontSize === 'function') {
+          label.setFontSize(labelText.length > 10 ? '14px' : '16px');
+        }
         label.setColor(state.enabled ? `#${accentColor.toString(16).padStart(6, '0')}` : '#777777');
       }
       if (costIndicator) {
@@ -1148,6 +1169,33 @@ export class CombatScene extends Phaser.Scene {
     }
   }
 
+  /** Effective ability cost (Pteranodon's Thermal Soaring makes turn 1 free). */
+  private abilityCost(): number {
+    return this.kit.passive?.effectiveStaminaCost?.(this.kit.ability.staminaCost, {
+      turn: this.turn,
+      action: 'ability',
+    }) ?? this.kit.ability.staminaCost;
+  }
+
+  /** Context shared by every passive resolver in this fight. */
+  private passiveContext(action: 'attack' | 'ability' | 'defend', intent = this.intent) {
+    return {
+      turn: this.turn,
+      action,
+      enemyStatuses: this.enemy.statusEffects.map((effect) => ({ type: effect.type })),
+      intent,
+      biome: this.biome,
+      counterReady: this.counterReady,
+      apexIntimidateUsed: this.apexIntimidateUsed,
+      playerDefense: this.player.defense,
+    };
+  }
+
+  /** Log a passive proc in the combat log, deduplicated per turn. */
+  private logPassive(name: string, detail: string): void {
+    this.addLog(`${name}: ${detail}`);
+  }
+
   private playerAttack(): void {
     if (!this.playerCanAct) return;
     const staminaCost = ATTACK_STAMINA_COST;
@@ -1173,11 +1221,20 @@ export class CombatScene extends Phaser.Scene {
     });
     for (const name of resolved.active) this.addLog(`${name} active!`);
 
-    const baseDamage = resolved.attack;
+    let baseDamage = resolved.attack;
+    const passiveAttack = this.kit.passive?.resolveAttack?.(baseDamage, this.passiveContext('attack'));
+    if (passiveAttack !== undefined && passiveAttack !== baseDamage) {
+      this.logPassive(this.kit.passive!.name, `attack boosted to ${passiveAttack}`);
+      baseDamage = passiveAttack;
+    }
     const damage = rollDamage(this.rng, baseDamage, defense);
     
     this.enemy.hp = Math.max(0, this.enemy.hp - damage);
     this.player.stamina -= staminaCost;
+    if (this.counterReady) {
+      this.counterReady = false;
+      this.logPassive(this.kit.passive!.name, 'counter spent');
+    }
     Sfx.getInstance().play('enemyHit');
     
     this.addLog(`You attack for ${damage} damage!`);
@@ -1205,8 +1262,26 @@ export class CombatScene extends Phaser.Scene {
     this.addLog('You brace for impact! (Defense UP)');
     this.playDefendEffect('player');
     
-    // Recover some stamina
-    this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + DEFEND_STAMINA_RECOVERY);
+    // Species passives that trigger when bracing.
+    const bonusSta = this.kit.passive?.defendStaminaBonus ?? 0;
+    const heal = this.kit.passive?.defendHeal ?? 0;
+    this.player.stamina = Math.min(
+      this.player.maxStamina,
+      this.player.stamina + DEFEND_STAMINA_RECOVERY + bonusSta
+    );
+    if (bonusSta > 0) this.logPassive(this.kit.passive!.name, `+${bonusSta} STA`);
+    if (heal > 0) {
+      const restored = Math.min(heal, this.player.maxHp - this.player.hp);
+      this.player.hp += restored;
+      if (restored > 0) {
+        this.logPassive(this.kit.passive!.name, `+${restored} HP`);
+        this.spawnDamageNumber('player', restored, true);
+      }
+    }
+    if (this.playerDinosaur === DinosaurType.BARYONYX) {
+      this.counterReady = true;
+      this.logPassive(this.kit.passive!.name, 'next strike is charged');
+    }
     this.updateCombatUI();
     this.enemyTurn();
   }
@@ -1217,8 +1292,7 @@ export class CombatScene extends Phaser.Scene {
       this.rejectAction(`Ability on cooldown! (${this.player.abilityCooldown} turns)`);
       return;
     }
-
-    const staminaCost = ABILITY_STAMINA_COST;
+    const staminaCost = this.abilityCost();
     if (this.player.stamina < staminaCost) {
       this.rejectAction('Not enough stamina!');
       return;
@@ -1227,8 +1301,6 @@ export class CombatScene extends Phaser.Scene {
     this.playerActionCount++;
     Sfx.getInstance().play('ability');
 
-    // Ability: 1.5x attack through half defense, via the shared pure rules.
-    const defense = this.enemyDefending ? defendedDefense(this.enemy.defense) : this.enemy.defense;
     const resolved = resolveAttackValue(this.player.traits, {
       baseAttack: this.player.attack,
       turn: this.turn,
@@ -1237,31 +1309,79 @@ export class CombatScene extends Phaser.Scene {
       nodeType: this.nodeType
     });
     for (const name of resolved.active) this.addLog(`${name} active!`);
-    const damage = abilityDamage(resolved.attack, defense);
-    
+
+    const ability = resolveAbilityAttack(
+      this.kit,
+      resolved.attack,
+      this.enemy.defense,
+      this.enemyDefending,
+      this.passiveContext('ability')
+    );
     this.playAttackAnimation('player');
-    
-    this.enemy.hp = Math.max(0, this.enemy.hp - damage);
-    this.player.stamina -= staminaCost;
-    this.player.abilityCooldown = ABILITY_COOLDOWN_TURNS;
-    
-    this.addLog(`You use a special ability for ${damage} damage!`);
+
+    let damage = 0;
+    const strikes = this.kit.ability.strikes ?? 1;
+    if (strikes > 1) {
+      // Compsognathus: 3 unrolled strikes, min 1 each, summed.
+      for (let strike = 0; strike < strikes; strike++) {
+        const part = Math.max(1, previewDamage(ability.baseAttack, ability.defense));
+        damage += part;
+        this.enemy.hp = Math.max(0, this.enemy.hp - part);
+      }
+    } else {
+      damage = rollDamage(this.rng, ability.baseAttack, ability.defense, false);
+      this.enemy.hp = Math.max(0, this.enemy.hp - damage);
+    }
+
+    this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina - staminaCost + (this.kit.ability.staminaRefund ?? 0));
+    this.player.abilityCooldown = this.kit.ability.cooldown;
+    if (this.counterReady) {
+      this.counterReady = false;
+      this.logPassive(this.kit.passive!.name, 'counter spent');
+    }
+
+    this.addLog(`You use ${this.kit.ability.name} for ${damage} damage!`);
     this.playHitEffect('enemy');
     this.spawnDamageNumber('enemy', damage);
-    
-    // Chance to apply Bleed
-    if (this.rng.chance(ABILITY_BLEED_CHANCE)) {
+
+    // ON_ATTACK traits resolve once on the combined total.
+    this.applyOnAttackTraits(damage);
+
+    const healFraction = this.kit.ability.healFraction;
+    if (healFraction && healFraction > 0 && damage > 0) {
+      const healed = Math.min(this.player.maxHp - this.player.hp, Math.max(1, Math.floor(damage * healFraction)));
+      this.player.hp += healed;
+      if (healed > 0) {
+        this.addLog(`You heal ${healed} HP!`);
+        this.spawnDamageNumber('player', healed, true);
+      }
+    }
+    const maxHeal = this.kit.ability.healMaxHpFraction;
+    if (maxHeal) {
+      const healed = Math.min(this.player.maxHp - this.player.hp, Math.max(1, Math.floor(this.player.maxHp * maxHeal)));
+      this.player.hp += healed;
+      if (healed > 0) {
+        this.logPassive(this.kit.passive?.name ?? 'Herd Endurance', `+${healed} HP`);
+        this.spawnDamageNumber('player', healed, true);
+      }
+    }
+
+    if (this.kit.ability.bleedChance && this.rng.chance(this.kit.ability.bleedChance)) {
       this.applyStatusEffect(this.enemy, StatusEffectType.BLEEDING, STATUS_DURATION);
     }
-    this.applyOnAttackTraits(damage);
-    
-    this.updateCombatUI();
-    
-    if (this.enemy.hp <= 0) {
-      this.victory();
-    } else {
-      this.enemyTurn();
+    if (this.kit.ability.stunChance && this.rng.chance(this.kit.ability.stunChance)) {
+      this.applyStatusEffect(this.enemy, StatusEffectType.STUNNED, STUN_DURATION);
     }
+    if (this.kit.ability.weakenedChance && this.rng.chance(this.kit.ability.weakenedChance)) {
+      this.applyStatusEffect(this.enemy, StatusEffectType.WEAKENED, 2);
+    }
+    if (this.kit.ability.poisonChance && this.enemy.hp > 0 && this.rng.chance(this.kit.ability.poisonChance)) {
+      this.applyStatusEffect(this.enemy, StatusEffectType.POISONED, STATUS_DURATION);
+    }
+
+    this.updateCombatUI();
+    if (this.enemy.hp <= 0) this.victory();
+    else this.enemyTurn();
   }
 
   private playerFlee(): void {
@@ -1370,14 +1490,41 @@ export class CombatScene extends Phaser.Scene {
           this.playAttackAnimation('enemy');
 
           const defense = this.player.defense;
-          const baseDamage = executedIntent === 'heavy'
+          let baseDamage = executedIntent === 'heavy'
             ? this.enemy.attack * HEAVY_MULTIPLIER
             : this.enemy.attack;
-          const rolled = rollDamage(this.rng, baseDamage, defense, this.playerDefending);
+          const weakened = this.enemy.statusEffects.some((e) => e.type === StatusEffectType.WEAKENED);
+          if (weakened) {
+            baseDamage *= 0.7;
+            this.logPassive('Weakened', `${this.enemy.name}'s strike is 30% weaker`);
+          }
+          const incoming = this.passiveContext('attack', executedIntent);
+          const reduction = this.kit.passive?.incomingDamageMultiplier?.(incoming) ?? 1;
+          if (reduction < 1) {
+            baseDamage *= reduction;
+            this.logPassive(this.kit.passive!.name, 'incoming strike reduced');
+            if (this.playerDinosaur === DinosaurType.TYRANNOSAURUS) this.apexIntimidateUsed = true;
+          }
+          const roll = this.rng.nextFloat(DAMAGE_VARIANCE_MIN, DAMAGE_VARIANCE_MAX);
+          let preMitigation = Math.max(1, Math.floor(baseDamage * (100 / (100 + defense)) * roll));
+          const tiny = this.kit.passive?.incomingDamage?.(preMitigation, this.rng, executedIntent);
+          if (tiny?.procced) {
+            preMitigation = tiny.damage;
+            this.logPassive(this.kit.passive!.name, 'damage halved');
+          }
+          const rolled = this.playerDefending ? defendedDamage(preMitigation) : preMitigation;
 
           // ON_HIT traits: damage reduction (iron scales) and reflect (thorned skin).
           const onHit = resolveOnHit(this.player.traits, rolled);
-          const damage = onHit.damageTaken;
+          let damage = onHit.damageTaken;
+          const kitThorns = this.kit.passive?.thorns?.(
+            baseDamage, defense, roll, this.playerDefending, executedIntent
+          ) ?? 0;
+          if (kitThorns > 0 && this.enemy.hp > 0) {
+            this.enemy.hp = Math.max(0, this.enemy.hp - kitThorns);
+            this.logPassive(this.kit.passive!.name, `${kitThorns} reflected damage`);
+            this.spawnDamageNumber('enemy', kitThorns);
+          }
 
           this.player.hp = Math.max(0, this.player.hp - damage);
           Sfx.getInstance().play('playerHit');
@@ -1502,9 +1649,9 @@ export class CombatScene extends Phaser.Scene {
           },
           {
             id: 'ability',
-            label: 'ABILITY',
-            subLabel: cooldown > 0 ? `CD: ${cooldown}` : `${ABILITY_STAMINA_COST} STA`,
-            enabled: canAct && cooldown === 0 && this.player.stamina >= ABILITY_STAMINA_COST,
+            label: this.kit.ability.shortLabel,
+            subLabel: cooldown > 0 ? `CD: ${cooldown}` : `${this.abilityCost()} STA`,
+            enabled: canAct && cooldown === 0 && this.player.stamina >= this.abilityCost(),
             activate: () => this.actionCallbacks.ability()
           },
           {

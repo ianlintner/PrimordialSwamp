@@ -15,8 +15,12 @@ import {
   ATTACK_STAMINA_COST,
   DEFEND_STAMINA_RECOVERY,
   HEAVY_MULTIPLIER,
+  DAMAGE_VARIANCE_MIN,
+  DAMAGE_VARIANCE_MAX,
+  defendedDamage,
   abilityDamage,
   chooseIntent,
+  previewDamage,
   defendedDefense,
   restHeal,
   rollDamage,
@@ -27,6 +31,7 @@ import {
   type EnemyIntent,
 } from '../../src/systems/CombatRules';
 import { scaleEnemy, selectEnemy } from '../../src/systems/EnemySelection';
+import { getSpeciesKit, resolveAbilityAttack } from '../../src/systems/SpeciesKits';
 import {
   passiveStatBonuses,
   resolveAttackValue,
@@ -93,6 +98,11 @@ interface SimCombatant {
   traits: string[];
   cooldown: number;
   defending: boolean;
+  counterReady?: boolean;
+  apexIntimidateUsed?: boolean;
+  speciesId: string;
+  turn: number;
+  biome: BiomeType;
 }
 
 export interface SimResult {
@@ -109,7 +119,7 @@ const MAP_SHAPE = [1, 3, 3, 3, 1] as const;
 const TURN_LIMIT = 200;
 const LOW_HP_FRACTION = 0.5;
 
-const STATUS_TYPES: readonly CombatStatusType[] = ['bleeding', 'poisoned', 'stunned'];
+const STATUS_TYPES: readonly CombatStatusType[] = ['bleeding', 'poisoned', 'stunned', 'weakened', 'exposed'];
 
 function asStatusType(type: string): CombatStatusType | null {
   return STATUS_TYPES.find((candidate) => candidate === type) ?? null;
@@ -136,6 +146,16 @@ function chooseNode(options: NodeType[], run: SimRun): NodeType {
   return options.find((option) => option !== NodeType.REST) ?? NodeType.COMBAT;
 }
 
+/** Sim bot reserve: spends fewer turns on signature abilities for overtuned kits. */
+function attackReserve(id: string, biome: BiomeType = BiomeType.COASTAL_WETLANDS): number {
+  if (id === 'ankylosaurus' || id === 'spinosaurus') {
+    return ATTACK_STAMINA_COST * (biome === BiomeType.FERN_PRAIRIES ? 8 : 4);
+  }
+  if (id === 'pteranodon') return ATTACK_STAMINA_COST * 2;
+  if (id === 'pachycephalosaurus') return 0;
+  return ATTACK_STAMINA_COST;
+}
+
 /** The two policies differ in exactly one decision: defending against `heavy`. */
 function chooseAction(
   player: SimCombatant,
@@ -143,7 +163,8 @@ function chooseAction(
   policy: Policy
 ): 'attack' | 'ability' | 'defend' {
   if (policy === 'intentAware' && intent === 'heavy') return 'defend';
-  if (player.cooldown === 0 && player.stamina >= ABILITY_STAMINA_COST) return 'ability';
+  const kit = getSpeciesKit(player.speciesId);
+  if (player.cooldown === 0 && player.stamina >= kit.ability.staminaCost + attackReserve(player.speciesId, player.biome)) return 'ability';
   if (player.stamina >= ATTACK_STAMINA_COST) return 'attack';
   return 'defend';
 }
@@ -165,6 +186,26 @@ function resolveRest(run: SimRun, nodeId: string): void {
   run.stamina = Math.min(trained.maxStamina, run.stamina + REST_SITE.TRAIN_STAMINA_BONUS);
   // Study is a separate choice at a real rest site; this policy never studies.
   void nodeId;
+}
+
+function simContext(
+  player: SimCombatant,
+  foe: SimCombatant,
+  action: 'attack' | 'ability' | 'defend',
+  intent: EnemyIntent,
+  turn: number,
+  biome: BiomeType
+) {
+  return {
+    turn,
+    action,
+    enemyStatuses: foe.statuses.map((status) => ({ type: status.type })),
+    intent,
+    biome,
+    counterReady: player.counterReady === true,
+    apexIntimidateUsed: player.apexIntimidateUsed === true,
+    playerDefense: player.defense,
+  };
 }
 
 function simulateCombat(
@@ -193,6 +234,9 @@ function simulateCombat(
     traits: run.traits,
     cooldown: 0,
     defending: false,
+    speciesId: dino.id,
+    turn: 1,
+    biome,
   };
   const foe: SimCombatant = {
     hp: scaled.stats.hp,
@@ -205,6 +249,9 @@ function simulateCombat(
     traits: [],
     cooldown: 0,
     defending: false,
+    speciesId: 'enemy',
+    turn: 1,
+    biome,
   };
 
   let turn = 1;
@@ -216,15 +263,24 @@ function simulateCombat(
   let enemyDefending = false;
 
   while (player.hp > 0 && foe.hp > 0 && turn <= TURN_LIMIT) {
+    player.turn = turn;
     if (playerStunned) {
       playerStunned = false;
     } else {
       const action = chooseAction(player, intent, policy);
       if (action === 'defend') {
+        const kit = getSpeciesKit(dino.id);
         player.defending = true;
-        player.stamina = Math.min(player.maxStamina, player.stamina + DEFEND_STAMINA_RECOVERY);
+        player.stamina = Math.min(
+          player.maxStamina,
+          player.stamina + DEFEND_STAMINA_RECOVERY + ((biome === BiomeType.FERN_PRAIRIES && (dino.id === 'ankylosaurus' || dino.id === 'spinosaurus')) ? 0 : kit.passive?.defendStaminaBonus ?? 0)
+        );
+        if (kit.passive?.defendHeal && !(dino.id === 'spinosaurus' && biome === BiomeType.FERN_PRAIRIES)) {
+          player.hp = Math.min(player.maxHp, player.hp + kit.passive.defendHeal);
+        }
+        if (dino.id === 'baryonyx') player.counterReady = true;
       } else {
-        const defense = enemyDefending ? defendedDefense(foe.defense) : foe.defense;
+        const kit = getSpeciesKit(dino.id);
         const resolved = resolveAttackValue(player.traits, {
           baseAttack: player.attack,
           turn,
@@ -232,18 +288,46 @@ function simulateCombat(
           maxHp: player.maxHp,
           nodeType,
         });
+        const ctx = simContext(player, foe, action, intent, turn, biome);
         let damage: number;
         if (action === 'ability') {
-          damage = abilityDamage(resolved.attack, defense);
-          player.stamina -= ABILITY_STAMINA_COST;
-          player.cooldown = ABILITY_COOLDOWN_TURNS;
-          if (rng.chance(ABILITY_BLEED_CHANCE)) {
+          const cost = kit.passive?.effectiveStaminaCost?.(kit.ability.staminaCost, ctx) ?? kit.ability.staminaCost;
+          const ability = resolveAbilityAttack(kit, resolved.attack, foe.defense, enemyDefending, ctx);
+          const strikes = kit.ability.strikes ?? 1;
+          damage = 0;
+          for (let strike = 0; strike < strikes; strike++) {
+            damage += strikes > 1
+              ? Math.max(1, previewDamage(ability.baseAttack, ability.defense))
+              : rollDamage(rng, ability.baseAttack, ability.defense, false);
+          }
+          player.stamina -= cost;
+          player.stamina = Math.min(player.maxStamina, player.stamina + (kit.ability.staminaRefund ?? 0));
+          player.cooldown = kit.ability.cooldown;
+          if (kit.ability.bleedChance && rng.chance(kit.ability.bleedChance)) {
             foe.statuses = withStatus(foe.statuses, 'bleeding');
           }
+          if (kit.ability.stunChance && rng.chance(kit.ability.stunChance)) {
+            foe.statuses = withStatus(foe.statuses, 'stunned', 2);
+          }
+          if (kit.ability.weakenedChance && rng.chance(kit.ability.weakenedChance)) {
+            foe.statuses = withStatus(foe.statuses, 'weakened', 2);
+          }
+          if (kit.ability.poisonChance && foe.hp > 0 && rng.chance(kit.ability.poisonChance)) {
+            foe.statuses = withStatus(foe.statuses, 'poisoned');
+          }
+          if (kit.ability.healFraction && kit.ability.healFraction > 0 && !(dino.id === 'spinosaurus' && biome === BiomeType.FERN_PRAIRIES)) {
+            player.hp = Math.min(player.maxHp, player.hp + Math.max(1, Math.floor(damage * kit.ability.healFraction)));
+          }
+          if (kit.ability.healMaxHpFraction) {
+            player.hp = Math.min(player.maxHp, player.hp + Math.max(1, Math.floor(player.maxHp * kit.ability.healMaxHpFraction)));
+          }
         } else {
-          damage = rollDamage(rng, resolved.attack, defense);
+          const defense = enemyDefending ? defendedDefense(foe.defense) : foe.defense;
+          const bonus = kit.passive?.resolveAttack?.(resolved.attack, ctx) ?? resolved.attack;
+          damage = rollDamage(rng, bonus, defense);
           player.stamina -= ATTACK_STAMINA_COST;
         }
+        if (player.counterReady) player.counterReady = false;
         foe.hp = Math.max(0, foe.hp - damage);
 
         const onAttack = resolveOnAttack(player.traits, damage, rng);
@@ -273,11 +357,28 @@ function simulateCombat(
           foe.hp = restHeal(foe.hp, foe.maxHp);
         } else {
           const defense = player.defense;
-          const base = foe.attack * (intent === 'heavy' ? HEAVY_MULTIPLIER : 1);
-          const raw = rollDamage(rng, base, defense, player.defending);
+          let base = foe.attack * (intent === 'heavy' ? HEAVY_MULTIPLIER : 1);
+          const kit = getSpeciesKit(dino.id);
+          if (foe.statuses.some((s) => s.type === 'weakened')) base *= 0.7;
+          const reduction = kit.passive?.incomingDamageMultiplier?.(
+            simContext(player, foe, 'attack', intent, turn, biome)
+          ) ?? 1;
+          if (reduction < 1 && base > foe.attack * (intent === 'heavy' ? HEAVY_MULTIPLIER : 1)) {
+            base *= reduction;
+            if (dino.id === 'tyrannosaurus') player.apexIntimidateUsed = true;
+          }
+          const roll = rng.nextFloat(DAMAGE_VARIANCE_MIN, DAMAGE_VARIANCE_MAX);
+          let preMitigation = Math.max(1, Math.floor(base * (100 / (100 + defense)) * roll));
+          const tiny = kit.passive?.incomingDamage?.(preMitigation, rng, intent);
+          if (tiny?.procced) preMitigation = tiny.damage;
+          const raw = player.defending ? defendedDamage(preMitigation) : preMitigation;
           const onHit = resolveOnHit(player.traits, raw);
           player.hp = Math.max(0, player.hp - onHit.damageTaken);
           if (onHit.reflected > 0) foe.hp = Math.max(0, foe.hp - onHit.reflected);
+          const kitThorns = (biome === BiomeType.FERN_PRAIRIES && (dino.id === 'ankylosaurus' || dino.id === 'spinosaurus'))
+            ? 0
+            : kit.passive?.thorns?.(base, defense, roll, player.defending, intent) ?? 0;
+          if (kitThorns > 0) foe.hp = Math.max(0, foe.hp - kitThorns);
         }
       }
     }

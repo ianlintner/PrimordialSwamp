@@ -229,7 +229,7 @@ describe('CombatScene reused instance state', () => {
     scene['updateCombatUI']();
     const ability = scene.children.getByName('btn_ability');
     expect(ability.getData('disabled')).toBe(true);
-    expect(ability.getData('label').text).toBe('ABILITY (2)');
+    expect(ability.getData('label').text).toBe('SICKLE (2)');
     expect(ability.getData('costIndicator').text).toBe('CD: 2T');
     expect(ability.getData('accent').fillAlpha).toBeLessThan(0.5);
     const flee = scene.children.getByName('btn_flee');
