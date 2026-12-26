@@ -161,16 +161,33 @@ export function chooseAction(
   policy: Policy
 ): 'attack' | 'ability' | 'defend' {
   const kit = getSpeciesKit(player.speciesId);
+  // Effective prices on this turn (Pteranodon's Thermal Soaring frees turn 1).
+  const abilityCost = kit.passive?.effectiveStaminaCost?.(kit.ability.staminaCost, {
+    turn: player.turn,
+    action: 'ability'
+  }) ?? kit.ability.staminaCost;
+  const attackCost = kit.passive?.effectiveStaminaCost?.(ATTACK_STAMINA_COST, {
+    turn: player.turn,
+    action: 'attack'
+  }) ?? ATTACK_STAMINA_COST;
   if (
     policy === 'intentAware' &&
     intent === 'heavy' &&
+    // Brace is usually redundant when a passive already rewards/protects the
+    // hit; only take it at low health where the extra mitigation matters.
     (!kit.passive?.thorns || player.hp < player.maxHp * 0.15) &&
     (!kit.passive?.defendHeal || player.hp < player.maxHp * 0.3)
   ) {
     return 'defend';
   }
-  if (player.cooldown === 0 && player.stamina >= kit.ability.staminaCost + attackReserve(policy, kit)) return 'ability';
-  if (player.stamina >= ATTACK_STAMINA_COST) return 'attack';
+  if (
+    player.cooldown === 0 &&
+    player.stamina >= abilityCost + attackReserve(policy, kit) &&
+    player.hp > player.maxHp * 0.15
+  ) {
+    return 'ability';
+  }
+  if (player.stamina >= attackCost) return 'attack';
   return 'defend';
 }
 
@@ -397,7 +414,11 @@ function simulateCombat(
     player.defending = false;
     if (player.hp <= 0 || foe.hp <= 0) break;
 
-    intent = chooseIntent({ hp: foe.hp, maxHp: foe.maxHp, previousIntent: intent }, rng);
+    // CombatScene keeps the queued intent when the enemy is stunned (no
+    // chooseIntent draw) and only rerolls it after the enemy actually acts.
+    if (!foeTick.stunned) {
+      intent = chooseIntent({ hp: foe.hp, maxHp: foe.maxHp, previousIntent: intent }, rng);
+    }
 
     // startPlayerTurn: player status tick, regeneration, cooldown.
     const playerTick = tickStatuses(player.statuses, player.hp);

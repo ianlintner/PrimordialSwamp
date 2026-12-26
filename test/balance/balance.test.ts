@@ -108,6 +108,20 @@ describe('sim bot policy', () => {
     expect(chooseAction(player, 'attack', 'intentBlind')).toBe('attack');
     expect(chooseAction(makePlayer('deinonychus', 200, 0), 'attack', 'intentBlind')).toBe('defend');
   });
+
+  it('prices Pteranodon turn-1 actions at zero stamina, like CombatScene', () => {
+    // Thermal Soaring: turn 1 ATTACK and ABILITY are free. The bot must not
+    // refuse an ability it can afford for free, and must not think a free
+    // attack needs 10 stamina.
+    const broke = makePlayer('pteranodon', 200, 0);
+    broke.turn = 1;
+    // A blind bot reserves stamina for a follow-up, so it settles on the free
+    // ATTACK rather than the ability, and never falls through to DEFEND.
+    expect(chooseAction(broke, 'attack', 'intentBlind')).toBe('attack');
+    const later = makePlayer('pteranodon', 200, 0);
+    later.turn = 2;
+    expect(chooseAction(later, 'attack', 'intentBlind')).toBe('defend');
+  });
 });
 
 describe('sim passive fidelity', () => {
