@@ -20,6 +20,9 @@ import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portrai
 import { portraitMapBinding } from '../utils/portraitMapBinding';
 import { biomeName, normalizeBiome } from '../systems/Biomes';
 
+/** Long enough to read a one-line result such as "A sudden storm! Lose 5 HP." */
+const OUTCOME_HOLD_MS = 3500;
+
 // The right sidebar is three fixed bands inside y=16..704. Keeping the bands
 // fixed (rather than growing with the trait list) is what stops a long run
 // from pushing TRAITS off the bottom of the canvas.
@@ -64,6 +67,8 @@ export class MapScene extends Phaser.Scene {
   private availablePulse?: Phaser.Tweens.Tween;
   private backdrop?: Backdrop;
   private transitioning = false;
+  /** What the last fossil/event node did, kept readable until the next move. */
+  private lastOutcome = '';
   /** Guards the one-time shutdown hook so repeated create() calls (Phaser
    * reuses scene instances) never stack duplicate once-listeners. */
   private backdropShutdownHooked = false;
@@ -91,6 +96,7 @@ export class MapScene extends Phaser.Scene {
         stamina: this.playerStamina,
         maxStamina: this.playerMaxStamina,
         fossils: this.fossils,
+        outcome: this.lastOutcome,
         nodes: this.nodes.flat().map((node) => ({
           id: node.id,
           type: node.type,
@@ -156,6 +162,7 @@ export class MapScene extends Phaser.Scene {
     // A scene restart reuses the input plugin; make sure a fade-out from the
     // previous visit cannot leave the map unclickable.
     this.transitioning = false;
+    this.lastOutcome = '';
     this.input.enabled = true;
 
     fadeInScene(this, 300);
@@ -983,6 +990,8 @@ export class MapScene extends Phaser.Scene {
     
     this.showMessage(`Found ${fossilsGained} fossil fragments!`, '#5f9d4a');
     this.updateStatsPanel();
+    // The panel was last drawn before the fossils were added.
+    refreshPortraitBinding();
   }
   
   private handleEventNode(node: MapNodeUI): void {
@@ -1026,21 +1035,28 @@ export class MapScene extends Phaser.Scene {
     this.leaveMap(SCENE_KEYS.REST, { dinosaur: this.selectedDinosaur, nodeId: node.id });
   }
   
+  /**
+   * Say what a node did. The banner used to start fading at once, so a storm
+   * that cost HP was unreadable within a second and never reached the portrait
+   * panel at all. It now holds before fading, and the panel keeps the line.
+   */
   private showMessage(text: string, color: string): void {
-    const message = this.add.text(GAME_CONFIG.WIDTH / 2, 80, text, {
-      fontSize: '18px',
+    this.lastOutcome = text;
+    this.children.getByName('mapOutcome')?.destroy();
+    const message = this.add.text(GAME_CONFIG.WIDTH / 2, 100, text, {
+      fontSize: '26px',
       color: color,
       fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold',
       backgroundColor: '#1a1a1a',
       padding: { x: 20, y: 10 }
-    }).setOrigin(0.5);
-    
+    }).setOrigin(0.5).setDepth(50).setName('mapOutcome');
+
     this.tweens.add({
       targets: message,
       alpha: 0,
-      y: 40,
-      duration: 2000,
-      ease: 'Power2',
+      delay: OUTCOME_HOLD_MS,
+      duration: 600,
       onComplete: () => message.destroy()
     });
   }

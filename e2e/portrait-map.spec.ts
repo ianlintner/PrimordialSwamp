@@ -196,3 +196,28 @@ test('portrait map panel survives rotation without stale actions [phone]', async
   expect(metrics.buttons.some((button) => button.id.startsWith('node_'))).toBe(true);
   expect(metrics.decisions).toMatch(/Depth 1\/5/);
 });
+
+test('the panel says what a fossil or event node did [phone]', async ({ page }) => {
+  await boot(page, { width: 390, height: 664 });
+  await reachMap(page);
+  const decision = page.locator('[data-testid="ps-portrait-panel"] [data-role="decision"]');
+  const visitNextAs = async (type: string): Promise<void> => {
+    await page.evaluate((nodeType) => {
+      const map = (window as any).__psGame.scene.getScene('MapScene');
+      map.nodes.flat().find((n: any) => n.available && !n.visited).type = nodeType;
+      Math.random = () => 0.5; // event: the storm; fossil site: 7 fossils
+    }, type);
+    await page.locator('[data-action^="node_"]').first().tap();
+  };
+
+  await visitNextAs('event');
+  await expect(decision).toContainText('A sudden storm! Lose 5 HP.');
+  // The canvas banner is gone by now; the panel still explains the lost HP.
+  await page.waitForTimeout(4500);
+  await expect(decision).toContainText('A sudden storm! Lose 5 HP.');
+
+  await visitNextAs('resource');
+  await expect(decision).toContainText('Found 7 fossil fragments!');
+  await expect(decision, 'the total includes the fossils just found').toContainText('· 7 fossils.');
+  await capture(page, 'ps-map-outcome-390x664.png');
+});
