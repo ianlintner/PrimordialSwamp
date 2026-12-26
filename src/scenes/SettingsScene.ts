@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
-import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
+import { SCENE_KEYS, GAME_CONFIG, TYPOGRAPHY } from '../utils/Constants';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
 
@@ -22,6 +25,9 @@ export class SettingsScene extends Phaser.Scene {
   private reducedMotion: boolean = false;
   /** Id of the panel currently being built; tags members for the layout spec. */
   private currentPanel = '';
+  private navigation?: MenuNavigation;
+  /** Track extents per slider key; keyboard/gamepad steps reuse the drag handler. */
+  private sliderTracks = new Map<string, { minX: number; maxX: number }>();
 
   constructor() {
     super({ key: SCENE_KEYS.SETTINGS });
@@ -94,6 +100,67 @@ export class SettingsScene extends Phaser.Scene {
       this.saveSettings();
       this.scene.start(SCENE_KEYS.MENU);
     });
+
+    // Keyboard/gamepad parity: arrows walk the six controls plus Back,
+    // Enter/Space/A clicks the focused control through the same handler the
+    // pointer uses, and Escape/B saves and returns to the menu.
+    const keys = ['masterVolume', 'musicVolume', 'sfxVolume', 'muted', 'highContrast', 'reducedMotion'];
+    const items: MenuNavItem[] = keys.map((key) => {
+      const control = this.children.getByName(`settings:${key}`) as Phaser.GameObjects.GameObject & {
+        x: number; y: number; emit: (event: string, ...args: unknown[]) => void;
+      };
+      const isSlider = this.sliderTracks.has(key);
+      // The slider's interactive object is the knob, which sits wherever the
+      // current value is. The focus ring must frame the whole 150px track
+      // centred on the control column (CONTROL_OFFSET), not the knob.
+      const track = this.sliderTracks.get(key);
+      const centerX = track ? (track.minX + track.maxX) / 2 : control.x;
+      return {
+        // Item ids double as pointer-hover target names: the controls are
+        // already named `settings:<key>` for the layout spec, so the shared
+        // helper's default `getByName(id)` finds them.
+        id: `settings:${key}`,
+        x: isSlider ? centerX : control.x,
+        y: control.y,
+        width: isSlider ? 180 : 80,
+        height: 40,
+        activate: () => {
+          if (!isSlider) {
+            control.emit('pointerdown');
+            return;
+          }
+          // Sliders: cycle the value in 10% steps (wrapping at 100%) and feed
+          // the resulting knob position to the same drag handler the pointer
+          // uses. The handler clamps to the track and updates the fill and
+          // the readout, so keyboard, gamepad and pointer never disagree.
+          const current = (this as unknown as Record<string, number>)[key];
+          const value = current >= 0.99 ? 0 : Math.min(1, Math.round((current + 0.1) * 100) / 100);
+          const minX = track?.minX ?? control.x - 75;
+          const maxX = track?.maxX ?? control.x + 75;
+          control.emit('drag', undefined as never, minX + value * (maxX - minX));
+        }
+      };
+    });
+    items.push({
+      id: 'settings-back',
+      x: backBtn.x,
+      y: backBtn.y,
+      width: 320,
+      height: 60,
+      activate: () => {
+        this.saveSettings();
+        this.scene.start(SCENE_KEYS.MENU);
+      }
+    });
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: 0,
+      back: () => {
+        this.saveSettings();
+        this.scene.start(SCENE_KEYS.MENU);
+      }
+    });
   }
 
   private createPanel(x: number, y: number, title: string, options: any[], spacing = 70): void {
@@ -136,6 +203,7 @@ export class SettingsScene extends Phaser.Scene {
     const sliderWidth = 150;
     const sliderHeight = 20;
     const accessibleName = `settings:${key}`;
+    this.sliderTracks.set(key, { minX: x - sliderWidth / 2, maxX: x + sliderWidth / 2 });
 
     // Background track
     const track = this.add.rectangle(x, y, sliderWidth, 8, 0x444444);

@@ -5,6 +5,9 @@ import { GameStateManager } from '../managers/GameStateManager';
 import { drawSpecies } from '../art/DinoArt';
 import dinosaursData from '../data/dinosaurs.json';
 import { Sfx } from '../audio/Sfx';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 import { refreshPortraitBinding } from '../ui/portraitShell';
 import { speciesSelectionBinding } from '../utils/portraitSelectionBinding';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
@@ -80,6 +83,7 @@ export class CharacterSelectScene extends Phaser.Scene {
   private pageText?: Phaser.GameObjects.Text;
   private titleShadow?: Phaser.GameObjects.Text;
   private titleMain?: Phaser.GameObjects.Text;
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.CHARACTER_SELECT });
@@ -182,6 +186,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.pagerObjects = [];
     this.titleShadow = undefined;
     this.titleMain = undefined;
+    this.navigation = undefined;
     this.clearBannerTimer();
 
     // Meta is re-read here, on scene entry, never at class construction.
@@ -238,8 +243,68 @@ export class CharacterSelectScene extends Phaser.Scene {
     );
     startButton.setName('startButton');
 
-    // Enter starts a run once a dinosaur is selected.
-    this.input.keyboard?.on('keydown-ENTER', () => this.startRun());
+    // The shared helper owns Enter/Space; no separate scene-level Enter handler
+    // exists, so focus on BACK cannot accidentally start a run.
+    this.installNavigation();
+  }
+
+  /** Shared keyboard/gamepad focus for cards, pager, biome, start and back. */
+  private installNavigation(): void {
+    const { WIDTH } = GAME_CONFIG;
+    const species = this.pageSpecies();
+    const cardWidth = 300;
+    const cardSpacing = 40;
+    const totalWidth = (cardWidth * species.length) + (cardSpacing * (species.length - 1));
+    const startX = (WIDTH - totalWidth) / 2 + cardWidth / 2;
+    const items: MenuNavItem[] = species.map((dino, i) => ({
+      id: `species-${dino.id}`,
+      x: startX + i * (cardWidth + cardSpacing),
+      y: CARD_Y,
+      width: cardWidth,
+      height: 420,
+      enabled: () => this.isSelectable(dino),
+      activate: () => this.selectDinosaur(dino.id as DinosaurType)
+    }));
+    items.push(
+      {
+        id: 'species-prev',
+        x: 400, y: 660, width: 160, height: 52,
+        enabled: () => this.currentPage > 0,
+        activate: () => this.changePage(-1)
+      },
+      {
+        id: 'species-next',
+        x: 880, y: 660, width: 160, height: 52,
+        enabled: () => this.currentPage < this.pageCount - 1,
+        activate: () => this.changePage(1)
+      },
+      {
+        id: 'species-biome',
+        x: WIDTH / 2, y: BIOME_Y, width: 360, height: 52,
+        activate: () => this.toggleBiome()
+      },
+      {
+        id: 'species-start',
+        x: WIDTH - 100, y: GAME_CONFIG.HEIGHT - 60, width: 140, height: 40,
+        enabled: () => Boolean(this.selectedDinosaur),
+        activate: () => this.startRun()
+      },
+      {
+        id: 'species-back',
+        x: 100, y: GAME_CONFIG.HEIGHT - 60, width: 140, height: 40,
+        activate: () => this.backToMenu()
+      }
+    );
+    if (!this.navigation) {
+      this.navigation = enableMenuNavigation(this, {
+        items,
+        initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false)),
+        back: () => this.backToMenu(),
+        hint: { x: WIDTH / 2, y: 616, originX: 0.5, originY: 0.5 }
+      });
+    } else {
+      this.navigation.setItems(items);
+    }
   }
 
   /** Cancel any pending award timer and drop its reference. */
@@ -358,6 +423,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.currentPage = target;
     this.selectedDinosaur = null;
     this.rebuildCards();
+    this.installNavigation();
     refreshPortraitBinding();
   }
 
@@ -513,12 +579,16 @@ export class CharacterSelectScene extends Phaser.Scene {
     const description = this.add.text(0, selectable ? 98 : 32,
       selectable ? kitCopy : requirement, {
         fontSize: selectable ? '12px' : '14px',
-        color: selectable ? '#b8c8ba' : '#ffd43b',
+        color: selectable ? '#d8e8db' : '#ffd43b',
         fontFamily: 'Courier New, monospace',
         wordWrap: { width: innerWidth },
         align: 'center',
         lineSpacing: 1
-      }).setOrigin(0.5, 0).setName(`description:${dinoData.id}`);
+      })
+      .setOrigin(0.5, 0)
+      // Every card keeps readable ink at the base size, selected or not.
+      .setAlpha(1)
+      .setName(`description:${dinoData.id}`);
 
     container.add([shadow, bg, accent, iconBg, dinoGraphics, name, roleBg, role, detail, description]);
 
@@ -567,8 +637,8 @@ export class CharacterSelectScene extends Phaser.Scene {
     const container = this.add.container(0, startY);
     const left = -width / 2;
     const right = width / 2;
-    const labelColumn = 36; // 'ATK' at 11px mono is ~20px wide
-    const valueColumn = 36; // '150' is ~20px wide
+    const labelColumn = 42; // 'ATK' at 13px mono fits with padding
+    const valueColumn = 42; // '150' at 13px mono fits with padding
     const barX = left + labelColumn;
     const barWidth = width - labelColumn - valueColumn;
     const barHeight = 8;
@@ -579,8 +649,8 @@ export class CharacterSelectScene extends Phaser.Scene {
 
       // Label
       const label = this.add.text(left, y, stat.label, {
-        fontSize: '11px',
-        color: '#b8c8ba',
+        fontSize: '13px',
+        color: '#d8e8db',
         fontFamily: 'Courier New, monospace'
       });
 
@@ -598,7 +668,7 @@ export class CharacterSelectScene extends Phaser.Scene {
 
       // Value text
       const value = this.add.text(right, y, stat.value.toString(), {
-        fontSize: '11px',
+        fontSize: '13px',
         color: '#ffffff',
         fontFamily: 'Courier New, monospace'
       }).setOrigin(1, 0);
@@ -657,6 +727,16 @@ export class CharacterSelectScene extends Phaser.Scene {
         yoyo: true,
         ease: 'Power2'
       });
+    }
+
+    // Full description at a larger size belongs to the selected animal only;
+    // every other card keeps its text (for layout proofs) at the base size.
+    for (const [id, card] of this.dinosaurCards) {
+      const desc = card.getByName?.(`description:${id}`) as Phaser.GameObjects.Text | undefined;
+      if (!desc?.setFontSize || !desc.setY) continue;
+      const isSelected = id === dinosaur;
+      desc.setFontSize(isSelected ? 16 : 12).setAlpha(1);
+      desc.setY(isSelected ? 100 : 116);
     }
 
     // Enable start button

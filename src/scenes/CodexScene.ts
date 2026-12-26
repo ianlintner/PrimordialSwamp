@@ -1,4 +1,7 @@
 import Phaser from 'phaser';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 import { CODEX_PANEL_BG, drawSpecies } from '../art/DinoArt';
@@ -52,6 +55,8 @@ export class CodexScene extends Phaser.Scene {
   private detailObjects: Phaser.GameObjects.GameObject[] = [];
   private pageLabel?: Phaser.GameObjects.Text;
 
+  private navigation?: MenuNavigation;
+
   constructor() {
     super({ key: SCENE_KEYS.CODEX });
   }
@@ -70,6 +75,60 @@ export class CodexScene extends Phaser.Scene {
     this.createBackButton();
     this.showPage(0);
     this.selectEntry(0);
+    this.installNavigation();
+  }
+
+  private installNavigation(): void {
+    const items: MenuNavItem[] = this.rows.map((row, i) => ({
+      id: `codex-row-${i}`,
+      x: LIST_PANEL.x + 20 + ROW_WIDTH / 2,
+      y: ROW_START_Y + i * ROW_HEIGHT,
+      width: ROW_WIDTH,
+      height: 44,
+      enabled: () => Boolean(row.id),
+      onFocus: () => {
+        if (row.id) {
+          row.bg.setFillStyle(0x2f5f3c);
+          row.text.setColor('#ffffff');
+        }
+      },
+      onBlur: () => this.refreshRow(i),
+      activate: () => this.selectEntry(i)
+    }));
+    items.push(
+      {
+        id: 'codex-prev',
+        x: LIST_PANEL.x + 90,
+        y: LIST_PANEL.y + LIST_PANEL.height - 32,
+        width: 150,
+        height: 36,
+        enabled: () => this.page > 0,
+        activate: () => this.showPage(this.page - 1)
+      },
+      {
+        id: 'codex-next',
+        x: LIST_PANEL.x + LIST_PANEL.width - 90,
+        y: LIST_PANEL.y + LIST_PANEL.height - 32,
+        width: 150,
+        height: 36,
+        enabled: () => this.page < Math.ceil(this.entries.length / PAGE_SIZE) - 1,
+        activate: () => this.showPage(this.page + 1)
+      },
+      {
+        id: 'codex-back',
+        x: 120,
+        y: GAME_CONFIG.HEIGHT - 42,
+        width: 180,
+        height: 44,
+        activate: () => this.scene.start(SCENE_KEYS.MENU)
+      }
+    );
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: 0,
+      back: () => this.scene.start(SCENE_KEYS.MENU)
+    });
   }
 
   private createBackground(): void {

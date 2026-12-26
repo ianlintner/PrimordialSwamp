@@ -81,6 +81,10 @@ const config: Phaser.Types.Core.GameConfig = {
     autoCenter: Phaser.Scale.NO_CENTER
   },
   pixelArt: true,
+  input: {
+    // Menu scenes poll gamepad D-pad/A/B through the shared navigation helper.
+    gamepad: true
+  },
   physics: {
     default: 'arcade',
     arcade: {

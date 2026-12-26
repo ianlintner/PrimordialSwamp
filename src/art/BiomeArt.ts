@@ -260,7 +260,12 @@ export function createMenuBackdrop(
 
   const frame = make('menu:foreground');
   fernThicket(frame, w, h, 540, 0x2b4b35, random);
-  theropodBust(frame, w - 86, 520, 1.05, 0x0c1714, true);
+  // Backlight halo lifts the silhouette off the canopy without flattening the
+  // dusk mood: a narrow warm wash behind the animal, not a bright fill.
+  frame.fillStyle(0x5b7d5c, 0.16);
+  frame.fillEllipse(w - 130, 420, 300, 420);
+  // Silhouette is a readable mid-tone, not near-black on dark canopy.
+  theropodBust(frame, w - 86, 520, 1.05, 0x385c45, true);
   // Left framing is lower so the title block keeps its contrast.
   fern(frame, 24, 620, 150, 0x213b2b, false);
 
