@@ -830,7 +830,15 @@ test('layout: CombatScene art stays put and opaque under reducedMotion', async (
         scene.tweens.getTweensOf(scene.children.getByName(name)).length;
       return { player: count('playerSprite'), enemy: count('enemySprite') };
     });
-  const idle = await tweensOf();
+  const idle = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const count = (name: string): number =>
+      scene.tweens.getTweensOf(scene.children.getByName(name)).length;
+    // A defend telegraph is a static crouch; every other intent breathes.
+    scene.intent = 'attack';
+    scene.applyIntentPosture();
+    return { player: count('playerSprite'), enemy: count('enemySprite') };
+  });
   expect(idle.player, 'idle breathing tween with motion allowed').toBeGreaterThan(0);
   expect(idle.enemy, 'idle breathing tween with motion allowed').toBeGreaterThan(0);
 
