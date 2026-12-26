@@ -24,9 +24,12 @@ export interface MenuNavItem {
   height: number;
   enabled?: () => boolean;
   activate: () => void;
-  /** Optional pointer-over/out hooks so focus and mouse state agree. */
+  /** Optional focus hooks: the scene mirrors them on its own visual state. */
   onFocus?: () => void;
   onBlur?: () => void;
+  /** Pointer-over target (defaults to the scene object named `id`). The
+   * pointer hover moves keyboard focus so only one item ever looks active. */
+  hoverTarget?: Phaser.GameObjects.GameObject;
 }
 
 export interface MenuNavOptions {
@@ -40,6 +43,12 @@ export interface MenuNavOptions {
   showHint?: boolean;
   /** Set false for overlay scenes that need input parity without chrome. */
   visual?: boolean;
+  /**
+   * Pick the focus index from the item list, re-evaluated whenever an item
+   * is activated and the stored focus is on a now-disabled entry (a trait
+   * pick, a map node that becomes visited). Defaults to staying put.
+   */
+  resolveIndex?: (items: MenuNavItem[]) => number;
 }
 
 export interface MenuNavigation {
@@ -141,6 +150,49 @@ export function enableMenuNavigation(
 
   const enabled = (item: MenuNavItem): boolean => item.enabled?.() !== false;
 
+  const clampIndex = (next: number): number => {
+    if (!items.length) return 0;
+    return Math.min(Math.max(0, next), items.length - 1);
+  };
+
+  /** Index the scene's resolver (or the original focus) wants right now. */
+  const resolve = (): number => (options.resolveIndex ? options.resolveIndex(items) : index);
+
+  /**
+   * Pointer hover moves keyboard focus to that item, so hovering never leaves
+   * two controls looking active. Uses the item's hoverTarget or the scene
+   * object named like the item id (scene-named controls only; container
+   * children carry their own hover hooks instead).
+   */
+  const pointerHandlers = new Map<Phaser.GameObjects.GameObject, () => void>();
+  const bindPointer = (): void => {
+    for (const item of items) {
+      const target = item.hoverTarget ?? scene.children?.getByName?.(item.id);
+      if (!target?.on || !target.off || pointerHandlers.has(target)) continue;
+      const handler = (): void => {
+        // A hovered item that cannot be activated never steals focus.
+        if (!enabled(item)) return;
+        const at = items.indexOf(item);
+        if (at < 0) return;
+        const prev = items[index];
+        api.focus(at);
+        // api.focus() is a no-op when the hovered item already has focus;
+        // its own hover highlight still applies then. A different item that
+        // was hovered earlier (e.g. across a rebuild) must lose its hover fill
+        // so only one item ever looks active.
+        if (prev !== item) {
+          (prev as unknown as { setFillStyle?: (c: number) => void })?.setFillStyle?.(0x2a2a2a);
+        }
+      };
+      pointerHandlers.set(target, handler);
+      target.on('pointerover', handler);
+    }
+  };
+  const unbindPointer = (): void => {
+    for (const [target, handler] of pointerHandlers) target.off?.('pointerover', handler);
+    pointerHandlers.clear();
+  };
+
   const api: MenuNavigation = {
     get focusIndex() {
       return index;
@@ -175,15 +227,31 @@ export function enableMenuNavigation(
       if (!item || !enabled(item)) return;
       Sfx.getInstance().play('uiClick');
       item.activate();
+      // The activation may have disabled the focused item (trait picked, node
+      // visited). Move the focus to a live item so the ring never sits on a
+      // dead control and Enter keeps working.
+      if (!destroyed && !enabled(items[index])) {
+        const next = resolve();
+        if (next !== index) api.focus(next);
+      }
     },
     setItems(nextItems: MenuNavItem[]): void {
+      unbindPointer();
       items = nextItems;
-      index = Math.min(index, Math.max(0, items.length - 1));
+      bindPointer();
+      // Keep the current index; only a resolver moves it, and only when the
+      // stored item is gone or disabled (a caller that re-lists items such as
+      // species paging keeps its focus while it still exists).
+      if (options.resolveIndex && (!items[index] || !enabled(items[index]))) {
+        index = clampIndex(resolve());
+      }
+      index = clampIndex(index);
       draw();
     },
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
+      unbindPointer();
       keyboard.forEach((handler, eventName) => {
         scene.input?.keyboard?.off?.(eventName, handler);
       });
@@ -312,6 +380,7 @@ export function enableMenuNavigation(
     scene.events?.off?.('resume', onPadReset);
   });
   items[index]?.onFocus?.();
+  bindPointer();
   draw();
   return api;
 }

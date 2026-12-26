@@ -584,8 +584,9 @@ export class CharacterSelectScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0)
       // Only the selected species shows its full description at full ink;
-      // the others stay faint so the card grid remains scannable.
-      .setAlpha(selectable ? 0.25 : 1)
+      // the others keep readable ink at the base size so the card grid stays
+      // scannable without dropping below the contrast floor.
+      .setAlpha(1)
       .setName(`description:${dinoData.id}`);
 
     container.add([shadow, bg, accent, iconBg, dinoGraphics, name, roleBg, role, detail, description]);
@@ -728,12 +729,12 @@ export class CharacterSelectScene extends Phaser.Scene {
     }
 
     // Full description at a larger size belongs to the selected animal only;
-    // every other card keeps its text (for layout proofs) but stays faint.
+    // every other card keeps its text (for layout proofs) at the base size.
     for (const [id, card] of this.dinosaurCards) {
       const desc = card.getByName?.(`description:${id}`) as Phaser.GameObjects.Text | undefined;
       if (!desc?.setFontSize || !desc.setY) continue;
       const isSelected = id === dinosaur;
-      desc.setFontSize(isSelected ? 16 : 12).setAlpha(isSelected ? 1 : 0.25);
+      desc.setFontSize(isSelected ? 16 : 12).setAlpha(1);
       desc.setY(isSelected ? 100 : 116);
     }
 

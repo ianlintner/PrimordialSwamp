@@ -1,0 +1,354 @@
+import { expect, test, type Page } from '@playwright/test';
+import { clickWhere, gameSnapshot, waitForScene } from './helpers';
+
+/**
+ * Regression coverage for the shared keyboard/gamepad menu contract beyond the
+ * title-to-combat path in keyboard-start.spec.ts:
+ * - Settings: keyboard/gamepad slider steps land on the exact percentage and
+ *   Back persists that value (a stale knob-centre maths bug is the trap here).
+ * - Rest > Study: a keyboard/gamepad pick actually selects the trait and
+ *   enables CONTINUE (a scene-level getByName on a container child silently
+ *   returned null).
+ * - Modal guard: input under the first-run field guide never activates the
+ *   paused map.
+ * - Codex, Victory and Combat gamepad parity.
+ */
+
+const SEED = 'ps-keys-start';
+const SAVE_KEY = 'primordial_swamp_save_v1';
+
+async function savedSettings(page: Page): Promise<any> {
+  return page.evaluate((key) => {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw).settings : null;
+  }, SAVE_KEY);
+}
+
+async function installFakeGamepad(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const pad = {
+      id: 'PS Test Pad',
+      index: 0,
+      connected: true,
+      mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
+      vibrationActuator: null
+    };
+    (window as any).__psPad = pad;
+    const nav = navigator as Navigator & { getGamepads?: () => unknown[] };
+    nav.getGamepads = () => [pad];
+    window.dispatchEvent(new Event('gamepadconnected'));
+  });
+}
+
+/** Press and release one gamepad button inside the page for ~60ms (one tick). */
+async function tapPad(page: Page, index: number): Promise<void> {
+  await page.evaluate(
+    ({ index }) =>
+      new Promise<void>((resolve) => {
+        const pad = (window as any).__psPad;
+        pad.buttons[index] = { pressed: true, value: 1, touched: true };
+        setTimeout(() => {
+          pad.buttons[index] = { pressed: false, value: 0, touched: false };
+          resolve();
+        }, 60);
+      }),
+    { index }
+  );
+  await page.waitForTimeout(140);
+}
+
+async function focusedId(page: Page, sceneKey: string): Promise<string | undefined> {
+  return page.evaluate((key) => {
+    const scene = (window as any).__psGame.scene.getScene(key);
+    return scene?.navigation?.focusedId;
+  }, sceneKey);
+}
+
+async function focusItem(page: Page, sceneKey: string, id: string, pad: boolean): Promise<void> {
+  for (let i = 0; i < 24; i++) {
+    if ((await focusedId(page, sceneKey)) === id) return;
+    if (pad) await tapPad(page, 13);
+    else await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(120);
+  }
+  throw new Error(`could not focus ${id} in ${sceneKey}; focused ${await focusedId(page, sceneKey)}`);
+}
+
+/** A saved run with a known fossil balance so Rest options are affordable. */
+async function startRunWithFossils(page: Page, fossils: number): Promise<void> {
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Enter'); // select first card
+  await focusItem(page, 'CharacterSelectScene', 'species-start', false);
+  await page.keyboard.press('Enter');
+  // First-run field guide: dismiss it (Enter), then fund the saved run.
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes, { timeout: 15_000 })
+    .toContain('HowToScene');
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(500);
+  await page.evaluate(({ key, amount }) => {
+    const save = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (!save?.currentRun) throw new Error('no saved run to fund');
+    save.currentRun.fossilsCollected = amount;
+    save.currentRun.fossilsSpent = 0;
+    save.currentRun.pendingRestNodeId = undefined;
+    localStorage.setItem(key, JSON.stringify(save));
+  }, { key: SAVE_KEY, amount: fossils });
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(700);
+  await clickWhere(page, 'CONTINUE RUN', (c) => c.scene === 'MenuScene' && c.label === 'CONTINUE RUN');
+  await waitForScene(page, 'MapScene', 20_000);
+  await page.waitForTimeout(600);
+}
+
+async function makeFirstNodeRest(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MapScene');
+    const node = scene.nodes?.[0]?.[0];
+    if (!node) throw new Error('no first map node');
+    node.type = 'rest';
+    node.available = true;
+    return node.id as string;
+  });
+}
+
+async function settingValue(page: Page, key: string): Promise<string> {
+  return page.evaluate((k) => {
+    const scene = (window as any).__psGame.scene.getScene('SettingsScene');
+    return scene?.children?.getByName?.(`settings:${k}:value`)?.text ?? '';
+  }, key);
+}
+
+for (const mode of ['keyboard', 'gamepad'] as const) {
+  test(`settings ${mode}: slider steps hit exact values and Back saves them`, async ({ page }) => {
+    await installFakeGamepad(page);
+    await page.goto(`/?seed=${SEED}`);
+    await waitForScene(page, 'MenuScene');
+    await page.waitForTimeout(800);
+    if (mode === 'keyboard') {
+      await focusItem(page, 'MenuScene', 'menu-2', false); // SETTINGS
+      await page.keyboard.press('Enter');
+    } else {
+      await focusItem(page, 'MenuScene', 'menu-2', true);
+      await tapPad(page, 0);
+    }
+    await waitForScene(page, 'SettingsScene');
+    await page.waitForTimeout(900);
+
+    // Master starts at 100%, music at 50%, sfx at 80% (defaults).
+    expect(await settingValue(page, 'masterVolume')).toBe('100%');
+    expect(await settingValue(page, 'musicVolume')).toBe('50%');
+    expect(await settingValue(page, 'sfxVolume')).toBe('80%');
+
+    await focusItem(page, 'SettingsScene', 'settings:masterVolume', mode === 'gamepad');
+    // One step from 100% wraps to 0% (not 50% as with the old knob maths).
+    if (mode === 'keyboard') await page.keyboard.press('Enter');
+    else await tapPad(page, 0);
+    await page.waitForTimeout(200);
+    expect(await settingValue(page, 'masterVolume')).toBe('0%');
+    // Next press: 0 -> 10.
+    if (mode === 'keyboard') await page.keyboard.press('Enter');
+    else await tapPad(page, 0);
+    await page.waitForTimeout(200);
+    expect(await settingValue(page, 'masterVolume')).toBe('10%');
+
+    // sfx from 80% -> 90% exactly (old bug: clamped straight to 100%).
+    await focusItem(page, 'SettingsScene', 'settings:sfxVolume', mode === 'gamepad');
+    if (mode === 'keyboard') await page.keyboard.press('Enter');
+    else await tapPad(page, 0);
+    await page.waitForTimeout(200);
+    expect(await settingValue(page, 'sfxVolume')).toBe('90%');
+
+    // Back persists exactly those numbers.
+    await focusItem(page, 'SettingsScene', 'settings-back', mode === 'gamepad');
+    if (mode === 'keyboard') await page.keyboard.press('Enter');
+    else await tapPad(page, 0);
+    await waitForScene(page, 'MenuScene');
+    await page.waitForTimeout(600);
+    const settings = await savedSettings(page);
+    expect(settings.masterVolume).toBeCloseTo(0.1, 5);
+    expect(settings.sfxVolume).toBeCloseTo(0.9, 5);
+  });
+}
+
+for (const mode of ['keyboard', 'gamepad'] as const) {
+  test(`rest > study ${mode}: a pick acquires the trait and CONTINUE commits`, async ({ page }) => {
+    await installFakeGamepad(page);
+    await startRunWithFossils(page, 40);
+    const nodeId = await makeFirstNodeRest(page);
+    if (mode === 'keyboard') {
+      // Map focus starts on the first reachable node.
+      await page.keyboard.press('Enter');
+    } else {
+      await tapPad(page, 0);
+    }
+    await waitForScene(page, 'RestScene');
+    await page.waitForTimeout(700);
+
+    // Arrow/D-pad to STUDY (third enabled option) and confirm.
+    await focusItem(page, 'RestScene', 'rest_study', mode === 'gamepad');
+    if (mode === 'keyboard') await page.keyboard.press('Enter');
+    else await tapPad(page, 0);
+    await page.waitForTimeout(700);
+
+    const offers = (await gameSnapshot(page)).clickables
+      .filter((c) => c.scene === 'RestScene' && c.name.startsWith('traitOffer_'))
+      .map((c) => c.name.replace('traitOffer_', ''));
+    expect(offers).toHaveLength(3);
+
+    // Focus the first trait card (rest-trait-<id>) and pick it.
+    await focusItem(page, 'RestScene', `rest-trait-${offers[0]}`, mode === 'gamepad');
+    if (mode === 'keyboard') await page.keyboard.press('Enter');
+    else await tapPad(page, 0);
+    await page.waitForTimeout(400);
+
+    const state = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('RestScene');
+      return {
+        chosen: scene?.chosenTraitId,
+        focused: scene?.navigation?.focusedId,
+        continueAlpha: scene?.children?.getByName?.('rest_continue')?.alpha
+      };
+    });
+    expect(state.chosen).toBe(offers[0]);
+    // Ring moved off the now-disabled cards onto CONTINUE.
+    expect(state.focused).toBe('rest-continue');
+    expect(state.continueAlpha).toBe(1);
+
+    // Enter/A on the focused CONTINUE commits the purchase exactly once.
+    if (mode === 'keyboard') await page.keyboard.press('Enter');
+    else await tapPad(page, 0);
+    await waitForScene(page, 'MapScene', 20_000);
+    await page.waitForTimeout(400);
+    const after = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) || 'null'), SAVE_KEY);
+    expect(after.currentRun.fossilsSpent).toBe(20);
+    expect(after.currentRun.traits).toContain(offers[0]);
+    expect(after.currentRun.nodesVisited).toContain(nodeId);
+  });
+}
+
+test('modal guard: keyboard/gamepad under the field guide never moves the paused map', async ({ page }) => {
+  await installFakeGamepad(page);
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Enter');
+  await focusItem(page, 'CharacterSelectScene', 'species-start', false);
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'HowToScene');
+  await page.waitForTimeout(500);
+  const scenesBefore = (await gameSnapshot(page)).scenes;
+
+  // While the guide is up, Enter / A dismisses the guide only: the paused map
+  // behind it must not also activate a node (which would jump to combat).
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  const scenesAfter = (await gameSnapshot(page)).scenes;
+  expect(scenesAfter).toContain('MapScene');
+  expect(scenesAfter).not.toContain('CombatScene');
+  expect(scenesBefore).toContain('HowToScene');
+
+  // Map still responds after the guide: a single D-pad A selects the focused
+  // first node and enters combat.
+  await tapPad(page, 0);
+  await waitForScene(page, 'CombatScene');
+});
+
+async function dismissHowToByPad(page: Page): Promise<void> {
+  // A on the guide dismisses it; the guide's own nav is re-armed after a
+  // short delay, so wait for the A press to register.
+  for (let i = 0; i < 20; i++) {
+    const scenes = (await gameSnapshot(page)).scenes;
+    if (!scenes.includes('HowToScene')) return;
+    await tapPad(page, 0);
+    await page.waitForTimeout(200);
+  }
+  throw new Error('field guide did not dismiss on gamepad A');
+}
+
+test('codex: keyboard moves to the back entry and Escape returns to the menu', async ({ page }) => {
+  await installFakeGamepad(page);
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await focusItem(page, 'MenuScene', 'menu-1', false); // CODEX
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'CodexScene');
+  await page.waitForTimeout(700);
+  expect(await focusedId(page, 'CodexScene')).toBeTruthy();
+  await page.keyboard.press('Escape');
+  await waitForScene(page, 'MenuScene');
+});
+
+test('victory: gamepad A on NEW RUN leaves for species select', async ({ page }) => {
+  await installFakeGamepad(page);
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const game = (window as any).__psGame;
+    game.scene.getScene('MenuScene').scene.start('VictoryScene', {
+      dinosaur: 'deinonychus',
+      depth: 5,
+      combatsWon: 5,
+      fossilsCollected: 30,
+      runDurationMs: 60_000
+    });
+  });
+  await waitForScene(page, 'VictoryScene');
+  await page.waitForTimeout(1400); // fade-in plus the shared 180ms pad arming window
+  await tapPad(page, 0);
+  await waitForScene(page, 'CharacterSelectScene');
+});
+
+test('combat: gamepad A performs the focused action after reaching turn 1', async ({ page }) => {
+  await installFakeGamepad(page);
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await tapPad(page, 0); // START NEW RUN
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(900);
+  await tapPad(page, 0); // select first card
+  await focusItem(page, 'CharacterSelectScene', 'species-start', true);
+  await tapPad(page, 0); // START RUN
+  // First-run field guide: dismiss with gamepad A, not a keyboard press.
+  await waitForScene(page, 'HowToScene');
+  await page.waitForTimeout(400);
+  await dismissHowToByPad(page);
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(500);
+  await tapPad(page, 0); // select first map node -> combat
+  await waitForScene(page, 'CombatScene');
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__psGame.scene.getScene('CombatScene')?.playerCanAct))
+    .toBe(true);
+  const before = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return { enemyHp: scene.enemy.hp, turn: scene.turn };
+  });
+  await page.waitForTimeout(300); // let the gamepad arm after the scene transition
+  await tapPad(page, 0); // A = ATTACK
+  await expect
+    .poll(async () =>
+      page.evaluate(() => (window as any).__psGame.scene.getScene('CombatScene')?.turn)
+    )
+    .toBeGreaterThan(before.turn);
+  const after = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return { enemyHp: scene.enemy.hp };
+  });
+  expect(after.enemyHp).toBeLessThan(before.enemyHp);
+});

@@ -262,6 +262,13 @@ export class MapScene extends Phaser.Scene {
     this.navigation = enableMenuNavigation(this, {
       items,
       initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false)),
+      // A visited node / resource node disables itself on activation; the
+      // resolver walks the ring to the next still-available node so Enter
+      // keeps working without an extra arrow press.
+      resolveIndex: (list) => {
+        const first = list.findIndex((item) => item.enabled?.() !== false);
+        return first < 0 ? 0 : first;
+      },
       hint: { x: GAME_CONFIG.WIDTH - 24, y: GAME_CONFIG.HEIGHT - 24 }
     });
 

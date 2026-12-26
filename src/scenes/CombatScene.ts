@@ -759,6 +759,80 @@ export class CombatScene extends Phaser.Scene {
     for (const [event, action] of bindings) {
       this.input.keyboard?.on(event, () => this.actionCallbacks[action]());
     }
+    this.bindGamepadActions();
+  }
+
+  /**
+   * Gamepad parity for the combat action row. D-pad left/right (or stick)
+   * moves a highlight across ATTACK/DEFEND/ABILITY/FLEE and A presses the
+   * highlighted action through the same `actionCallbacks` the keyboard and
+   * pointer use. B stays unused so nothing collides with the shared menu
+   * contract (which never runs in combat).
+   *
+   * The active actions are the four combat buttons; the callback table is
+   * rebuilt on every create(), so the poll reads it lazily.
+   */
+  private bindGamepadActions(): void {
+    const actions = ['attack', 'defend', 'ability', 'flee'] as const;
+    type ActionId = (typeof actions)[number];
+    let index = 0;
+    let previousButtons: boolean[] = [];
+    let ready = false;
+    let repeatAt = 0;
+    const DEADZONE = 0.5;
+    const REPEAT_MS = 260;
+
+    const highlight = (): void => {
+      for (let i = 0; i < actions.length; i++) {
+        const container = this.children.getByName(`btn_${actions[i]}`) as
+          | (Phaser.GameObjects.Container & { scaleX?: number; scaleY?: number })
+          | null;
+        if (!container) continue;
+        container.setScale?.(i === index ? 1.05 : 1);
+      }
+    };
+    const move = (delta: number): void => {
+      index = (index + delta + actions.length) % actions.length;
+      highlight();
+    };
+
+    const onUpdate = (time: number): void => {
+      const pads = this.input.gamepad?.getAll?.() ?? [];
+      const pad = pads.find((candidate) => candidate && candidate.connected);
+      if (!pad) {
+        previousButtons = [];
+        ready = false;
+        return;
+      }
+      const dpadLeft = (pad.leftStick?.x ?? 0) < -DEADZONE || pad.buttons[14]?.pressed === true;
+      const dpadRight = (pad.leftStick?.x ?? 0) > DEADZONE || pad.buttons[15]?.pressed === true;
+      if (time >= repeatAt && (dpadLeft || dpadRight)) {
+        move(dpadLeft ? -1 : 1);
+        repeatAt = time + REPEAT_MS;
+      } else if (!dpadLeft && !dpadRight) {
+        repeatAt = 0;
+      }
+      const a = Boolean(pad.buttons[0]?.pressed || (pad.buttons[0]?.value ?? 0) > DEADZONE);
+      if (!ready) {
+        // Ignore the held A that started the fight / dismissed a tooltip.
+        ready = true;
+        previousButtons = [a];
+        return;
+      }
+      if (a && !previousButtons[0]) {
+        const action: ActionId = actions[index];
+        this.actionCallbacks[action]?.();
+      }
+      previousButtons = [a];
+    };
+
+    // Unit-test scene stubs model only `once`; treat a missing `on` as no
+    // gamepad polling needed rather than throwing out of create().
+    if (typeof this.events?.on !== 'function') return;
+    this.events.on('update', onUpdate);
+    this.events.once?.('shutdown', () => {
+      this.events.off?.('update', onUpdate);
+    });
   }
 
   private createHelpButton(): void {

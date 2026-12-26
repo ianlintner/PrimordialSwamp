@@ -7,7 +7,7 @@ import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { getRunMaxStats } from '../utils/RunStats';
 import { rollTraitOffer } from '../systems/TraitOffers';
-import { createTraitOfferUI } from '../utils/TraitOfferUI';
+import { createTraitOfferUI, type TraitOfferUI } from '../utils/TraitOfferUI';
 import { Sfx } from '../audio/Sfx';
 import { fadeInScene, fadeToScene } from '../utils/transition';
 
@@ -243,7 +243,9 @@ export class RestScene extends Phaser.Scene {
       onChoose: (id) => {
         this.chosenTraitId = id;
         continueBtn.setAlpha(1).setInteractive({ useHandCursor: true });
-        this.installStudyNavigation(offer.cards.map((card) => card.id));
+        // Re-install so the focus list picks up the now-enabled CONTINUE;
+        // initialIndex is the first enabled item, i.e. CONTINUE.
+        this.installStudyNavigation(offer.cards.map((card) => card.id), offer);
       }
     });
 
@@ -263,10 +265,16 @@ export class RestScene extends Phaser.Scene {
       Sfx.getInstance().play('uiClick');
       this.finish();
     });
-    this.installStudyNavigation(offer.cards.map((card) => card.id));
+    this.installStudyNavigation(offer.cards.map((card) => card.id), offer);
   }
 
-  private installStudyNavigation(ids: string[]): void {
+  /**
+   * Study-offer navigation. `offer` is the live TraitOfferUI handle: its card
+   * backgrounds live inside containers (Container.add removes them from the
+   * scene display list), so a scene-level getByName never finds them. Call
+   * offer.choose(id) directly, exactly as RewardsScene does.
+   */
+  private installStudyNavigation(ids: string[], offer: TraitOfferUI): void {
     const { WIDTH } = GAME_CONFIG;
     const items: MenuNavItem[] = ids.map((id, i) => ({
       id: `rest-trait-${id}`,
@@ -275,7 +283,7 @@ export class RestScene extends Phaser.Scene {
       width: 340,
       height: 170,
       enabled: () => !this.chosenTraitId,
-      activate: () => this.children.getByName(`traitOffer_${id}`)?.emit('pointerdown')
+      activate: () => offer.choose(id)
     }));
     items.push({
       id: 'rest-continue',
@@ -291,7 +299,12 @@ export class RestScene extends Phaser.Scene {
       }
     });
     this.navigation?.destroy();
-    this.navigation = enableMenuNavigation(this, { items, initialIndex: 0 });
+    // A pick lands on the now-enabled CONTINUE item instead of leaving the
+    // ring on a disabled card (the reinstall happens inside choose()).
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false))
+    });
   }
 
   private finish(): void {

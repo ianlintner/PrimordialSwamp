@@ -26,6 +26,8 @@ export class SettingsScene extends Phaser.Scene {
   /** Id of the panel currently being built; tags members for the layout spec. */
   private currentPanel = '';
   private navigation?: MenuNavigation;
+  /** Track extents per slider key; keyboard/gamepad steps reuse the drag handler. */
+  private sliderTracks = new Map<string, { minX: number; maxX: number }>();
 
   constructor() {
     super({ key: SCENE_KEYS.SETTINGS });
@@ -107,22 +109,35 @@ export class SettingsScene extends Phaser.Scene {
       const control = this.children.getByName(`settings:${key}`) as Phaser.GameObjects.GameObject & {
         x: number; y: number; emit: (event: string, ...args: unknown[]) => void;
       };
+      const isSlider = this.sliderTracks.has(key);
+      // The slider's interactive object is the knob, which sits wherever the
+      // current value is. The focus ring must frame the whole 150px track
+      // centred on the control column (CONTROL_OFFSET), not the knob.
+      const track = this.sliderTracks.get(key);
+      const centerX = track ? (track.minX + track.maxX) / 2 : control.x;
       return {
-        id: `settings-${key}`,
-        x: control.x,
+        // Item ids double as pointer-hover target names: the controls are
+        // already named `settings:<key>` for the layout spec, so the shared
+        // helper's default `getByName(id)` finds them.
+        id: `settings:${key}`,
+        x: isSlider ? centerX : control.x,
         y: control.y,
-        width: key === 'muted' || key.endsWith('Contrast') || key === 'reducedMotion' ? 80 : 180,
+        width: isSlider ? 180 : 80,
         height: 40,
         activate: () => {
-          if (key === 'muted' || key === 'highContrast' || key === 'reducedMotion') {
+          if (!isSlider) {
             control.emit('pointerdown');
-          } else {
-            // Sliders: cycle the value in 10% steps, reusing the drag handler.
-            const current = (this as unknown as Record<string, number>)[key];
-            const value = current >= 0.99 ? 0 : Math.min(1, current + 0.1);
-            (this as unknown as Record<string, number>)[key] = value;
-            control.emit('drag', undefined as never, control.x - 75 + value * 150);
+            return;
           }
+          // Sliders: cycle the value in 10% steps (wrapping at 100%) and feed
+          // the resulting knob position to the same drag handler the pointer
+          // uses. The handler clamps to the track and updates the fill and
+          // the readout, so keyboard, gamepad and pointer never disagree.
+          const current = (this as unknown as Record<string, number>)[key];
+          const value = current >= 0.99 ? 0 : Math.min(1, Math.round((current + 0.1) * 100) / 100);
+          const minX = track?.minX ?? control.x - 75;
+          const maxX = track?.maxX ?? control.x + 75;
+          control.emit('drag', undefined as never, minX + value * (maxX - minX));
         }
       };
     });
@@ -188,6 +203,7 @@ export class SettingsScene extends Phaser.Scene {
     const sliderWidth = 150;
     const sliderHeight = 20;
     const accessibleName = `settings:${key}`;
+    this.sliderTracks.set(key, { minX: x - sliderWidth / 2, maxX: x + sliderWidth / 2 });
 
     // Background track
     const track = this.add.rectangle(x, y, sliderWidth, 8, 0x444444);
