@@ -436,29 +436,36 @@ test('layout: every unlocked CharacterSelectScene card fits the four-line kit bu
   expect(pageCount, 'page count reported').toBeGreaterThan(0);
 
   const unlocked: Array<{ card: string; lines: number }> = [];
+  let lockedCount = 0;
   for (let p = 0; p < pageCount; p++) {
     if (p > 0) await nextSpeciesPage(page);
     const rows = await page.evaluate(() => {
       const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
-      const out: Array<{ card: string; lines: number }> = [];
+      const out: Array<{ card: string; lines: number; locked: boolean }> = [];
       for (const card of scene.children.list as any[]) {
         if (card.type !== 'Container' || !String(card.getData?.('panel')).startsWith('card-')) continue;
         const bg = card.list.find((o: any) => o.input?.enabled);
         const description = card.list.find((o: any) =>
           typeof o.name === 'string' && o.name.startsWith('description:')
         );
-        if (!bg || !description) continue;
+        if (!description) continue;
         const wrapped = typeof description.getWrappedText === 'function'
           ? description.getWrappedText()
           : String(description.text).split('\n');
-        out.push({ card: card.getData('panel'), lines: wrapped.length });
+        out.push({ card: card.getData('panel'), lines: wrapped.length, locked: !bg });
       }
-      return out;
+      return { page: scene.getActivePage?.() ?? -1, out };
     });
-    unlocked.push(...rows);
+    for (const row of rows.out) {
+      if (row.locked) lockedCount++;
+      else unlocked.push({ card: row.card, lines: row.lines });
+    }
+    console.log(`page ${p} (scene page ${rows.page}): ${rows.out.map((r) => `${r.card}=${r.lines}${r.locked ? '(locked)' : ''}`).join(' ')}`);
   }
 
-  expect(unlocked.length, 'all 12 unlocked cards swept').toBeGreaterThanOrEqual(12);
+  // 12 unlocked species plus the one gated species: every card was swept.
+  expect(lockedCount, 'locked cards swept alongside the unlocked ones').toBeGreaterThanOrEqual(1);
+  expect(unlocked.length, `swept ${unlocked.map((r) => r.card).join(', ')}`).toBeGreaterThanOrEqual(12);
   for (const row of unlocked) {
     expect(row.lines, `${row.card}: kit copy wraps to <= 4 lines`).toBeGreaterThan(0);
     expect(row.lines, `${row.card}: kit copy wraps to <= 4 lines`).toBeLessThanOrEqual(4);
