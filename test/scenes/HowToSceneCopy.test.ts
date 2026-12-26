@@ -58,6 +58,7 @@ function drawnHowToCanvasTexts(): DrawnText[] {
   Object.assign(scene as any, {
     time: { now: 1000 },
     add,
+    data: { set: vi.fn() },
     input: inputAny,
     scene: { isActive: () => true, resume: vi.fn(), stop: vi.fn() }
   });
