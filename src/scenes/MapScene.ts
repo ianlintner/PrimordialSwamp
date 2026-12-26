@@ -18,9 +18,10 @@ import { fadeInScene, fadeToScene } from '../utils/transition';
 import { generateMapLayout, getNodeData, SerializableMapNode } from '../utils/mapLayout';
 import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
 import { portraitMapBinding } from '../utils/portraitMapBinding';
+import { medicinalPlantsOutcome, nestOutcome, stormOutcome } from '../utils/mapEventOutcome';
 import { biomeName, normalizeBiome } from '../systems/Biomes';
 
-/** Long enough to read a one-line result such as "A sudden storm! Lose 5 HP." */
+/** Long enough to read a one-line result such as "A sudden storm! Lose 2 HP." */
 const OUTCOME_HOLD_MS = 3500;
 
 // The right sidebar is three fixed bands inside y=16..704. Keeping the bands
@@ -995,35 +996,37 @@ export class MapScene extends Phaser.Scene {
   }
   
   private handleEventNode(node: MapNodeUI): void {
-    // Random event (simplified for now)
+    // Random event (simplified for now). Each effect resolves its own clamped
+    // result so the announcement always matches the HP/fossils actually shown.
     const events = [
-      { 
-        text: 'You find an ancient nest. Gain 10 fossils.', 
-        effect: () => {
-          this.fossils += 10;
+      {
+        run: () => {
+          const outcome = nestOutcome(this.fossils);
+          this.fossils = outcome.fossils;
           GameStateManager.getInstance().updateResources(10);
-        } 
+          return outcome.text;
+        }
       },
-      { 
-        text: 'A sudden storm! Lose 5 HP.', 
-        effect: () => {
-          this.playerHealth = Math.max(1, this.playerHealth - 5);
+      {
+        run: () => {
+          const { health, text } = stormOutcome(this.playerHealth);
+          this.playerHealth = health;
           GameStateManager.getInstance().updatePlayerStats(this.playerHealth, this.playerStamina);
-        } 
+          return text;
+        }
       },
-      { 
-        text: 'You discover medicinal plants. Heal 15 HP.', 
-        effect: () => {
-          this.playerHealth = Math.min(this.playerMaxHealth, this.playerHealth + 15);
+      {
+        run: () => {
+          const { health, text } = medicinalPlantsOutcome(this.playerHealth, this.playerMaxHealth);
+          this.playerHealth = health;
           GameStateManager.getInstance().updatePlayerStats(this.playerHealth, this.playerStamina);
+          return text;
         }
       }
     ];
-    
+
     const event = events[Math.floor(Math.random() * events.length)];
-    event.effect();
-    
-    this.showMessage(event.text, '#9d7a4a');
+    this.showMessage(event.run(), '#9d7a4a');
     this.updateStatsPanel();
     refreshPortraitBinding();
   }

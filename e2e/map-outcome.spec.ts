@@ -40,17 +40,32 @@ test('Left/Right walk the species cards and an event says what it did', async ({
   await page.evaluate(() => {
     const map = (window as any).__psGame.scene.getScene('MapScene');
     map.nodes[0][0].type = 'event';
+    map.playerHealth = 3; // the storm's 5 damage is clamped at 1 HP
+    // Keep the original on the page: Playwright cannot send a function back.
+    (window as any).__psRealRandom = Math.random;
     Math.random = () => 0.5; // the storm
   });
-  await page.keyboard.press('Enter');
+  try {
+    await page.keyboard.press('Enter');
+  } finally {
+    // Engine code outside this visit needs its normal RNG; a page-wide stub
+    // left in place breaks Phaser text initialization in the next scene.
+    await page.evaluate(() => { Math.random = (window as any).__psRealRandom; });
+  }
   const banner = () =>
     page.evaluate(() => {
-      const text = (window as any).__psGame.scene.getScene('MapScene').children.list.find(
+      const scene = (window as any).__psGame.scene.getScene('MapScene');
+      const text = scene.children.list.find(
         (o: any) => typeof o.text === 'string' && o.text.includes('sudden storm')
       );
-      return text ? { alpha: text.alpha as number, size: parseFloat(text.style.fontSize) } : null;
+      return text
+        ? { label: text.text as string, alpha: text.alpha as number, size: parseFloat(text.style.fontSize), hp: scene.playerHealth as number }
+        : null;
     });
   await expect.poll(banner, { message: 'the event result is announced' }).not.toBeNull();
+  const announced = await banner();
+  expect(announced?.label, 'the banner reports the HP actually lost').toContain('Lose 2 HP.');
+  expect(announced?.hp, 'the storm clamps at 1 HP').toBe(1);
   // Two seconds later it is still fully opaque, not mid-fade or gone.
   await page.waitForTimeout(2000);
   const held = await banner();

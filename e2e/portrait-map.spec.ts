@@ -201,22 +201,48 @@ test('the panel says what a fossil or event node did [phone]', async ({ page }) 
   await boot(page, { width: 390, height: 664 });
   await reachMap(page);
   const decision = page.locator('[data-testid="ps-portrait-panel"] [data-role="decision"]');
-  const visitNextAs = async (type: string): Promise<void> => {
-    await page.evaluate((nodeType) => {
+  // Fixed rolls are scoped to the visit: leaving a stub on window breaks
+  // Phaser text initialization in the next scene (see review finding).
+  const visitNextAs = async (type: string, roll: number): Promise<void> => {
+    await page.evaluate(({ nodeType, fixedRoll }) => {
       const map = (window as any).__psGame.scene.getScene('MapScene');
       map.nodes.flat().find((n: any) => n.available && !n.visited).type = nodeType;
-      Math.random = () => 0.5; // event: the storm; fossil site: 7 fossils
-    }, type);
-    await page.locator('[data-action^="node_"]').first().tap();
+      (window as any).__psRealRandom = Math.random;
+      Math.random = () => fixedRoll;
+    }, { nodeType: type, fixedRoll: roll });
+    try {
+      await page.locator('[data-action^="node_"]').first().tap();
+    } finally {
+      await page.evaluate(() => { Math.random = (window as any).__psRealRandom; });
+    }
   };
+  const hp = async (): Promise<number> =>
+    page.evaluate(() => (window as any).__psGame.scene.getScene('MapScene').playerHealth as number);
 
-  await visitNextAs('event');
-  await expect(decision).toContainText('A sudden storm! Lose 5 HP.');
+  // HP is 3, so the storm's 5 damage is clamped to a real loss of 2.
+  await page.evaluate(() => {
+    (window as any).__psGame.scene.getScene('MapScene').playerHealth = 3;
+  });
+  await visitNextAs('event', 0.5); // the storm
+  await expect(decision).toContainText('A sudden storm! Lose 2 HP.');
+  await expect(decision).toContainText('HP 1/');
+  expect(await hp(), 'the storm clamps at 1 HP and the panel agrees').toBe(1);
   // The canvas banner is gone by now; the panel still explains the lost HP.
   await page.waitForTimeout(4500);
-  await expect(decision).toContainText('A sudden storm! Lose 5 HP.');
+  await expect(decision).toContainText('A sudden storm! Lose 2 HP.');
 
-  await visitNextAs('resource');
+  // At full HP the plants heal nothing; the announcement says so.
+  await page.evaluate(() => {
+    const map = (window as any).__psGame.scene.getScene('MapScene');
+    map.playerHealth = map.playerMaxHealth;
+  });
+  await visitNextAs('event', 0.9); // medicinal plants
+  await expect(decision).toContainText('You discover medicinal plants. HP unchanged.');
+  expect(await hp(), 'plants do not exceed max HP').toBe(
+    await page.evaluate(() => (window as any).__psGame.scene.getScene('MapScene').playerMaxHealth as number)
+  );
+
+  await visitNextAs('resource', 0.5); // fossil site: 7 fossils
   await expect(decision).toContainText('Found 7 fossil fragments!');
   await expect(decision, 'the total includes the fossils just found').toContainText('· 7 fossils.');
   await capture(page, 'ps-map-outcome-390x664.png');

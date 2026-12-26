@@ -37,8 +37,8 @@ describe('portraitMapBinding', () => {
   });
 
   it('leads with what the last node did, and says nothing when nothing happened', () => {
-    const storm = portraitMapBinding(() => state({ outcome: 'A sudden storm! Lose 5 HP.' }), vi.fn())();
-    expect(storm.decision).toMatch(/^A sudden storm! Lose 5 HP\. Depth 1\/5/);
+    const storm = portraitMapBinding(() => state({ outcome: 'A sudden storm! Lose 2 HP.' }), vi.fn())();
+    expect(storm.decision).toMatch(/^A sudden storm! Lose 2 HP\. Depth 1\/5/);
     const quiet = portraitMapBinding(() => state({ outcome: '' }), vi.fn())();
     expect(quiet.decision).toMatch(/^Depth 1\/5/);
   });
