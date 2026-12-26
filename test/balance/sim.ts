@@ -180,16 +180,8 @@ export function chooseAction(
     turn: player.turn,
     action: 'attack'
   }) ?? ATTACK_STAMINA_COST;
-  if (
-    policy === 'intentAware' &&
-    intent === 'heavy' &&
-    // Brace is usually redundant when a passive already rewards/protects the
-    // hit; only take it at low health where the extra mitigation matters.
-    (!kit.passive?.thorns || player.hp < player.maxHp * 0.15) &&
-    (!kit.passive?.defendHeal || player.hp < player.maxHp * 0.3)
-  ) {
-    return 'defend';
-  }
+  // Bracing a heavy it can see is the whole point of reading intent, for every kit.
+  if (policy === 'intentAware' && intent === 'heavy') return 'defend';
   if (
     player.cooldown === 0 &&
     player.stamina >= abilityCost + attackReserve(policy, kit) &&

@@ -49,11 +49,11 @@ describe('SpeciesKits registry', () => {
       [DinosaurType.DEINONYCHUS, 'Sickle Claw', 'SICKLE', 25, 2, 1.45, 0.5],
       [DinosaurType.ANKYLOSAURUS, 'Tail Club', 'TAIL CLUB', 25, 3, 1.25, 0.5],
       [DinosaurType.PTERANODON, 'Dive Attack', 'DIVE', 25, 2, 1.5, 0.6],
-      [DinosaurType.TYRANNOSAURUS, 'Crushing Bite', 'CRUSH', 30, 3, 1.75, 0.75],
+      [DinosaurType.TYRANNOSAURUS, 'Crushing Bite', 'CRUSH', 30, 3, 1.6, 0.75],
       [DinosaurType.SPINOSAURUS, 'Aquatic Ambush', 'AMBUSH', 25, 3, 1.45, 0.5],
       [DinosaurType.PACHYCEPHALOSAURUS, 'Skull Bash', 'HEADBUTT', 25, 3, 1.4, 0.5],
       [DinosaurType.UTAHRAPTOR, 'Giant Sickle Claw', 'REND CLAW', 30, 3, 1.6, 0.5],
-      [DinosaurType.CARNOTAURUS, 'Bull Rush', 'BULL RUSH', 20, 2, 1.45, 0.5],
+      [DinosaurType.CARNOTAURUS, 'Bull Rush', 'BULL RUSH', 20, 2, 1.6, 0.5],
       [DinosaurType.PARASAUROLOPHUS, 'Resonating Call', 'RESONATE', 20, 3, 1.1, 0.5],
       [DinosaurType.TROODON, 'Precision Strike', 'PRECISION', 20, 2, 1.35, 0.5],
       [DinosaurType.BARYONYX, 'Heavy Claw Swipe', 'SWIPE', 25, 2, 1.45, 0.5],
@@ -92,12 +92,13 @@ describe('pure passive resolvers', () => {
     expect(kit.passive!.resolveAttack(20, { enemyStatuses: [{ type: 'bleeding' }], action: 'defend' })).toBe(20);
   });
 
-  it('Osteoderm Armor reflects pre-mitigation thorns and grants +5 defend stamina', () => {
+  it('Osteoderm Armor reflects 10% of the pre-brace hit, only while bracing', () => {
     const kit = getSpeciesKit(DinosaurType.ANKYLOSAURUS);
-    expect(kit.passive!.defendStaminaBonus).toBe(5);
-    expect(kit.passive!.thorns(40, 10, 1.0, true, 'attack')).toBe(9);
-    expect(kit.passive!.thorns(40, 10, 1.0, false, 'attack')).toBe(9);
-    expect(kit.passive!.thorns(40, 10, 1.0, true, 'heavy')).toBe(9);
+    expect(kit.ability.stunChance).toBe(0.5);
+    expect(kit.passive!.thorns(40, 10, 1.0, true, 'attack')).toBe(3);
+    expect(kit.passive!.thorns(40, 10, 1.0, true, 'heavy')).toBe(3);
+    expect(kit.passive!.thorns(1, 10, 1.0, true, 'attack')).toBe(1);
+    expect(kit.passive!.thorns(40, 10, 1.0, false, 'attack')).toBe(0);
   });
 
   it('Thermal Soaring makes turn-1 attack and ability free with +25% attack', () => {
@@ -112,16 +113,17 @@ describe('pure passive resolvers', () => {
 
   it('Apex Predator reduces only the first heavy/apex of a combat', () => {
     const kit = getSpeciesKit(DinosaurType.TYRANNOSAURUS);
-    expect(kit.passive!.incomingDamageMultiplier({ intent: 'heavy', apexIntimidateUsed: false })).toBe(0.6);
+    expect(kit.passive!.incomingDamageMultiplier({ intent: 'heavy', apexIntimidateUsed: false })).toBe(0.75);
     expect(kit.passive!.incomingDamageMultiplier({ intent: 'heavy', apexIntimidateUsed: true })).toBe(1);
     expect(kit.passive!.incomingDamageMultiplier({ intent: 'attack', apexIntimidateUsed: false })).toBe(1);
   });
 
-  it('River Titan boosts Coastal attack and heals 2 HP on defend', () => {
+  it('River Titan boosts Coastal attack only and heals 1 HP on defend', () => {
     const kit = getSpeciesKit(DinosaurType.SPINOSAURUS);
     expect(kit.passive!.resolveAttack(20, { biome: BiomeType.COASTAL_WETLANDS })).toBe(23);
-    expect(kit.passive!.resolveAttack(20, { biome: BiomeType.FERN_PRAIRIES })).toBe(21);
-    expect(kit.passive!.defendHeal).toBe(2);
+    expect(kit.passive!.resolveAttack(20, { biome: BiomeType.FERN_PRAIRIES })).toBe(20);
+    expect(kit.passive!.defendHeal).toBe(1);
+    expect(kit.ability.healFraction).toBe(0.15);
   });
 
   it('Thick Skull reduces incoming heavy/apex by 20%', () => {
@@ -139,13 +141,18 @@ describe('pure passive resolvers', () => {
 
   it('Speed Demon boosts turns 1 and 2 only', () => {
     const kit = getSpeciesKit(DinosaurType.CARNOTAURUS);
-    expect(kit.passive!.resolveAttack(20, { turn: 1 })).toBe(27);
-    expect(kit.passive!.resolveAttack(20, { turn: 2 })).toBe(27);
+    expect(kit.passive!.resolveAttack(20, { turn: 1 })).toBe(25);
+    expect(kit.passive!.resolveAttack(20, { turn: 2 })).toBe(25);
     expect(kit.passive!.resolveAttack(20, { turn: 3 })).toBe(20);
   });
 
-  it('Herd Endurance grants +5 defend stamina', () => {
-    expect(getSpeciesKit(DinosaurType.PARASAUROLOPHUS).passive!.defendStaminaBonus).toBe(5);
+  it.each([
+    DinosaurType.PARASAUROLOPHUS,
+    DinosaurType.PTERANODON,
+    DinosaurType.PACHYCEPHALOSAURUS,
+  ])('%s gains +5 defend stamina and says so on the card', (id) => {
+    expect(getSpeciesKit(id).passive!.defendStaminaBonus).toBe(5);
+    expect(getSpeciesKit(id).passive!.cardBlurb).toContain('+5');
   });
 
   it('Tactical Genius boosts on defensive intents or any enemy status', () => {
@@ -168,9 +175,36 @@ describe('pure passive resolvers', () => {
     let draws = 0;
     const procRng = { chance: (p: number) => { draws++; return p === 0.20; } };
     const result = kit.passive!.incomingDamage(40, procRng, 'attack');
-    expect(result.damage).toBe(0);
+    expect(result.damage).toBe(20);
     expect(result.procced).toBe(true);
     expect(draws).toBe(1);
     expect(kit.passive!.incomingDamage(40, procRng, 'heavy').procced).toBe(false);
+  });
+});
+
+describe('card copy states the real numbers', () => {
+  const blurb = (id: DinosaurType) => getSpeciesKit(id).passive!.cardBlurb;
+  const boost = (id: DinosaurType, ctx: object) => `${getSpeciesKit(id).passive!.resolveAttack!(1000, ctx as never) / 10 - 100}%`;
+  const cut = (id: DinosaurType) =>
+    `${Math.round((1 - getSpeciesKit(id).passive!.incomingDamageMultiplier!({ intent: 'heavy', apexIntimidateUsed: false } as never)) * 100)}%`;
+
+  it.each([
+    [DinosaurType.DEINONYCHUS, { enemyStatuses: [{ type: 'bleeding' }], action: 'attack' }],
+    [DinosaurType.PTERANODON, { turn: 1, action: 'attack' }],
+    [DinosaurType.CARNOTAURUS, { turn: 2, action: 'attack' }],
+    [DinosaurType.TROODON, { intent: 'rest', action: 'attack' }],
+    [DinosaurType.BARYONYX, { counterReady: true, action: 'attack' }],
+    [DinosaurType.SPINOSAURUS, { biome: BiomeType.COASTAL_WETLANDS }],
+  ])('%s attack bonus', (id, ctx) => {
+    expect(blurb(id)).toMatch(new RegExp(`(^|\\D)${boost(id, ctx)}`));
+  });
+
+  it.each([DinosaurType.TYRANNOSAURUS, DinosaurType.PACHYCEPHALOSAURUS])('%s damage cut', (id) => {
+    expect(blurb(id)).toContain(cut(id));
+  });
+
+  it('does not resolve inherited object keys to a kit', () => {
+    expect(getSpeciesKit('constructor')).toBe(DEFAULT_SPECIES_KIT);
+    expect(getSpeciesKit('toString')).toBe(DEFAULT_SPECIES_KIT);
   });
 });

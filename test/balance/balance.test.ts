@@ -91,12 +91,34 @@ describe('sim bot policy', () => {
     }
   });
 
-  it('reads the telegraphed heavy and braces without knowing it', () => {
+  it('braces a telegraphed heavy only when the bot can read intent', () => {
     // The only policy difference is information: the aware bot braces a
     // heavy it can see, the blind bot cannot see it.
     const healthy = makePlayer('deinonychus', 200, 80);
     expect(chooseAction(healthy, 'heavy', 'intentAware')).toBe('defend');
     expect(chooseAction(healthy, 'heavy', 'intentBlind')).toBe('ability');
+  });
+
+  it('braces a visible heavy with every species at any health', () => {
+    for (const id of SUPPORTED_SPECIES) {
+      for (const hp of [200, 10]) {
+        expect(chooseAction(makePlayer(id, hp, 80), 'heavy', 'intentAware'), `${id} ${hp}`).toBe('defend');
+      }
+    }
+  });
+
+  it('falls back to attack then defend as stamina runs out', () => {
+    expect(chooseAction(makePlayer('deinonychus', 200, ATTACK_STAMINA_COST), 'attack', 'intentBlind')).toBe('attack');
+    expect(chooseAction(makePlayer('deinonychus', 200, 0), 'attack', 'intentBlind')).toBe('defend');
+  });
+
+  it('prices Pteranodon turn-1 actions at zero stamina, like CombatScene', () => {
+    const broke = makePlayer('pteranodon', 200, 0);
+    broke.turn = 1;
+    // The follow-up reserve rules out the free ability, never the free attack.
+    expect(chooseAction(broke, 'attack', 'intentBlind')).toBe('attack');
+    broke.turn = 2;
+    expect(chooseAction(broke, 'attack', 'intentBlind')).toBe('defend');
   });
 });
 
@@ -133,7 +155,7 @@ describe('sim passive fidelity', () => {
 
   it('applies defensive passives in Fern Prairies instead of zeroing them', () => {
     const kit = getSpeciesKit(DinosaurType.ANKYLOSAURUS);
-    expect(kit.passive?.defendStaminaBonus).toBe(5);
+    expect(kit.passive?.thorns).toBeDefined();
     // Osteoderm Armor returns thorns in either biome: the kit has no biome
     // switch, so the sim must not suppress it by biome either.
     for (const biome of SHIPPED_BIOMES) {
@@ -153,8 +175,8 @@ describe('sim passive fidelity', () => {
       'ps-fun-balance',
       BiomeType.FERN_PRAIRIES
     );
-    // With the old biome suppression Fern Prairies lost both thorns and the
-    // defend stamina bonus and fell below Coastal. Keep the honest passives.
+    // With the old biome suppression Fern Prairies lost its thorns and fell
+    // below Coastal. Keep the honest passives.
     expect(fern.awareWins).toBeGreaterThan(coastal.awareWins + 40);
   });
 
