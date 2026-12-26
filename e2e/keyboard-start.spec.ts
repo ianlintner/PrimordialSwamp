@@ -1,19 +1,24 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import {
   combatSnapshot,
   dismissHowTo,
   gameSnapshot,
   waitForScene
 } from './helpers';
+import { resolveArtifactDir } from './artifactDir';
 import { mkdirSync } from 'node:fs';
 
 const SEED = 'ps-keys-start';
-const ARTIFACTS = '/home/lane/lab/artifacts/primordial-swamp/ps-keys-start';
 
-/** Screenshot to the card's artifact directory. */
-async function shoot(page: Page, name: string): Promise<string> {
-  mkdirSync(ARTIFACTS, { recursive: true });
-  const path = `${ARTIFACTS}/${name}.png`;
+/**
+ * Captures follow the sibling-spec convention: Playwright's per-test
+ * `outputDir` (under test-results/) by default, `PS_ARTIFACT_DIR` to collect
+ * deliberate evidence. Never a hardcoded /home/... path, which is unreadable
+ * on CI runners and other machines.
+ */
+async function shoot(page: Page, dir: string, name: string): Promise<string> {
+  mkdirSync(dir, { recursive: true });
+  const path = `${dir}/${name}.png`;
   await page.screenshot({ path });
   return path;
 }
@@ -37,24 +42,29 @@ async function installFakeGamepad(page: Page): Promise<void> {
   });
 }
 
-async function setPad(page: Page, index: number, pressed: boolean): Promise<void> {
-  await page.evaluate(
-    ({ index, pressed }) => {
-      const pad = (window as Window & { __psPad: { buttons: Array<{ pressed: boolean; value: number }> } }).__psPad;
-      pad.buttons[index] = { pressed, value: pressed ? 1 : 0, touched: pressed };
-    },
-    { index, pressed }
-  );
-}
-
-/** Hold a pad button for two update ticks, then release it. */
+/**
+ * Hold a pad button just long enough for one update tick, then release it.
+ * The shared helper auto-repeats a held direction every 220ms, so a hold that
+ * silently stretches past that (Playwright round-trips add tens of ms each)
+ * would step twice. Press and release are scheduled in the page with a short
+ * timer instead of round-tripping between them, keeping the hold at ~60ms.
+ */
 async function tapPad(page: Page, index: number): Promise<void> {
-  await setPad(page, index, true);
-  await page.waitForTimeout(120);
-  await setPad(page, index, false);
-  await page.waitForTimeout(120);
+  await page.evaluate(
+    ({ index }) =>
+      new Promise<void>((resolve) => {
+        const pad = (window as Window & { __psPad: { buttons: Array<{ pressed: boolean; value: number; touched: boolean }> } }).__psPad;
+        pad.buttons[index] = { pressed: true, value: 1, touched: true };
+        setTimeout(() => {
+          pad.buttons[index] = { pressed: false, value: 0, touched: false };
+          resolve();
+        }, 60);
+      }),
+    { index }
+  );
+  // Leave room for the release to be seen by an update tick before the next tap.
+  await page.waitForTimeout(140);
 }
-
 /** Read the live shared navigation's focused item id (debug introspection). */
 async function focusedId(page: Page): Promise<string | undefined> {
   return page.evaluate(() => {
@@ -67,13 +77,15 @@ async function focusedId(page: Page): Promise<string | undefined> {
  * Press Down (or D-pad down) until the shared helper focuses `id`. Navigation
  * skips disabled items and the item order depends on the current page, so a
  * hardcoded press count silently focuses the wrong control after data changes.
+ * The list wraps, so a bounded walk always reaches every enabled item and a
+ * single missed step just comes round again instead of failing the run.
  */
 async function focusItem(page: Page, id: string, pad: boolean): Promise<void> {
   for (let i = 0; i < 16; i++) {
     if ((await focusedId(page)) === id) return;
     if (pad) await tapPad(page, 13);
     else await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(pad ? 260 : 120);
+    await page.waitForTimeout(120);
   }
   throw new Error(`could not focus ${id}; focused ${await focusedId(page)}`);
 }
@@ -82,13 +94,13 @@ async function reachCombat(page: Page, captureDir: string): Promise<void> {
   await page.goto(`/?seed=${SEED}`);
   await waitForScene(page, 'MenuScene');
   await page.waitForTimeout(900);
-  await shoot(page, `01-title`);
+  await shoot(page, captureDir, `01-title`);
 
   // TITLE -> SELECT (Enter / gamepad A)
   await page.keyboard.press('Enter');
   await waitForScene(page, 'CharacterSelectScene');
   await page.waitForTimeout(1000);
-  await shoot(page, `02-select`);
+  await shoot(page, captureDir, `02-select`);
 
   // Confirm the initially focused species card first, then walk the real
   // focus list to START and confirm that.
@@ -99,18 +111,22 @@ async function reachCombat(page: Page, captureDir: string): Promise<void> {
   await dismissHowTo(page);
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(500);
-  await shoot(page, `03-map`);
+  await shoot(page, captureDir, `03-map`);
 
   // MAP -> COMBAT: the first reachable map node is focused on entry.
   await page.keyboard.press('Enter');
   await waitForScene(page, 'CombatScene');
   await expect.poll(async () => (await combatSnapshot(page)).turn).toBeGreaterThan(0);
-  await shoot(page, `04-combat-turn-1`);
+  await shoot(page, captureDir, `04-combat-turn-1`);
 }
 
-test('keyboard only: title -> species -> map -> first combat turn', async ({ page }) => {
-  mkdirSync(ARTIFACTS, { recursive: true });
-  await reachCombat(page, ARTIFACTS);
+/** Per-test capture directory: PS_ARTIFACT_DIR or Playwright's outputDir. */
+function artifactDir(testInfo: TestInfo): string {
+  return resolveArtifactDir(testInfo.outputDir);
+}
+
+test('keyboard only: title -> species -> map -> first combat turn', async ({ page }, testInfo) => {
+  await reachCombat(page, artifactDir(testInfo));
   const scenes = (await gameSnapshot(page)).scenes;
   expect(scenes).toContain('CombatScene');
   const state = await combatSnapshot(page);
@@ -118,7 +134,6 @@ test('keyboard only: title -> species -> map -> first combat turn', async ({ pag
 });
 
 test('gamepad only: title -> species -> map -> first combat turn', async ({ page }) => {
-  mkdirSync(ARTIFACTS, { recursive: true });
   await installFakeGamepad(page);
   await page.goto(`/?seed=${SEED}`);
   await waitForScene(page, 'MenuScene');
