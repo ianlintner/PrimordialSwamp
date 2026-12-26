@@ -135,3 +135,21 @@ describe('menuNavigation resolver', () => {
     expect(nav.focusedId).not.toBe('species-b');
   });
 });
+
+describe('menuNavigation keys', () => {
+  it('moves with Left/Right as well as Up/Down, because cards sit side by side', () => {
+    const scene = makeScene();
+    const items: MenuNavItem[] = ['a', 'b', 'c'].map((id) => ({
+      id, x: 0, y: 0, width: 10, height: 10, activate: () => undefined
+    }));
+    const nav = enableMenuNavigation(scene as never, { items, initialIndex: 0 });
+    scene.input.keyboard.emit('keydown-RIGHT');
+    expect(nav.focusedId).toBe('b');
+    scene.input.keyboard.emit('keydown-DOWN');
+    expect(nav.focusedId).toBe('c');
+    scene.input.keyboard.emit('keydown-LEFT');
+    expect(nav.focusedId).toBe('b');
+    nav.destroy();
+    expect(scene.input.keyboard.listenerCount('keydown-RIGHT')).toBe(0);
+  });
+});

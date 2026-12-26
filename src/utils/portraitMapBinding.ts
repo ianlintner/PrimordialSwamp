@@ -19,6 +19,8 @@ export interface MapBindingState {
   stamina: number;
   maxStamina: number;
   fossils: number;
+  /** Result of the fossil or event node just visited; empty when there is none. */
+  outcome?: string;
   nodes: MapBindingNode[];
 }
 
@@ -51,6 +53,7 @@ export function portraitMapBinding(
       title: 'EXPEDITION MAP',
       accent,
       decision:
+        (state.outcome ? `${state.outcome} ` : '') +
         `Depth ${state.depth}/5 · ${state.biome} · HP ${state.health}/${state.maxHealth}` +
         ` · Stamina ${state.stamina}/${state.maxStamina} · ${state.fossils} fossils. ` +
         `Choose one of ${available.length} lit routes below.`,

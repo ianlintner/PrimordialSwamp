@@ -6,7 +6,8 @@ import { Sfx } from '../audio/Sfx';
  * One place for the menu-style input contract shared by the title, codex,
  * settings, rest, rewards and game-over screens.
  *
- * Arrow keys / W,S move the focus, Enter / Space activates, Escape / B goes
+ * Arrow keys / W,S move the focus (Left/Right too: species cards, map nodes and
+ * trait cards sit side by side), Enter / Space activates, Escape / B goes
  * back. Gamepad D-pad mirrors the arrows, A activates and B goes back. The
  * gamepad is polled in the scene's update step so a held direction repeats at
  * a sane rate; keyboard repeats are handled by Phaser's key events.
@@ -67,7 +68,7 @@ export interface MenuNavigation {
   ring: Phaser.GameObjects.Graphics | undefined;
 }
 
-const HINT_TEXT = '↑↓/W S MOVE   ENTER/SPACE or A SELECT   ESC/B BACK';
+const HINT_TEXT = 'ARROWS/W S MOVE   ENTER/SPACE or A SELECT   ESC/B BACK';
 const DEADZONE = 0.5;
 const REPEAT_MS = 220;
 
@@ -327,6 +328,8 @@ export function enableMenuNavigation(
   onKey('keydown-UP', () => api.move(-1));
   onKey('keydown-W', () => api.move(-1));
   onKey('keydown-DOWN', () => api.move(1));
+  onKey('keydown-LEFT', () => api.move(-1));
+  onKey('keydown-RIGHT', () => api.move(1));
   // S is only a "down" key in menu contexts; combat keeps its own S=ability.
   onKey('keydown-S', () => api.move(1));
   onKey('keydown-ENTER', () => api.activate());

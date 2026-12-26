@@ -36,6 +36,13 @@ describe('portraitMapBinding', () => {
       .toMatch(/legend/i);
   });
 
+  it('leads with what the last node did, and says nothing when nothing happened', () => {
+    const storm = portraitMapBinding(() => state({ outcome: 'A sudden storm! Lose 2 HP.' }), vi.fn())();
+    expect(storm.decision).toMatch(/^A sudden storm! Lose 2 HP\. Depth 1\/5/);
+    const quiet = portraitMapBinding(() => state({ outcome: '' }), vi.fn())();
+    expect(quiet.decision).toMatch(/^Depth 1\/5/);
+  });
+
   it('offers one action per available node plus Back to Menu, labeled by type and column', () => {
     const binding = portraitMapBinding(() => state({
       nodes: [node('1-0', 'combat', 1), node('1-1', 'rest', 1), node('1-2', 'boss', 1, false)]
