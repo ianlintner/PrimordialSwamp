@@ -150,6 +150,11 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
     await waitForScene(page, 'CombatScene');
     await page.waitForTimeout(1000);
     await shoot(page, testInfo, `ps-audit-4-combat-${biome}-1280x720.png`);
+    if (biome === BiomeType.FERN_PRAIRIES) {
+      await shoot(page, testInfo, 'identity-03-art-fern-prairies-desktop.png');
+    } else {
+      await shoot(page, testInfo, 'identity-02-combat-species-ability-desktop.png');
+    }
     const arena = await page.evaluate(() => {
       const scene = (window as any).__psGame.scene.getScene('CombatScene');
       const sprite = scene.children.getByName('playerSprite');
@@ -177,4 +182,45 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
     expect(Math.abs(arena.shadowY - arena.spriteFeetY)).toBeLessThan(24);
     expect(arena.enemyShadowX).toBeGreaterThan(arena.shadowX + 500);
   });
+
 }
+
+  test('ps-audit-4: 188px art clears log, intent and nameplate at peak pose', async ({ page }) => {
+    await startRun(page, BiomeType.FERN_PRAIRIES);
+    await clickWhere(page, 'first available map node', (c) =>
+      c.scene === 'MapScene' && /^0-/.test(c.parentName));
+    await waitForScene(page, 'CombatScene');
+    const g = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('CombatScene');
+      const sprite = scene.children.getByName('playerSprite');
+      const enemy = scene.children.getByName('enemySprite');
+      const log = scene.children.getByName('combatLogPanel');
+      const intent = scene.children.getByName('enemyIntentText');
+      const shadow = scene.children.getByName('playerShadow');
+      const box = (o: any) => {
+        const b = o.getBounds();
+        return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
+      };
+      // Locked contract geometry at peak breathing (ART_Y = 324, scaleY 1.03).
+      const peakTop = 324 - (188 * 1.03) / 2;
+      const peakBottom = 324 + (188 * 1.03) / 2;
+      return {
+        log: box(log), intent: box(intent), nameBg: { top: 360 + 90 - 15 },
+        peakTop, peakBottom,
+        playerScaleY: sprite.scaleY, enemyScaleY: enemy.scaleY,
+        shadowY: shadow.getData('contactY'),
+        reduced: scene.reducedMotion === true
+      };
+    });
+    expect(g.log.bottom).toBeLessThanOrEqual(208);
+    expect(g.intent.bottom).toBeLessThanOrEqual(208);
+    expect(g.peakTop - g.log.bottom).toBeGreaterThanOrEqual(19);
+    expect(g.peakTop - g.intent.bottom).toBeGreaterThanOrEqual(21);
+    expect(g.nameBg.top - g.peakBottom).toBeGreaterThanOrEqual(14);
+    expect(Math.abs(g.shadowY - g.peakBottom)).toBeLessThan(24);
+    // Peak breathing exists on both combatants in normal motion.
+    if (!g.reduced) {
+      expect(g.playerScaleY).toBeGreaterThan(0.98);
+      expect(g.enemyScaleY).toBeGreaterThan(0.9);
+    }
+  });

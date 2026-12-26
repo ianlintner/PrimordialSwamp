@@ -122,6 +122,59 @@ function swampTrees(
   }
 }
 
+/** Layered Mesozoic foliage: fern fronds, cycad crowns and Araucaria tiers. */
+function mesozoicFoliage(
+  g: Graphics, w: number, groundY: number,
+  trunk: number, canopy: number, light: number, random: () => number
+): void {
+  // Far canopy silhouettes: Araucaria trees with distinct tiered whorls.
+  for (let i = 0; i < 7; i++) {
+    const x = 30 + random() * (w - 60);
+    const height = 130 + random() * 170;
+    const depth = 0.3 + (1 - Math.abs(x - w / 2) / (w / 2)) * 0.14;
+    g.fillStyle(trunk, depth * 0.8);
+    g.fillTriangle(x - 5, groundY, x + 5, groundY, x, groundY - height);
+    for (let tier = 0; tier < 5; tier++) {
+      const cy = groundY - height + tier * (height * 0.17);
+      const spread = 24 + tier * 15 + random() * 12;
+      g.fillStyle(canopy, depth + tier * 0.03);
+      g.fillTriangle(x, cy - 32, x - spread, cy + 12, x + spread, cy + 12);
+      // Warm sunlit rim on the leading bough.
+      g.lineStyle(1.4, light, (depth + 0.14) * 0.7);
+      g.lineBetween(x - spread, cy + 12, x, cy - 32);
+    }
+  }
+  // Mid-depth cycads: stout trunk with a radial crown of long fronds.
+  for (let i = 0; i < 11; i++) {
+    const x = 20 + random() * (w - 40);
+    const size = 60 + random() * 90;
+    const cy = groundY - size * 0.35;
+    g.fillStyle(trunk, 0.45);
+    g.fillTriangle(x - 7, groundY, x + 7, groundY, x + 2, cy);
+    g.fillStyle(canopy, 0.5);
+    g.fillEllipse(x, cy, 34, 22);
+    for (let f = 0; f < 9; f++) {
+      const angle = (f / 9) * Math.PI * 2;
+      const fx = x + Math.cos(angle) * size * 0.62;
+      const fy = cy + Math.sin(angle) * size * 0.24 - 8;
+      g.fillStyle(canopy, 0.48);
+      g.fillTriangle(x, cy - 2, fx, fy, x + Math.cos(angle) * size * 0.28, cy + 10);
+      g.lineStyle(1.1, light, 0.38);
+      g.lineBetween(x, cy - 2, fx, fy);
+    }
+  }
+  // Foreground fern fans along the warm horizon line.
+  for (let i = 0; i < 34; i++) {
+    const x = random() * w;
+    const size = 30 + random() * 80;
+    const flip = random() > 0.5;
+    g.fillStyle(canopy, 0.32);
+    g.fillEllipse(x, groundY - size * 0.12, size * 1.1, size * 0.34);
+    fern(g, x, groundY, size, light, flip);
+    fern(g, x, groundY, size * 0.72, canopy, !flip);
+  }
+}
+
 /** Broad fern fronds: a rachis with paired tapering leaflets. */
 function fern(g: Graphics, x: number, y: number, size: number, color: number, flip: boolean): void {
   const dir = flip ? -1 : 1;
@@ -356,16 +409,9 @@ export function createCombatBackdrop(
   if (options.biome === BiomeType.COASTAL_WETLANDS) {
     swampTrees(midG, w, h, 460, palette.tree, palette.canopy, random);
   } else {
-    // Rolling mesa faces instead of cypress trunks.
-    for (let i = 0; i < 9; i++) {
-      const x = random() * w;
-      const mw = 90 + random() * 180;
-      const mh = 60 + random() * 120;
-      midG.fillStyle(palette.tree, 0.55);
-      midG.fillRect(x, 460 - mh, mw, mh);
-      midG.fillStyle(palette.canopy, 0.35);
-      midG.fillEllipse(x + mw / 2, 460 - mh, mw, 18);
-    }
+    // Lush Mesozoic prairie: layered fern fronds, cycad crowns and Araucaria
+    // canopy silhouettes against a warm sunlit horizon (no brown mesa blocks).
+    mesozoicFoliage(midG, w, 460, 0x35432a, 0x537a3c, 0x9fc06a, random);
   }
 
   const floorY = Math.round(h / 2) + 60;
@@ -376,10 +422,24 @@ export function createCombatBackdrop(
     for (let i = 0; i < 8; i++) {
       const x = random() * w;
       const y = floorY + 20 + random() * 140;
+      const pW = 50 + random() * 120;
+      const pH = 8 + random() * 14;
       floorG.fillStyle(palette.water, 0.55);
-      floorG.fillEllipse(x, y, 50 + random() * 120, 8 + random() * 14);
+      floorG.fillEllipse(x, y, pW, pH);
       floorG.lineStyle(1, palette.ripple, 0.2);
-      floorG.strokeEllipse(x, y, 50 + random() * 120, 8 + random() * 14);
+      floorG.strokeEllipse(x, y, pW, pH);
+      // Sunlit reflection: nested glints and horizontal ripple highlights.
+      floorG.lineStyle(1.4, palette.ripple, 0.42);
+      floorG.lineBetween(x - pW * 0.3, y - pH * 0.2, x + pW * 0.25, y - pH * 0.2);
+      floorG.lineStyle(1, palette.ripple, 0.3);
+      floorG.strokeEllipse(x + 6, y + 3, pW * 0.6, pH * 0.55);
+    }
+    // Long horizontal reflection streaks across the foreground water.
+    for (let i = 0; i < 10; i++) {
+      const x = random() * w;
+      const y = floorY + 30 + random() * 150;
+      floorG.lineStyle(1.2 + random(), palette.ripple, 0.16 + random() * 0.18);
+      floorG.lineBetween(x, y, x + 40 + random() * 130, y);
     }
   } else {
     floorG.fillStyle(palette.ground, 1);
@@ -393,7 +453,8 @@ export function createCombatBackdrop(
   }
 
   const detailG = make('arena:detail');
-  fernThicket(detailG, w, h, floorY + 6, palette.fern, random);
+  const fernColor = options.biome === BiomeType.FERN_PRAIRIES ? 0x6f9c50 : palette.fern;
+  fernThicket(detailG, w, h, floorY + 6, fernColor, random);
   if (options.biome === BiomeType.COASTAL_WETLANDS) {
     // Foreground reeds at the edges, clear of the centre combatants.
     for (let i = 0; i < 22; i++) {

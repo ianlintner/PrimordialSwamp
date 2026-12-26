@@ -3,6 +3,7 @@ import dinosaursData from "@/data/dinosaurs.json";
 import enemiesData from "@/data/enemies.json";
 import {
   CLADE_FEATURES,
+  CLADE_RENDERERS,
   CODEX_PANEL_BG,
   SILHOUETTE_PALETTE,
   SPECIES_GROUND_Y,
@@ -12,12 +13,13 @@ import {
   isGroundedClade,
   type SpeciesClade,
 } from "@/art/DinoArt";
-import { deriveInk, makeTones, shade } from "@/art/DinoArtPrimitives";
+import { deriveInk, makeTones, Painter, shade } from "@/art/DinoArtPrimitives";
 
 /** Minimal Phaser-like scene/graphics recorder: captures every drawn point. */
 class RecordingGraphics {
   points: Array<{ x: number; y: number }> = [];
   styles: number[] = [];
+  strokeWidths: number[] = [];
   scale = 1;
   scene: RecordingScene;
   constructor(scene: RecordingScene) {
@@ -33,6 +35,7 @@ class RecordingGraphics {
   }
   lineStyle(width: number, color: number) {
     expect(width).toBeGreaterThan(0);
+    this.strokeWidths.push(width);
     this.styles.push(color);
     return this;
   }
@@ -255,5 +258,44 @@ describe("DinoArt rendering", () => {
         ).toBeGreaterThanOrEqual(3);
       }
     }
+  });
+
+  it('paints rim light, contour shading and articulated joints for all 18 clades', () => {
+    const clades = Object.keys(CLADE_FEATURES) as SpeciesClade[];
+    expect(clades).toHaveLength(18);
+    for (const clade of clades) {
+      const scene = new RecordingScene();
+      const g = new RecordingGraphics(scene);
+      scene.graphics = [g];
+      const tones = makeTones(SILHOUETTE_PALETTE, false);
+      const p = new Painter(g as never, tones, false);
+      CLADE_RENDERERS[clade]({ p, features: [...CLADE_FEATURES[clade]] });
+      p.finishRim();
+      const highlightStrokes = g.styles.filter((c) => c === tones.highlight).length;
+      const shadowPaints = g.styles.filter((c) => c === tones.shadow).length;
+      // Rim/specular strokes and secondary contour shading are both present.
+      expect(highlightStrokes, `${clade} rim highlight strokes`).toBeGreaterThanOrEqual(2);
+      expect(shadowPaints, `${clade} contour shading`).toBeGreaterThanOrEqual(1);
+      // Thin rim strokes (< 3px) sit alongside body-fill outlines (>= 3px).
+      expect(g.strokeWidths.some((w) => w > 0 && w < 3), `${clade} rim width`).toBe(true);
+    }
+  });
+
+  it('gives the four dragonfly wings iridescent highlights beyond the base arthropod', () => {
+    const render = (id: string): RecordingGraphics => {
+      const scene = new RecordingScene();
+      drawSpecies(scene as never, id, { size: 100, facing: 'right' });
+      return scene.lastGraphics!;
+    };
+    const dragonfly = render('meganeuropsis');
+    const ant = render('titanomyrma');
+    const tones = makeTones(getSpeciesArtSpec('meganeuropsis').palette, false);
+    expect(dragonfly.styles.filter((c) => c === tones.highlight).length).toBeGreaterThan(
+      ant.styles.filter((c) => c === tones.highlight).length,
+    );
+    // Veins plus specular specks produce many fine strokes on the wings.
+    expect(dragonfly.strokeWidths.filter((w) => w < 2).length).toBeGreaterThan(
+      ant.strokeWidths.filter((w) => w < 2).length,
+    );
   });
 });

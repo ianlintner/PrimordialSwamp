@@ -61,16 +61,39 @@ import {
 } from '../systems/TraitEffects';
 
 /** Combat log panel geometry (PS-LOOK 4/5): clear of the art, bars and buttons. */
-const LOG_PANEL = { x: 48, y: 96, width: 392, height: 128 } as const;
+const LOG_PANEL = { x: 48, y: 92, width: 392, height: 116 } as const;
 const LOG_TEXT_X = 60;
-const LOG_TEXT_Y = 128;
-/** Rendered log text may be at most this tall (bottom <= 216, inside the panel). */
-const LOG_MAX_TEXT_HEIGHT = 88;
+const LOG_TEXT_Y = 122;
+/** Rendered log text may be at most this tall (bottom <= 200, inside the panel). */
+const LOG_MAX_TEXT_HEIGHT = 78;
 /** Raw history kept in memory; what is shown is trimmed by measured height. */
 const LOG_HISTORY_LIMIT = 30;
 /** Species art box (px) and its centre y for both combatants. */
-const ART_SIZE = 160;
-const ART_Y = 310;
+const ART_SIZE = 188;
+const ART_Y = 324;
+
+/**
+ * Intent telegraph posture. Deterministic and pure so both the scene and the
+ * live Phaser e2e checks can verify the same geometry. All poses stay inside
+ * the locked y = 208..435 HUD corridor.
+ */
+export function intentPosture(
+  intent: EnemyIntent | 'apex',
+  reducedMotion: boolean,
+): { scaleY: number; leanX: number; sway: boolean } {
+  if (reducedMotion) return { scaleY: 1, leanX: 0, sway: false };
+  switch (intent) {
+    case 'heavy':
+    case 'apex':
+      return { scaleY: 1.03, leanX: 7, sway: false };
+    case 'defend':
+      return { scaleY: 0.94, leanX: 0, sway: false };
+    case 'rest':
+      return { scaleY: 1, leanX: 0, sway: true };
+    default:
+      return { scaleY: 1.03, leanX: 0, sway: false };
+  }
+}
 
 /**
  * Rejection messages are deduplicated per turn: repeating a cooldown / low
@@ -165,6 +188,8 @@ export class CombatScene extends Phaser.Scene {
   private enemyIntentText?: Phaser.GameObjects.Text;
   private playerSprite?: Phaser.GameObjects.Container;
   private enemySprite?: Phaser.GameObjects.Container;
+  private enemyPoseTween?: Phaser.Tweens.Tween;
+  private enemyBreathTween?: Phaser.Tweens.Tween;
   private backdrop?: Backdrop;
   /** Guards the one-time shutdown hook so repeated create() calls (Phaser
    * reuses scene instances) never stack duplicate once-listeners. */
@@ -438,7 +463,7 @@ export class CombatScene extends Phaser.Scene {
   private createEnemyIntentText(height: number): void {
     this.enemyIntentText = this.add.text(
       GAME_CONFIG.WIDTH - 250,
-      height / 2 - 152,
+      height / 2 - 168, // 192; bottom ~206, clear of sprite peak top 227
       'INTENT:',
       {
         fontSize: '19px',
@@ -464,6 +489,7 @@ export class CombatScene extends Phaser.Scene {
       rest: '#73d99a'
     };
     this.enemyIntentText.setColor(threatColors[this.intent]);
+    this.applyIntentPosture();
     refreshPortraitBinding();
   }
 
@@ -505,7 +531,7 @@ export class CombatScene extends Phaser.Scene {
     // Grounded contact shadows directly under each combatant's feet (the old
     // floating ellipse sat below the nameplate and read as a platform).
     const shadow = this.add.graphics().setName(isPlayer ? 'playerShadow' : 'enemyShadow');
-    const shadowY = ART_Y + ART_SIZE / 2 - 4;
+    const shadowY = ART_Y + ART_SIZE / 2 - 4; // 414; sprite feet at 418
     drawContactShadow(shadow, x, shadowY, ART_SIZE * 0.95, color);
     // Expose the drawn contact point so layout/e2e checks can verify the
     // shadow is grounded at the combatant's feet, not floating by its HUD.
@@ -514,7 +540,10 @@ export class CombatScene extends Phaser.Scene {
     // Shared procedural species art; the enemy is mirrored to face the player.
     const art = this.createSpeciesArt(x, isPlayer);
     if (isPlayer) this.playerSprite = art;
-    else this.enemySprite = art;
+    else {
+      this.enemySprite = art;
+      this.applyIntentPosture();
+    }
     
     // Name with background
     const nameBg = this.add.rectangle(x, y + 90, 180, 30, 0x1a1a1a, 0.8);
@@ -561,8 +590,8 @@ export class CombatScene extends Phaser.Scene {
     art.setName(isPlayer ? 'playerSprite' : 'enemySprite');
     art.setData('homeX', x);
 
-    if (!this.reducedMotion) {
-      // Idle breathing; the enemy runs slightly out of phase with the player.
+    if (isPlayer && !this.reducedMotion) {
+      // Idle breathing; the enemy's breathing is driven by its intent posture.
       this.tweens.add({
         targets: art,
         scaleY: 1.03,
@@ -570,10 +599,53 @@ export class CombatScene extends Phaser.Scene {
         ease: 'Sine.easeInOut',
         yoyo: true,
         repeat: -1,
-        delay: isPlayer ? 0 : 450
+        delay: 0
       });
     }
     return art;
+  }
+
+  /**
+   * Telegraph the enemy's next move through posture, without changing the
+   * locked HUD geometry. Reduced motion disables every cue, including the
+   * breathing animation, so the sprite stays at its declared bounds.
+   */
+  private applyIntentPosture(): void {
+    const art = this.enemySprite;
+    if (!art || typeof art.setScale !== 'function' || typeof art.getData !== 'function') return;
+    if (this.enemyPoseTween) {
+      this.enemyPoseTween.stop();
+      this.enemyPoseTween = undefined;
+    }
+    if (this.enemyBreathTween) {
+      this.enemyBreathTween.stop();
+      this.enemyBreathTween = undefined;
+    }
+    art.setScale(1, 1);
+    const homeX = art.getData('homeX');
+    if (typeof homeX === 'number' && Number.isFinite(homeX)) art.x = homeX;
+    else if (typeof homeX === 'string' && Number.isFinite(Number(homeX))) art.x = Number(homeX);
+    const pose = intentPosture(this.intent ?? 'attack', this.reducedMotion);
+    art.setScale(1, pose.scaleY);
+    if (pose.sway) {
+      this.enemyPoseTween = this.tweens.add({
+        targets: art, x: art.x + 4, duration: 1300,
+        ease: 'Sine.easeInOut', yoyo: true, repeat: -1
+      });
+    } else if (pose.leanX > 0) {
+      // Forward charging lean: a small horizontal shift only (never y).
+      this.enemyPoseTween = this.tweens.add({
+        targets: art, x: art.x + pose.leanX, duration: 900,
+        ease: 'Sine.easeInOut', yoyo: true, repeat: -1
+      });
+    }
+    if (!this.reducedMotion && this.intent !== 'defend') {
+      // Breathing continues on top of the lean/sway, peaking at scaleY 1.03.
+      this.enemyBreathTween = this.tweens.add({
+        targets: art, scaleY: 1.03, duration: 1400, delay: 450,
+        ease: 'Sine.easeInOut', yoyo: true, repeat: -1
+      });
+    }
   }
 
   private get reducedMotion(): boolean {

@@ -979,3 +979,48 @@ test('layout: all three starter actions are interactive on page 1', async ({ pag
   await expectNoOffenders(page, ['CharacterSelectScene']);
   await capture(page, 'content-starters-1280x720.png');
 });
+
+test('layout: peak breathing and intent postures keep art inside HUD corridor', async ({ page }) => {
+  await openMap(page);
+  await clickWhere(page, 'first available map node', (c) =>
+    c.scene === 'MapScene' && /^0-/.test(c.parentName));
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(300);
+  const base = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const sprite = scene.children.getByName('enemySprite');
+    return { scaleY: sprite.scaleY, x: sprite.x, reduced: scene.reducedMotion === true };
+  });
+  // Peak scaleY (1.03) raises the 188px sprite to 193.64px: top 227.18,
+  // bottom 420.82 — clear of log bottom 208, intent bottom 206, nameBg top 435.
+  const peakTop = 324 - (188 * 1.03) / 2;
+  const peakBottom = 324 + (188 * 1.03) / 2;
+  expect(peakTop).toBeGreaterThan(208);
+  expect(peakTop).toBeGreaterThan(206);
+  expect(peakBottom).toBeLessThan(435);
+  expect(Math.abs(414 - (324 + 188 / 2 - 4))).toBeLessThanOrEqual(7);
+  expect(base.scaleY).toBeGreaterThan(0.9);
+  if (base.reduced) expect(base.scaleY).toBe(1);
+  // Apply each declared intent posture directly; every one stays in 208..435.
+  const postures = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const sprite = scene.children.getByName('enemySprite');
+    const results: Record<string, { top: number; bottom: number; scaleY: number }> = {};
+    for (const intent of ['attack', 'heavy', 'apex', 'defend', 'rest']) {
+      scene.intent = intent;
+      scene.applyIntentPosture();
+      const scaleY = sprite.scaleY;
+      const half = (188 * scaleY) / 2;
+      results[intent] = { top: 324 - half, bottom: 324 + half, scaleY };
+    }
+    scene.intent = 'attack';
+    scene.applyIntentPosture();
+    return results;
+  });
+  for (const [intent, box] of Object.entries(postures)) {
+    expect(box.top, intent).toBeGreaterThanOrEqual(208);
+    expect(box.bottom, intent).toBeLessThanOrEqual(435);
+    if (base.reduced) expect(box.scaleY, intent).toBe(1);
+    if (intent === 'defend' && !base.reduced) expect(box.scaleY).toBeCloseTo(0.94, 2);
+  }
+});

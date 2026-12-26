@@ -119,4 +119,29 @@ describe('BiomeArt procedural backdrops', () => {
     expect(g.commandBuffer.filter((c: string) => c === 'fillEllipse').length).toBe(2);
     expect(g.commandBuffer).toContain('strokeEllipse');
   });
+
+  it('replaces Fern Prairies mesa blocks with layered fronds, cycads and Araucaria', async () => {
+    const { createCombatBackdrop } = await import('../../src/art/BiomeArt');
+    const { scene, graphics } = makeScene();
+    createCombatBackdrop(scene, { ...options, biome: BiomeType.FERN_PRAIRIES, reducedMotion: true });
+    const mid = graphics.find((g) => g.name === 'arena:midground');
+    expect(mid).toBeTruthy();
+    // No blocky brown mesa faces: midground never paints rectangles.
+    expect(mid.commandBuffer).not.toContain('fillRect');
+    // Layered foliage: frond/crown polygons, canopy arcs and hatched trunks.
+    expect(mid.commandBuffer.filter((c: string) => c === 'fillTriangle').length).toBeGreaterThan(20);
+    expect(mid.commandBuffer.filter((c: string) => c === 'lineBetween').length).toBeGreaterThan(10);
+    expect(mid.commandBuffer.filter((c: string) => c === 'fillEllipse').length).toBeGreaterThan(5);
+  });
+
+  it('boosts Coastal Wetlands water reflection with extra ripples and rim strokes', async () => {
+    const { createCombatBackdrop } = await import('../../src/art/BiomeArt');
+    const coastalScene = makeScene();
+    createCombatBackdrop(coastalScene.scene, {
+      ...options, biome: BiomeType.COASTAL_WETLANDS, reducedMotion: true
+    });
+    const floor = coastalScene.graphics.find((g) => g.name === 'arena:floor');
+    expect(floor.commandBuffer.filter((c: string) => c === 'strokeEllipse').length).toBeGreaterThanOrEqual(8);
+    expect(floor.commandBuffer.filter((c: string) => c === 'lineBetween').length).toBeGreaterThan(5);
+  });
 });

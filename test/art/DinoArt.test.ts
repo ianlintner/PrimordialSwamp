@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import dinosaursData from '@/data/dinosaurs.json';
 import enemiesData from '@/data/enemies.json';
 import { CLADE_FEATURES, CODEX_PANEL_BG, SILHOUETTE_PALETTE, contrastRatio, getSpeciesArtSpec } from '@/art/DinoArt';
+import { JOINTS, RIM_WIDTH, contourBand, jointAt } from '@/art/DinoArtPrimitives';
 
 describe('DinoArt species specs', () => {
   it('has an explicit spec for every playable dinosaur', () => {
@@ -63,5 +64,20 @@ describe('DinoArt species specs', () => {
     }
     // The body is the bulk of the shape, so hold it to text-level contrast.
     expect(contrastRatio(SILHOUETTE_PALETTE.body, CODEX_PANEL_BG)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('defines rim, contour and articulated joint primitives usable by every clade', () => {
+    // Top-edge rim strokes stay thin enough to read as light, not a new silhouette.
+    expect(RIM_WIDTH).toBeGreaterThan(0.8);
+    expect(RIM_WIDTH).toBeLessThan(2.5);
+    // A contour band hugs the outline and returns a closed polygon of points.
+    const band = contourBand([{ x: -10, y: 0 }, { x: 0, y: -6 }, { x: 10, y: 0 }], 2);
+    expect(band.length).toBeGreaterThanOrEqual(3);
+    for (const p of band) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+    // Every limb segment has an explicit articulation point.
+    for (const name of ['hip', 'knee', 'ankle', 'shoulder', 'elbow', 'wrist'] as const) {
+      expect(JOINTS).toContain(name);
+      expect(jointAt(name)).toBeGreaterThan(0);
+    }
   });
 });

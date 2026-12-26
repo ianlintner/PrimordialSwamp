@@ -88,6 +88,42 @@ export function makeTones(
 
 export type ToneName = keyof Tones;
 
+/** Width of the bright top-edge rim stroke, in 100x100 design units. */
+export const RIM_WIDTH = 2.1;
+/** Articulation points used by limb segments across all clade renderers. */
+export const JOINTS = ['hip', 'knee', 'ankle', 'shoulder', 'elbow', 'wrist'] as const;
+export type JointName = (typeof JOINTS)[number];
+/** Visual radius of the articulated joint disc, per segment scale. */
+export function jointAt(name: JointName): number {
+  switch (name) {
+    case 'hip': return 3.2;
+    case 'knee': return 2.4;
+    case 'ankle': return 1.9;
+    case 'shoulder': return 2.6;
+    case 'elbow': return 2;
+    case 'wrist': return 1.6;
+  }
+}
+
+/**
+ * Return a narrow band that hugs the upper edge of a contour polyline: the
+ * original points followed by inset copies (toward the polygon centroid).
+ * Used for secondary dorsal/belly contour shading without changing silhouette.
+ */
+export function contourBand(points: Point[], thickness = 2): Point[] {
+  if (!points.length) return [];
+  const cx = points.reduce((n, p) => n + p.x, 0) / points.length;
+  const cy = points.reduce((n, p) => n + p.y, 0) / points.length;
+  const upper = [...points].sort((a, b) => a.y - b.y).slice(0, Math.max(2, Math.ceil(points.length / 2)));
+  const inset = upper.map((p) => {
+    const dx = cx - p.x;
+    const dy = cy - p.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return pt(p.x + (dx / len) * thickness, p.y + (dy / len) * thickness);
+  });
+  return [...upper, ...inset.reverse()];
+}
+
 /** Painter wraps a Phaser Graphics with palette-aware fill/ink primitives. */
 export class Painter {
   constructor(
@@ -113,6 +149,10 @@ export class Painter {
     outline = 1.6,
     outlineColor: ToneName = "ink",
   ): void {
+    if (points.length >= 3 && (color === "body" || color === "accent" || color === "belly" || color === "shadow")) {
+      const sorted = [...points].sort((a, b) => a.y - b.y);
+      this.upperEdges.push(sorted.slice(0, Math.max(2, Math.ceil(sorted.length / 2))));
+    }
     if (outline > 0) {
       this.stroke(outlineColor, outline * 2);
       this.g.strokePoints(points, true, true);
@@ -187,6 +227,41 @@ export class Painter {
     this.stroke("highlight", width, alpha);
     this.g.strokePoints(points, false, false);
   }
+
+  /** Top-edge rim light: a narrow highlight stroke just inside a lit contour. */
+  rim(points: Point[], alpha = 0.9): void {
+    this.stroke("highlight", RIM_WIDTH, alpha);
+    this.g.strokePoints(points, false, false);
+  }
+
+  /** Secondary contour shading band tucked under the lit upper edge. */
+  contour(points: Point[], color: ToneName = "shadow", alpha = 0.55): void {
+    const band = contourBand(points, 2.4);
+    if (band.length >= 3) this.flat(band, color, alpha);
+  }
+
+  /** Small articulated disc at a limb pivot, half shadow / half lit. */
+  articul(x: number, y: number, radius: number): void {
+    this.flatEll(x, y + radius * 0.28, radius * 2, radius * 1.5, "shadow", 0.7);
+    this.circ(x, y, radius, "body", 0.9);
+    this.flatEll(x - radius * 0.2, y - radius * 0.35, radius, radius * 0.7, "highlight", 0.85);
+  }
+
+  /** Collected upper contours, used for the final rim-light pass. */
+  readonly upperEdges: Point[][] = [];
+
+  /**
+   * Final pass: lay a thin bright rim on each upper contour and a soft
+   * secondary shadow band just beneath it. Deterministic — derived solely
+   * from geometry already drawn by the clade renderer.
+   */
+  finishRim(): void {
+    for (const edge of this.upperEdges.slice(0, 14)) {
+      if (edge.length < 2) continue;
+      this.rim(edge, 0.92);
+      this.contour(edge, "shadow", 0.3);
+    }
+  }
 }
 
 /** Eye with dark socket, pale sclera, iris and a specular glint. */
@@ -232,6 +307,8 @@ export function limb(
   // Highlight along the upper/leading edge.
   p.stroke("highlight", Math.max(1, width * 0.22), 0.75);
   p.g.lineBetween(from.x - width * 0.22, from.y, to.x - width * 0.22, to.y);
+  // A crisp rim line along the lit edge keeps limbs legible at arena scale.
+  p.rim([pt(from.x - width * 0.32, from.y - 0.6), pt(to.x - width * 0.32, to.y - 0.6)], 0.8);
 }
 
 /** Three-toed foot planted at the ground baseline. */
@@ -261,7 +338,9 @@ export function leg(
   const main: ToneName = opts.back ? "shadow" : "body";
   p.ell(hip.x, hip.y, w * 1.7, w * 1.9, main, 1.3);
   limb(p, hip, knee, w, main);
+  p.articul(knee.x, knee.y, jointAt("knee") * (opts.back ? 0.8 : 1));
   limb(p, knee, ankle, w * 0.62, main);
+  p.articul(ankle.x, ankle.y, jointAt("ankle") * (opts.back ? 0.8 : 1));
   if (!opts.back)
     p.highlight([
       pt(hip.x - w * 0.25, hip.y - w * 0.2),

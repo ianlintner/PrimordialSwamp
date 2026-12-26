@@ -393,8 +393,30 @@ function membrane(
     "accentShadow",
     alpha * 0.35,
   );
+  // Iridescent sheen: alternating translucent lit bands across the membrane.
+  for (const t of [0.22, 0.5, 0.78]) {
+    const inner = pt(
+      root.x + (tip.x - root.x) * t,
+      root.y + (tip.y - root.y) * t,
+    );
+    const outer = pt(
+      root.x + (trailing.x - root.x) * t * 0.85,
+      root.y + (trailing.y - root.y) * t * 0.85,
+    );
+    p.flat([root, inner, outer], t === 0.5 ? "highlight" : "belly", alpha * 0.16);
+  }
   p.line(root.x, root.y, tip.x, tip.y, "ink", 1.1, 0.7);
   p.highlight([root, tip], 1.3, 0.85);
+  // Specular glint near the leading-edge spar.
+  p.line(
+    root.x + (tip.x - root.x) * 0.18,
+    root.y + (tip.y - root.y) * 0.18,
+    root.x + (tip.x - root.x) * 0.4,
+    root.y + (tip.y - root.y) * 0.4,
+    "highlight",
+    0.9,
+    0.9,
+  );
   for (const t of [0.35, 0.65]) {
     p.line(
       root.x + (tip.x - root.x) * t,
@@ -426,7 +448,7 @@ function plumes(
   });
 }
 
-const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
+export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
   raptor(i) {
     const p = i.p;
     // Tail with a fan of feathers, painted behind the body.
@@ -829,6 +851,11 @@ const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
     p.g.strokePoints([pt(-4, -6), pt(-49, -34), pt(-30, 10)], true, true);
     p.stroke("ink", 2.4);
     p.g.strokePoints([pt(6, -6), pt(37, -36), pt(27, 12)], true, true);
+    // Wing spar contrast: a crisp lit leading edge against the dark ink rim.
+    p.highlight([pt(-4, -6), pt(-49, -34)], 1.5, 0.95);
+    p.highlight([pt(6, -6), pt(37, -36)], 1.5, 0.95);
+    p.line(-49, -34, -30, 10, "accentShadow", 1.3, 0.7);
+    p.line(37, -36, 27, 12, "accentShadow", 1.3, 0.7);
     // Compact fuselage, pale chest.
     p.poly(
       [pt(-7, -8), pt(7, -9), pt(11, 12), pt(0, 20), pt(-9, 12)],
@@ -1203,14 +1230,16 @@ export function drawSpecies(
   container.setName(`speciesArt:${id}`);
   if (opts.facing === "left") container.setScale(-1, 1);
 
+  const painter = new Painter(
+    graphics,
+    makeTones(spec.palette, opts.silhouette === true),
+    opts.silhouette === true,
+  );
   CLADE_RENDERERS[spec.clade]({
-    p: new Painter(
-      graphics,
-      makeTones(spec.palette, opts.silhouette === true),
-      opts.silhouette === true,
-    ),
+    p: painter,
     features: spec.features,
   });
+  painter.finishRim();
   return container;
 }
 
