@@ -36,6 +36,10 @@ import {
 } from './helpers';
 
 const SEED = 'ps-look-layout';
+const UNLOCKABLE_SPECIES = [
+  'deinonychus', 'ankylosaurus', 'pteranodon', 'tyrannosaurus', 'spinosaurus', 'pachycephalosaurus',
+  'utahraptor', 'carnotaurus', 'parasaurolophus', 'troodon', 'baryonyx', 'compsognathus'
+];
 
 async function expectNoOffenders(page: Page, sceneKeys: string[]): Promise<void> {
   const offenders = await layoutOffenders(page, sceneKeys);
@@ -108,6 +112,18 @@ async function openMapWithTraits(page: Page, traitIds: string[]): Promise<void> 
   );
   await waitForScene(page, 'MapScene');
   await page.waitForTimeout(700);
+}
+
+/** A fresh save has three starters; unlock the rest so every card shows its kit. */
+async function unlockAllSpecies(page: Page): Promise<void> {
+  await page.goto(`/?seed=${SEED}`);
+  await page.evaluate((ids) => {
+    const key = 'primordial_swamp_save_v1';
+    const raw = localStorage.getItem(key);
+    const save = raw ? JSON.parse(raw) : { currentRun: null, settings: {} };
+    save.metaProgress = { ...(save.metaProgress ?? {}), unlockedDinosaurs: ids };
+    localStorage.setItem(key, JSON.stringify(save));
+  }, UNLOCKABLE_SPECIES);
 }
 
 /** Seed codex unlocks before the game boots, then open the Codex from the menu. */
@@ -428,6 +444,7 @@ test('layout: CharacterSelectScene descriptions keep bottom padding inside every
 });
 
 test('layout: every unlocked CharacterSelectScene card fits the four-line kit budget', async ({ page }) => {
+  await unlockAllSpecies(page);
   await openCharacterSelect(page);
   const pageCount = await page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
@@ -479,6 +496,35 @@ test('layout: CharacterSelectScene stays clean with a card selected', async ({ p
   );
   await page.waitForTimeout(600);
   await expectNoOffenders(page, ['CharacterSelectScene']);
+
+  // Selecting a card must not grow its copy out of the card or move its neighbours' copy.
+  const measure = () => page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
+    return (scene.children.list as any[])
+      .filter((card) => card.type === 'Container' && String(card.getData?.('panel')).startsWith('card-'))
+      .filter((card) => card.list.some((o: any) => o.input?.enabled))
+      .map((card) => {
+        const text = card.list.find((o: any) => String(o.name).startsWith('description:'));
+        const panel = card.list.find((o: any) => o.input?.enabled);
+        return {
+          card: card.getData('panel') as string,
+          lines: text.getWrappedText().length as number,
+          y: text.y as number,
+          padding: (panel.height / 2 - (text.y + text.height)) as number
+        };
+      });
+  });
+  const before = await measure();
+  expect(before.length).toBeGreaterThanOrEqual(2);
+  for (const { card } of before) {
+    await clickWhere(page, card, (c) => c.scene === 'CharacterSelectScene' && c.name === `panel:${card}`);
+    await page.waitForTimeout(500);
+    for (const [index, row] of (await measure()).entries()) {
+      expect(row.lines, `${row.card} with ${card} selected: lines`).toBeLessThanOrEqual(4);
+      expect(row.padding, `${row.card} with ${card} selected: bottom padding`).toBeGreaterThanOrEqual(8);
+      expect(row.y, `${row.card} with ${card} selected: copy stays put`).toBe(before[index].y);
+    }
+  }
 });
 
 test('layout: SettingsScene panels contain labels, sliders, toggles and readouts', async ({ page }) => {

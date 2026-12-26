@@ -428,11 +428,13 @@ test('portrait deck signature ability can be tapped and enters cooldown [phone]'
   // turn transition, so wait for the enemy turn to end (the canvas buttons are
   // refreshed) before reading the cooldown, instead of racing the refresh.
   type AfterState = { turn: number; canAct: boolean; panelLabel: string; canvasLabel: string; cooldown: number };
-  const afterState = (await expect
-    .poll(async (): Promise<null | 'victory' | AfterState> => {
+  // expect.poll() resolves to nothing, so the polled value is kept here.
+  let afterState: null | 'victory' | AfterState = null;
+  await expect
+    .poll(async () => {
       const scenes = (await gameSnapshot(page)).scenes;
-      if (scenes.includes('RewardsScene') || !scenes.includes('CombatScene')) return 'victory';
-      return page.evaluate(() => {
+      if (scenes.includes('RewardsScene') || !scenes.includes('CombatScene')) return (afterState = 'victory');
+      const state: AfterState = await page.evaluate(() => {
         const scene = (window as any).__psGame.scene.getScene('CombatScene');
         const panel = document.querySelector('[data-testid="ps-portrait-panel"] [data-action="ability"]');
         const btn = scene.children.getByName('btn_ability');
@@ -443,16 +445,17 @@ test('portrait deck signature ability can be tapped and enters cooldown [phone]'
           canvasLabel: btn?.getData('label')?.text ?? '',
           cooldown: scene.player.abilityCooldown
         };
-      }).then((state) => (state.turn > 1 && state.canAct ? state : null));
+      });
+      return (afterState = state.turn > 1 && state.canAct ? state : null);
     }, { timeout: 10_000 })
-    .not.toBe(null)) as 'victory' | AfterState;
-  if (afterState === 'victory') {
+    .not.toBe(null);
+  if ((afterState as unknown) === 'victory') {
     await capture(page, 'ps-bar-combat-ability-used-390x844.png', dir);
     return;
   }
   const spent = await combatSnapshot(page);
   expect(spent.playerStamina, 'ability spends stamina').toBeLessThan(beforeCombat.playerStamina);
-  const state = afterState;
+  const state = afterState as unknown as AfterState;
   // The enemy turn has ended and the player can act again: the cooldown has
   // ticked exactly once from the kit value, so both the deck and the canvas
   // must show that exact number.

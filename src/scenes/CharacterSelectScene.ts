@@ -15,7 +15,6 @@ import { biomeName, SHIPPED_BIOMES } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
 import { getSpeciesKit } from '../systems/SpeciesKits';
 import { kitCardCopy } from '../utils/KitCardCopy';
-import { CARD_MAX_LINES, cardCopyFits } from '../utils/KitCardFit';
 
 /** Inner padding between a dinosaur card's edge and its content. */
 const CARD_PADDING = 16;
@@ -575,26 +574,7 @@ export class CharacterSelectScene extends Phaser.Scene {
 
     const requirement = requirementText(dinoData);
     const kit = getSpeciesKit(dinoData.id);
-    // Wallet card: ability name + cost, flavor, passive. Measured against the
-    // real Phaser wrap box and trimmed to the four-line budget (full detail
-    // lives in the combat hover card).
-    const kitCopyFor = (lines: number): string => {
-      const passive = kit.passive
-        ? `Passive — ${kit.passive.name}: ${kit.passive.cardBlurb}`
-        : 'Passive — none.';
-      const abilityLine = `${kit.ability.name} (${kit.ability.staminaCost} STA): ${kit.ability.cardBlurb}`;
-      if (lines >= CARD_MAX_LINES) return kitCardCopy(kit);
-      if (lines === CARD_MAX_LINES - 1) return `${abilityLine}\n${passive}`;
-      return `${kit.ability.name} (${kit.ability.staminaCost} STA)\n${passive}`;
-    };
-    let kitCopy = kitCopyFor(2);
-    for (let lines = CARD_MAX_LINES; lines >= 2; lines--) {
-      const candidate = kitCopyFor(lines);
-      if (cardCopyFits(candidate, '12px', innerWidth, CARD_MAX_LINES)) {
-        kitCopy = candidate;
-        break;
-      }
-    }
+    const kitCopy = kitCardCopy(kit);
     const description = this.add.text(0, selectable ? 98 : 32,
       selectable ? kitCopy : requirement, {
         fontSize: selectable ? '12px' : '14px',
@@ -605,7 +585,7 @@ export class CharacterSelectScene extends Phaser.Scene {
         lineSpacing: 1
       })
       .setOrigin(0.5, 0)
-      // Every card keeps readable ink at the base size, selected or not.
+      // Selection never resizes or moves the copy: at 16px it would leave the card.
       .setAlpha(1)
       .setName(`description:${dinoData.id}`);
 
@@ -746,16 +726,6 @@ export class CharacterSelectScene extends Phaser.Scene {
         yoyo: true,
         ease: 'Power2'
       });
-    }
-
-    // Full description at a larger size belongs to the selected animal only;
-    // every other card keeps its text (for layout proofs) at the base size.
-    for (const [id, card] of this.dinosaurCards) {
-      const desc = card.getByName?.(`description:${id}`) as Phaser.GameObjects.Text | undefined;
-      if (!desc?.setFontSize || !desc.setY) continue;
-      const isSelected = id === dinosaur;
-      desc.setFontSize(isSelected ? 16 : 12).setAlpha(1);
-      desc.setY(isSelected ? 100 : 116);
     }
 
     // Enable start button
