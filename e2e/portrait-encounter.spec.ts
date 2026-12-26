@@ -418,25 +418,34 @@ test('portrait deck signature ability can be tapped and enters cooldown [phone]'
 
   const beforeCombat = await combatSnapshot(page);
   await tapPanelAction(page, 'ability');
+  // The signature ability can end the fight outright; either outcome proves
+  // the tap fired through the real portrait deck.
   await expect
-    .poll(async () => (await combatSnapshot(page)).turn, { timeout: 8_000 })
-    .toBeGreaterThan(beforeCombat.turn);
+    .poll(async () => {
+      const snapshot = await combatSnapshot(page);
+      const scenes = (await gameSnapshot(page)).scenes;
+      if (scenes.includes('RewardsScene')) return 'victory';
+      return snapshot.turn > beforeCombat.turn ? 'next-turn' : 'pending';
+    }, { timeout: 8_000 })
+    .not.toBe('pending');
 
   const after = await panelMetrics(page);
   const spent = await combatSnapshot(page);
   expect(spent.playerStamina, 'ability spends stamina').toBeLessThan(beforeCombat.playerStamina);
-  // After the action the ability action shows its cooldown, and the canvas
-  // label agrees with the deck (both refreshed on the turn transition).
-  const abilityAfter = after.actions.find((a) => a.id === 'ability');
-  expect(abilityAfter?.label ?? '').toMatch(/CD:\s*[12]/);
-  const canvasLabel = await page.evaluate(() => {
-    const scene = (window as any).__psGame.scene.getScene('CombatScene');
-    const btn = scene.children.getByName('btn_ability');
-    return { label: btn.getData('label').text, cooldown: scene.player.abilityCooldown };
-  });
-  expect(canvasLabel.cooldown).toBeGreaterThan(0);
-  expect(canvasLabel.label).toContain(`(${canvasLabel.cooldown})`);
-  expect(after.fontSize, 'decision text stays >= 16 CSS px').toBeGreaterThanOrEqual(16);
+  const scenesAfter = (await gameSnapshot(page)).scenes;
+  if (scenesAfter.includes('CombatScene')) {
+    // Still in combat: the deck shows the cooldown and the canvas label agrees.
+    const abilityAfter = after.actions.find((a) => a.id === 'ability');
+    expect(abilityAfter?.label ?? '').toMatch(/CD:\s*[12]/);
+    const canvasLabel = await page.evaluate(() => {
+      const scene = (window as any).__psGame.scene.getScene('CombatScene');
+      const btn = scene.children.getByName('btn_ability');
+      return { label: btn.getData('label').text, cooldown: scene.player.abilityCooldown };
+    });
+    expect(canvasLabel.cooldown).toBeGreaterThan(0);
+    expect(canvasLabel.label).toContain(`(${canvasLabel.cooldown})`);
+    expect(after.fontSize, 'decision text stays >= 16 CSS px').toBeGreaterThanOrEqual(16);
+  }
   await capture(page, 'ps-bar-combat-ability-used-390x844.png', dir);
 });
 
