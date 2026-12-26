@@ -63,6 +63,25 @@ export function abilityDamage(attack: number, defense: number): number {
   return previewDamage(attack * ABILITY_MULTIPLIER, abilityDefense(defense));
 }
 
+/** Enemy defense while bracing, unless a signature ability ignores its guard. */
+export function guardedEnemyDefense(
+  defense: number,
+  enemyDefending: boolean,
+  ignoreEnemyGuard = false
+): number {
+  return enemyDefending && !ignoreEnemyGuard ? defendedDefense(defense) : defense;
+}
+
+/** Defense after a signature ability's ignore ratio and any enemy guard. */
+export function effectiveDefense(
+  defense: number,
+  enemyDefending: boolean,
+  ignoreRatio = 0.5,
+  ignoreEnemyGuard = false
+): number {
+  return Math.max(0, Math.floor(guardedEnemyDefense(defense, enemyDefending, ignoreEnemyGuard) * (1 - ignoreRatio)));
+}
+
 /**
  * Pick the enemy's next telegraphed action. Both stances consume exactly one
  * rng draw, so a seed determines the whole sequence.
@@ -125,12 +144,15 @@ export const ABILITY_STAMINA_COST = 30;
 export const ABILITY_COOLDOWN_TURNS = 3;
 export const ABILITY_BLEED_CHANCE = 0.5;
 export const STATUS_DURATION = 3;
+export const STUN_DURATION = 2;
 
-export type CombatStatusType = 'bleeding' | 'poisoned' | 'stunned';
+export type CombatStatusType = 'bleeding' | 'poisoned' | 'stunned' | 'weakened' | 'exposed';
 export const STATUS_TICK_DAMAGE: Record<CombatStatusType, number> = {
   bleeding: 5,
   poisoned: 3,
   stunned: 0,
+  weakened: 0,
+  exposed: 0,
 };
 
 export interface CombatStatus {
