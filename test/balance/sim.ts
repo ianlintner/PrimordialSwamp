@@ -87,7 +87,7 @@ export interface SimRun {
   combatsWon: number;
 }
 
-interface SimCombatant {
+export interface SimCombatant {
   hp: number;
   maxHp: number;
   attack: number;
@@ -137,7 +137,7 @@ function nodeOptions(runSeed: string, column: number): NodeType[] {
   return rng.shuffle([NodeType.COMBAT, NodeType.ELITE, NodeType.REST]);
 }
 
-function chooseNode(options: NodeType[], run: SimRun, policy: Policy): NodeType {
+export function chooseNode(options: NodeType[], run: SimRun, policy: Policy): NodeType {
   const max = getRunMaxStats(run as unknown as CurrentRunState);
   if (
     policy === 'intentAware' &&
@@ -156,13 +156,13 @@ function chooseNode(options: NodeType[], run: SimRun, policy: Policy): NodeType 
  * unknown. A reliable stun is worth spending everything on: it buys a free
  * turn even when no follow-up attack is affordable.
  */
-function attackReserve(policy: Policy, kit: ReturnType<typeof getSpeciesKit>): number {
+export function attackReserve(policy: Policy, kit: ReturnType<typeof getSpeciesKit>): number {
   if (policy === 'intentAware' && (kit.ability.stunChance ?? 0) >= 0.75) return 0;
   return ATTACK_STAMINA_COST * (policy === 'intentAware' ? 1 : 2);
 }
 
 /** The two policies differ in decision quality: intent-aware reacts to `heavy`. */
-function chooseAction(
+export function chooseAction(
   player: SimCombatant,
   intent: EnemyIntent,
   policy: Policy
@@ -537,11 +537,11 @@ export function evaluateDinosaur(
 }
 
 export function formatBalanceTable(results: DinoBalance[]): string {
-  const header = '| Dinosaur | Runs | Aware win % | Blind win % | Δ (pp) | Mean depth |';
-  const divider = '| --- | ---: | ---: | ---: | ---: | ---: |';
+  const header = '| Dinosaur | Biome | Runs | Aware win % | Blind win % | Δ (pp) | Mean depth |';
+  const divider = '| --- | --- | ---: | ---: | ---: | ---: | ---: |';
   const rows = results.map(
     (result) =>
-      `| ${result.name} | ${result.runs} | ${(result.awareRate * 100).toFixed(1)} | ` +
+      `| ${result.name} | ${result.biome} | ${result.runs} | ${(result.awareRate * 100).toFixed(1)} | ` +
       `${(result.blindRate * 100).toFixed(1)} | ${((result.awareRate - result.blindRate) * 100).toFixed(1)} | ` +
       `${result.meanDepth.toFixed(2)} |`
   );

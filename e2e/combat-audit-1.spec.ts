@@ -120,12 +120,16 @@ test.describe('PS-AUDIT-1 combat UX', () => {
       const scene = (window as any).__psGame.scene.getScene('CombatScene');
       const btn = scene.children.getByName('btn_ability');
       return {
+        species: scene.playerDinosaur,
+        kitLabel: scene.kit.ability.shortLabel,
         label: btn.getData('label').text,
         cost: btn.getData('costIndicator').text,
         disabled: btn.getData('disabled'),
         alpha: btn.getData('accent').fillAlpha
       };
-    })).toEqual({
+    })).toMatchObject({
+      species: 'deinonychus',
+      kitLabel: 'SICKLE',
       label: 'SICKLE (2)',
       cost: 'CD: 2T',
       disabled: true,
