@@ -139,38 +139,22 @@ function nodeOptions(runSeed: string, column: number): NodeType[] {
 
 export function chooseNode(options: NodeType[], run: SimRun, policy: Policy): NodeType {
   const max = getRunMaxStats(run as unknown as CurrentRunState);
-  if (
-    policy === 'intentAware' &&
-    options.includes(NodeType.REST) &&
-    run.health < max.maxHp * LOW_HP_FRACTION
-  ) {
+  if (policy === 'intentAware' && options.includes(NodeType.REST) && run.health < max.maxHp * LOW_HP_FRACTION) {
     return NodeType.REST;
   }
-  // A healthy dino takes the seeded first non-rest node; elites are not dodged.
   return options.find((option) => option !== NodeType.REST) ?? NodeType.COMBAT;
 }
 
-/**
- * Production parity: CombatScene only applies kit thorns while the enemy is
- * still alive, and resolves them before subtracting the player's damage.
- */
 export function applyKitThorns(foeHp: number, thorns: number): number {
   if (thorns <= 0 || foeHp <= 0) return foeHp;
   return Math.max(0, foeHp - thorns);
 }
 
-/**
- * Sim bot policy: keep a follow-up attack affordable before committing to a
- * signature ability, and conserve more stamina when the enemy's intent is
- * unknown. A reliable stun is worth spending everything on: it buys a free
- * turn even when no follow-up attack is affordable.
- */
 export function attackReserve(policy: Policy, kit: ReturnType<typeof getSpeciesKit>): number {
   if (policy === 'intentAware' && (kit.ability.stunChance ?? 0) >= 0.75) return 0;
   return ATTACK_STAMINA_COST * (policy === 'intentAware' ? 1 : 2);
 }
 
-/** The two policies differ in decision quality: intent-aware reacts to `heavy`. */
 export function chooseAction(
   player: SimCombatant,
   intent: EnemyIntent,
@@ -180,8 +164,6 @@ export function chooseAction(
   if (
     policy === 'intentAware' &&
     intent === 'heavy' &&
-    // Brace is usually redundant when a passive already rewards/protects the
-    // hit; only take it at low health where the extra mitigation matters.
     (!kit.passive?.thorns || player.hp < player.maxHp * 0.15) &&
     (!kit.passive?.defendHeal || player.hp < player.maxHp * 0.3)
   ) {
@@ -302,6 +284,7 @@ function simulateCombat(
           player.hp = Math.min(player.maxHp, player.hp + kit.passive.defendHeal);
         }
         if (dino.id === 'baryonyx') player.counterReady = true;
+        if (kit.passive?.counterOnDefend) player.counterReady = true;
       } else {
         const kit = getSpeciesKit(dino.id);
         const resolved = resolveAttackValue(player.traits, {
@@ -326,6 +309,32 @@ function simulateCombat(
           player.stamina -= cost;
           player.stamina = Math.min(player.maxStamina, player.stamina + (kit.ability.staminaRefund ?? 0));
           player.cooldown = kit.ability.cooldown;
+          if (kit.ability.healFraction && kit.ability.healFraction > 0) {
+            player.hp = Math.min(player.maxHp, player.hp + Math.max(1, Math.floor(damage * kit.ability.healFraction)));
+          }
+          if (kit.ability.healMaxHpFraction) {
+            player.hp = Math.min(player.maxHp, player.hp + Math.max(1, Math.floor(player.maxHp * kit.ability.healMaxHpFraction)));
+          }
+        } else {
+          const defense = enemyDefending ? defendedDefense(foe.defense) : foe.defense;
+          const bonus = kit.passive?.resolveAttack?.(resolved.attack, ctx) ?? resolved.attack;
+          damage = rollDamage(rng, bonus, defense);
+          const attackCost = kit.passive?.effectiveStaminaCost?.(ATTACK_STAMINA_COST, ctx) ?? ATTACK_STAMINA_COST;
+          player.stamina -= attackCost;
+        }
+        if (player.counterReady) player.counterReady = false;
+        foe.hp = Math.max(0, foe.hp - damage);
+
+        // Draw order mirrors CombatScene: the hit and its ON_ATTACK trait rolls
+        // resolve first, then the kit's own bleed/stun/weaken/poison rolls. On
+        // lethal Swarm the poison draw is skipped because the enemy is down.
+        const onAttack = resolveOnAttack(player.traits, damage, rng);
+        player.hp = Math.min(player.maxHp, player.hp + onAttack.heal);
+        for (const proc of onAttack.statuses) {
+          const type = asStatusType(proc.type);
+          if (type) foe.statuses = withStatus(foe.statuses, type, proc.duration);
+        }
+        if (action === 'ability') {
           if (kit.ability.bleedChance && rng.chance(kit.ability.bleedChance)) {
             foe.statuses = withStatus(foe.statuses, 'bleeding');
           }
@@ -338,26 +347,6 @@ function simulateCombat(
           if (kit.ability.poisonChance && foe.hp > 0 && rng.chance(kit.ability.poisonChance)) {
             foe.statuses = withStatus(foe.statuses, 'poisoned');
           }
-          if (kit.ability.healFraction && kit.ability.healFraction > 0) {
-            player.hp = Math.min(player.maxHp, player.hp + Math.max(1, Math.floor(damage * kit.ability.healFraction)));
-          }
-          if (kit.ability.healMaxHpFraction) {
-            player.hp = Math.min(player.maxHp, player.hp + Math.max(1, Math.floor(player.maxHp * kit.ability.healMaxHpFraction)));
-          }
-        } else {
-          const defense = enemyDefending ? defendedDefense(foe.defense) : foe.defense;
-          const bonus = kit.passive?.resolveAttack?.(resolved.attack, ctx) ?? resolved.attack;
-          damage = rollDamage(rng, bonus, defense);
-          player.stamina -= ATTACK_STAMINA_COST;
-        }
-        if (player.counterReady) player.counterReady = false;
-        foe.hp = Math.max(0, foe.hp - damage);
-
-        const onAttack = resolveOnAttack(player.traits, damage, rng);
-        player.hp = Math.min(player.maxHp, player.hp + onAttack.heal);
-        for (const proc of onAttack.statuses) {
-          const type = asStatusType(proc.type);
-          if (type) foe.statuses = withStatus(foe.statuses, type, proc.duration);
         }
       }
     }

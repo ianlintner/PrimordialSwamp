@@ -349,6 +349,7 @@ export class CombatScene extends Phaser.Scene {
 
     // Reflect initial availability (cooldown/stamina/boss) before first input.
     this.updateActionButtons();
+    refreshPortraitBinding();
 
     // Combat log
     this.createCombatLog();
@@ -906,34 +907,39 @@ export class CombatScene extends Phaser.Scene {
     
     const padding = 12;
     const innerWidth = 200;
-    const tipWithOptional = tooltipData as {
-      warning?: string;
-      cost?: string;
-      title: string;
-      description: string;
-      shortcut: string;
-    };
+    const tipWithOptional = actionType === 'ability'
+      ? this.abilityTooltip() ?? (tooltipData as { warning?: string; cost?: string; title: string; description: string; shortcut: string })
+      : tooltipData as {
+          warning?: string;
+          cost?: string;
+          title: string;
+          description: string;
+          shortcut: string;
+        };
 
     // Measure first, then size the background and dock the whole card in the
     // free band (log bottom y=224 .. nameplate top y=435). No fixed 80px box
     // and no hardcoded extraText offset: wrapped description and warning can
     // never collide.
-    const title = this.add.text(0, 0, tooltipData.title, {
+    const tipTitle = tipWithOptional.title;
+    const tipDescription = tipWithOptional.description;
+    const title = this.add.text(0, 0, tipTitle, {
       fontSize: '16px',
       color: hexToColorString(GAME_CONFIG.COLORS.PRIMARY),
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
     });
-    const shortDesc = tooltipData.description.split('.')[0] + '.';
+    const shortDesc = tipDescription.split('.')[0] + '.';
     const desc = this.add.text(0, 0, shortDesc, {
       fontSize: '12px',
       color: hexToColorString(GAME_CONFIG.COLORS.TEXT_SECONDARY),
       fontFamily: 'Courier New, monospace',
       wordWrap: { width: innerWidth }
     });
-    const extraInfo = tipWithOptional.warning
-      ? `⚠ ${tipWithOptional.warning}`
-      : (tipWithOptional.cost ? `Cost: ${tipWithOptional.cost}` : '');
+    const tipExtraLines: string[] = [];
+    if (tipWithOptional.cost) tipExtraLines.push(`Cost: ${tipWithOptional.cost}`);
+    if (tipWithOptional.warning) tipExtraLines.push(`⚠ ${tipWithOptional.warning}`);
+    const extraInfo = tipExtraLines.join('\n');
     const extraText = extraInfo ? this.add.text(0, 0, extraInfo, {
       fontSize: '11px',
       color: tipWithOptional.warning
@@ -976,14 +982,37 @@ export class CombatScene extends Phaser.Scene {
   }
 
   /**
+   * Hover card for the species signature ability: the kit's own full name,
+   * effect, stamina cost and cooldown (never the generic range).
+   */
+  private abilityTooltip(): { title: string; description: string; cost: string; warning?: string } {
+    const ability = this.kit.ability;
+    const parts = [ability.cardBlurb.replace(/\.$/, '')];
+    const passive = this.kit.passive;
+    if (passive) parts.push(`Passive — ${passive.name}: ${passive.cardBlurb.replace(/\.$/, '')}`);
+    const cost = this.turn === 1 && (ability.staminaCost !== this.abilityCost())
+      ? `0 Sta on turn 1 (normally ${ability.staminaCost})`
+      : `${ability.staminaCost} Stamina`;
+    const cooldown = `${ability.cooldown} turn cooldown`;
+    return {
+      title: ability.name,
+      description: `${parts.join('. ')}.`,
+      cost,
+      warning: this.player.abilityCooldown > 0
+        ? `${cooldown} — ready in ${this.player.abilityCooldown}`
+        : cooldown
+    };
+  }
+
+  /**
    * Reflect availability on the canvas buttons. A cooldown/low-stamina/boss
    * action must never look usable (bright gold ABILITY was the audit bug).
    */
   private updateActionButtons(): void {
     const states: Record<string, { enabled: boolean; label?: string; cost?: string }> = {
       attack: {
-        enabled: this.player.stamina >= ATTACK_STAMINA_COST,
-        cost: this.player.stamina < ATTACK_STAMINA_COST ? 'LOW STA' : undefined
+        enabled: this.player.stamina >= this.attackCost(),
+        cost: this.player.stamina < this.attackCost() ? 'LOW STA' : `${this.attackCost()} STA`
       },
       defend: { enabled: true },
       ability: {
@@ -993,7 +1022,7 @@ export class CombatScene extends Phaser.Scene {
           : undefined,
         cost: this.player.abilityCooldown > 0
           ? `CD: ${this.player.abilityCooldown}T`
-          : this.player.stamina < this.abilityCost() ? 'LOW STA' : undefined
+          : this.player.stamina < this.abilityCost() ? 'LOW STA' : `${this.abilityCost()} STA`
       },
       flee: {
         enabled: this.nodeType !== NodeType.BOSS,
@@ -1177,6 +1206,14 @@ export class CombatScene extends Phaser.Scene {
     }) ?? this.kit.ability.staminaCost;
   }
 
+  /** Effective basic-attack cost: Thermal Soaring also makes turn 1 ATTACK free. */
+  private attackCost(): number {
+    return this.kit.passive?.effectiveStaminaCost?.(ATTACK_STAMINA_COST, {
+      turn: this.turn,
+      action: 'attack',
+    }) ?? ATTACK_STAMINA_COST;
+  }
+
   /** Context shared by every passive resolver in this fight. */
   private passiveContext(action: 'attack' | 'ability' | 'defend', intent = this.intent) {
     return {
@@ -1191,14 +1228,31 @@ export class CombatScene extends Phaser.Scene {
     };
   }
 
-  /** Log a passive proc in the combat log, deduplicated per turn. */
+  /** Log a passive proc in the combat log (deduplicated per turn). */
   private logPassive(name: string, detail: string): void {
     this.addLog(`${name}: ${detail}`);
   }
 
+  /**
+   * Apply the kit's attack-side passive (Feathered Agility, Thermal Soaring,
+   * Pack Leader, ...) and narrate the proc so the log always explains a bonus.
+   */
+  private applyPassiveAttack(
+    baseAttack: number,
+    action: 'attack' | 'ability',
+    contextIntent = this.intent
+  ): number {
+    const boosted = this.kit.passive?.resolveAttack?.(baseAttack, this.passiveContext(action, contextIntent));
+    if (boosted !== undefined && boosted !== baseAttack) {
+      this.logPassive(this.kit.passive!.name, `${action === 'ability' ? 'strike' : 'attack'} boosted to ${boosted}`);
+      return boosted;
+    }
+    return baseAttack;
+  }
+
   private playerAttack(): void {
     if (!this.playerCanAct) return;
-    const staminaCost = ATTACK_STAMINA_COST;
+    const staminaCost = this.attackCost();
     if (this.player.stamina < staminaCost) {
       this.rejectAction('Not enough stamina!');
       return;
@@ -1221,12 +1275,7 @@ export class CombatScene extends Phaser.Scene {
     });
     for (const name of resolved.active) this.addLog(`${name} active!`);
 
-    let baseDamage = resolved.attack;
-    const passiveAttack = this.kit.passive?.resolveAttack?.(baseDamage, this.passiveContext('attack'));
-    if (passiveAttack !== undefined && passiveAttack !== baseDamage) {
-      this.logPassive(this.kit.passive!.name, `attack boosted to ${passiveAttack}`);
-      baseDamage = passiveAttack;
-    }
+    const baseDamage = this.applyPassiveAttack(resolved.attack, 'attack');
     const damage = rollDamage(this.rng, baseDamage, defense);
     
     this.enemy.hp = Math.max(0, this.enemy.hp - damage);
@@ -1278,9 +1327,9 @@ export class CombatScene extends Phaser.Scene {
         this.spawnDamageNumber('player', restored, true);
       }
     }
-    if (this.playerDinosaur === DinosaurType.BARYONYX) {
+    if (this.kit.passive?.counterOnDefend) {
       this.counterReady = true;
-      this.logPassive(this.kit.passive!.name, 'next strike is charged');
+      this.logPassive(this.kit.passive.name, 'next strike is charged');
     }
     this.updateCombatUI();
     this.enemyTurn();
@@ -1320,16 +1369,22 @@ export class CombatScene extends Phaser.Scene {
     this.playAttackAnimation('player');
 
     let damage = 0;
+    const passiveBoosted = this.applyPassiveAttack(resolved.attack, 'ability');
+    const conditional = (this.intent === 'defend' || this.intent === 'rest') &&
+      this.kit.ability.conditionalMultiplier !== undefined;
+    const strikeAttack = this.kit.ability.flatDefenseBonus !== undefined
+      ? passiveBoosted * this.kit.ability.multiplier + Math.floor(this.player.defense * this.kit.ability.flatDefenseBonus)
+      : passiveBoosted * (conditional ? this.kit.ability.conditionalMultiplier! : this.kit.ability.multiplier);
     const strikes = this.kit.ability.strikes ?? 1;
     if (strikes > 1) {
       // Compsognathus: 3 unrolled strikes, min 1 each, summed.
       for (let strike = 0; strike < strikes; strike++) {
-        const part = Math.max(1, previewDamage(ability.baseAttack, ability.defense));
+        const part = Math.max(1, previewDamage(strikeAttack, ability.defense));
         damage += part;
         this.enemy.hp = Math.max(0, this.enemy.hp - part);
       }
     } else {
-      damage = rollDamage(this.rng, ability.baseAttack, ability.defense, false);
+      damage = rollDamage(this.rng, strikeAttack, ability.defense, false);
       this.enemy.hp = Math.max(0, this.enemy.hp - damage);
     }
 
@@ -1361,7 +1416,7 @@ export class CombatScene extends Phaser.Scene {
       const healed = Math.min(this.player.maxHp - this.player.hp, Math.max(1, Math.floor(this.player.maxHp * maxHeal)));
       this.player.hp += healed;
       if (healed > 0) {
-        this.logPassive(this.kit.passive?.name ?? 'Herd Endurance', `+${healed} HP`);
+        this.addLog(`${this.kit.ability.name} heals you for ${healed} HP!`);
         this.spawnDamageNumber('player', healed, true);
       }
     }
@@ -1444,8 +1499,10 @@ export class CombatScene extends Phaser.Scene {
     } else {
       // Player can act
       this.playerCanAct = true;
-      // The lock just released: refresh the portrait panel so its actions
-      // re-enable. Without this the touch panel would stay disabled forever.
+      // The lock just released: refresh the canvas buttons (turn-scoped costs
+      // and the freshly decremented cooldown) and the portrait panel so its
+      // actions re-enable. Without this the touch panel would stay disabled.
+      this.updateActionButtons();
       refreshPortraitBinding();
     }
   }
@@ -1565,6 +1622,10 @@ export class CombatScene extends Phaser.Scene {
       if (turnText) {
         turnText.setText(`Turn ${this.turn}`);
       }
+      // The turn just advanced: turn-scoped prices (Pteranodon's free turn 1),
+      // cooldown labels and the portrait deck must all re-render together.
+      this.updateActionButtons();
+      refreshPortraitBinding();
     });
   }
 
@@ -1636,8 +1697,8 @@ export class CombatScene extends Phaser.Scene {
           {
             id: 'attack',
             label: 'ATTACK',
-            subLabel: `${ATTACK_STAMINA_COST} STA`,
-            enabled: canAct && this.player.stamina >= ATTACK_STAMINA_COST,
+            subLabel: `${this.attackCost()} STA`,
+            enabled: canAct && this.player.stamina >= this.attackCost(),
             activate: () => this.actionCallbacks.attack()
           },
           {

@@ -388,6 +388,58 @@ test('portrait rewards show trait effects and Continue returns to the map with t
   await capture(page, 'ps-bar-rewards-continue-map-390x844.png', dir);
 });
 
+test('portrait deck signature ability can be tapped and enters cooldown [phone]', async ({ page }) => {
+  await boot(page, PORTRAIT);
+  await startRunToMap(page);
+  await enterFirstFight(page);
+  const dir = artifactDir(test.info());
+
+  const before = await panelMetrics(page);
+  const ability = before.actions.find((a) => a.id === 'ability');
+  expect(ability, 'ability action exists').toBeTruthy();
+  // The deck shows the species signature ability (not a generic ABILITY label)
+  // and its stamina cost while ready.
+  const kit = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    return { species: scene.playerDinosaur, shortLabel: scene.kit.ability.shortLabel, cost: scene.kit.ability.staminaCost };
+  });
+  expect(ability!.label).toContain(kit.shortLabel);
+  expect(ability!.label).toMatch(/STA/);
+
+  if (!ability!.enabled) {
+    // Not enough stamina for the signature ability on turn 1: the disabled
+    // button must not fire.
+    const combatBefore = await combatSnapshot(page);
+    await page.locator('[data-testid="ps-portrait-panel"] [data-action="ability"]').dispatchEvent('click');
+    await page.waitForTimeout(600);
+    expect(await combatSnapshot(page)).toEqual(combatBefore);
+    return;
+  }
+
+  const beforeCombat = await combatSnapshot(page);
+  await tapPanelAction(page, 'ability');
+  await expect
+    .poll(async () => (await combatSnapshot(page)).turn, { timeout: 8_000 })
+    .toBeGreaterThan(beforeCombat.turn);
+
+  const after = await panelMetrics(page);
+  const spent = await combatSnapshot(page);
+  expect(spent.playerStamina, 'ability spends stamina').toBeLessThan(beforeCombat.playerStamina);
+  // After the action the ability action shows its cooldown, and the canvas
+  // label agrees with the deck (both refreshed on the turn transition).
+  const abilityAfter = after.actions.find((a) => a.id === 'ability');
+  expect(abilityAfter?.label ?? '').toMatch(/CD:\s*[12]/);
+  const canvasLabel = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const btn = scene.children.getByName('btn_ability');
+    return { label: btn.getData('label').text, cooldown: scene.player.abilityCooldown };
+  });
+  expect(canvasLabel.cooldown).toBeGreaterThan(0);
+  expect(canvasLabel.label).toContain(`(${canvasLabel.cooldown})`);
+  expect(after.fontSize, 'decision text stays >= 16 CSS px').toBeGreaterThanOrEqual(16);
+  await capture(page, 'ps-bar-combat-ability-used-390x844.png', dir);
+});
+
 test('landscape and desktop keep the canvas-only path without a portrait panel [phone]', async ({ page }) => {
   await boot(page, LANDSCAPE);
   const panel = page.locator('[data-testid="ps-portrait-panel"]');
