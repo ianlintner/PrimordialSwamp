@@ -95,13 +95,14 @@ export class HowToScene extends Phaser.Scene {
 
     section(355, 'COMBAT');
     line(370, 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises');
-    line(395, 'defense 50% against the next hit. ABILITY costs 30 stamina.');
-    line(420, 'FLEE is not allowed against a boss. HP 0 ends the run.');
-    line(445, 'Keys 1-4 (or A/D/S/F) do the same actions as the buttons.', '#8fae8f');
-    line(470, "Watch the enemy's INTENT: DEFEND blocks HEAVY hits.", '#ffb453');
+    line(395, 'defense 50% against the next hit. Your species ABILITY costs');
+    line(420, '15–30 stamina and has a 2–3 turn cooldown.');
+    line(445, 'FLEE is not allowed against a boss. HP 0 ends the run.');
+    line(470, 'Keys 1-4 (or A/D/S/F) do the same actions as the buttons.', '#8fae8f');
+    line(490, "Watch the enemy's INTENT: DEFEND blocks HEAVY hits.", '#ffb453');
 
-    section(505, 'LOSING');
-    line(530, 'If your HP reaches 0, the expedition ends. Try a new run!');
+    section(520, 'LOSING');
+    line(545, 'If your HP reaches 0, the expedition ends. Try a new run!');
 
     this.add.text(WIDTH / 2, 605, 'Click anywhere or press ENTER to continue', {
       fontSize: '14px',
