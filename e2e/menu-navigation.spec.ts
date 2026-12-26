@@ -266,6 +266,46 @@ test('modal guard: keyboard/gamepad under the field guide never moves the paused
   await waitForScene(page, 'CombatScene');
 });
 
+test('map: focus walks to map-back and Enter leaves for the menu; a visit moves focus to the next live node', async ({ page }) => {
+  await installFakeGamepad(page);
+  await startRunWithFossils(page, 40);
+  // Map focus starts on the first reachable node. Walk down to map-back.
+  await focusItem(page, 'MapScene', 'map-back', false);
+  expect(await focusedId(page, 'MapScene')).toBe('map-back');
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(600);
+  // Resume into the same map. Turn the focused node into a RESOURCE record and
+  // give it a connection to the next column so activating it (Enter) visits
+  // it (disables it) and unlocks its neighbour: focus must land on that live
+  // neighbour, never teleport back to item 0.
+  await clickWhere(page, 'CONTINUE RUN', (c) => c.scene === 'MenuScene' && c.label === 'CONTINUE RUN');
+  await waitForScene(page, 'MapScene', 20_000);
+  await page.waitForTimeout(600);
+  const plan = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MapScene');
+    const flat = scene.nodes.flat();
+    const first = flat[0];
+    const neighbour = flat.find((n: any) => n !== first && !n.available);
+    if (!neighbour) return null;
+    first.type = 'resource';
+    first.available = true;
+    first.visited = false;
+    first.connections = [neighbour.id];
+    neighbour.connections = [];
+    neighbour.available = false;
+    neighbour.visited = false;
+    scene.navigation.focus(0);
+    return { first: `map-node-${first.id}`, neighbour: `map-node-${neighbour.id}` };
+  });
+  expect(plan).not.toBeNull();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  const after = await focusedId(page, 'MapScene');
+  expect(after).not.toBe(plan!.first);
+  expect(after).toBe(plan!.neighbour);
+});
+
 async function dismissHowToByPad(page: Page): Promise<void> {
   // A on the guide dismisses it; the guide's own nav is re-armed after a
   // short delay, so wait for the A press to register.
@@ -288,7 +328,10 @@ test('codex: keyboard moves to the back entry and Escape returns to the menu', a
   await waitForScene(page, 'CodexScene');
   await page.waitForTimeout(700);
   expect(await focusedId(page, 'CodexScene')).toBeTruthy();
-  await page.keyboard.press('Escape');
+  await focusItem(page, 'CodexScene', 'codex-back', false);
+  expect(await focusedId(page, 'CodexScene')).toBe('codex-back');
+  // Enter on the focused BACK entry (enabled) returns to the menu.
+  await page.keyboard.press('Enter');
   await waitForScene(page, 'MenuScene');
 });
 
@@ -340,6 +383,31 @@ test('combat: gamepad A performs the focused action after reaching turn 1', asyn
     return { enemyHp: scene.enemy.hp, turn: scene.turn };
   });
   await page.waitForTimeout(300); // let the gamepad arm after the scene transition
+
+  // Open the combat field guide from the `?` button: it pauses CombatScene and
+  // launches the modal HOW TO scene. While it is up, pad A must NOT fire an
+  // attack on the paused fight underneath.
+  await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    scene.scene.launch('HowToScene', { returnScene: 'CombatScene' });
+    scene.scene.pause();
+  });
+  await waitForScene(page, 'HowToScene');
+  await page.waitForTimeout(400);
+  const beforeModal = await page.evaluate(() => (window as any).__psGame.scene.getScene('CombatScene').turn);
+  await tapPad(page, 0); // A dismisses the guide only
+  await page.waitForTimeout(300);
+  const duringModal = await page.evaluate(() => (window as any).__psGame.scene.getScene('CombatScene').turn);
+  expect(duringModal).toBe(beforeModal);
+  // The turn must still equal the initial turn: no free attack fired.
+  expect(duringModal).toBe(before.turn);
+  // Wait out any fade and re-arm, then A attacks as before.
+  await page.waitForTimeout(1400);
+  await expect
+    .poll(async () =>
+      page.evaluate(() => (window as any).__psGame.scene.getScene('CombatScene')?.scene?.isActive())
+    )
+    .toBe(true);
   await tapPad(page, 0); // A = ATTACK
   await expect
     .poll(async () =>

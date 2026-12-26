@@ -158,6 +158,8 @@ export class CombatScene extends Phaser.Scene {
    * reuses scene instances) never stack duplicate once-listeners. */
   private backdropShutdownHooked = false;
   private actionCallbacks: Record<string, () => void> = {};
+  /** True once the combat gamepad poll is attached to this scene instance. */
+  private gamepadPollInstalled = false;
   /** PS-AUDIT-5: unsubscribe from portrait-shell changes on scene shutdown. */
   private unsubscribePortrait?: () => void;
 
@@ -769,18 +771,32 @@ export class CombatScene extends Phaser.Scene {
    * pointer use. B stays unused so nothing collides with the shared menu
    * contract (which never runs in combat).
    *
-   * The active actions are the four combat buttons; the callback table is
-   * rebuilt on every create(), so the poll reads it lazily.
+   * The poll is installed once per scene instance; create() may rebuild the
+   * action buttons (and therefore call bindActionKeys) again, so the update
+   * listener is only attached the first time and removed on shutdown.
    */
   private bindGamepadActions(): void {
+    if (this.gamepadPollInstalled) return;
+    // Unit-test scene stubs model only `once`; treat a missing `on` as no
+    // gamepad polling needed rather than throwing out of create().
+    if (typeof this.events?.on !== 'function') return;
+    this.gamepadPollInstalled = true;
+
     const actions = ['attack', 'defend', 'ability', 'flee'] as const;
     type ActionId = (typeof actions)[number];
     let index = 0;
-    let previousButtons: boolean[] = [];
-    let ready = false;
+    let previousA = false;
+    let padPrimed = false;
+    let armedAt = performance.now();
     let repeatAt = 0;
     const DEADZONE = 0.5;
     const REPEAT_MS = 260;
+    const ARM_MS = 180;
+
+    const findPad = (): Phaser.Input.Gamepad.Gamepad | undefined => {
+      const pads = this.input.gamepad?.getAll?.() ?? [];
+      return pads.find((candidate) => candidate && candidate.connected);
+    };
 
     const highlight = (): void => {
       for (let i = 0; i < actions.length; i++) {
@@ -791,47 +807,95 @@ export class CombatScene extends Phaser.Scene {
         container.setScale?.(i === index ? 1.05 : 1);
       }
     };
+    const resetHighlight = (): void => {
+      for (const action of actions) {
+        const container = this.children.getByName(`btn_${action}`) as
+          | (Phaser.GameObjects.Container & { scaleX?: number; scaleY?: number })
+          | null;
+        container?.setScale?.(1);
+      }
+    };
     const move = (delta: number): void => {
       index = (index + delta + actions.length) % actions.length;
       highlight();
     };
 
+    /**
+     * Input belongs to an overlay (the first-run field guide launched from
+     * the `?` button, or any modal scene on top, or this scene paused). Same
+     * contract as `enableMenuNavigation`'s `blocked()` guard.
+     */
+    const blocked = (): boolean => {
+      if (this.scene?.isActive?.() === false) return true;
+      const manager = (this.scene as unknown as { manager?: Phaser.Scenes.SceneManager })?.manager;
+      const active = manager?.getScenes(true) as unknown as Phaser.Scene[] | undefined;
+      if (!active) return false;
+      const at = active.indexOf(this as unknown as Phaser.Scene);
+      return at >= 0 && active.slice(at + 1).some(
+        (candidate) => (candidate as Phaser.Scene & { data?: Phaser.Data.DataManager })?.data?.get?.('modal') === true
+      );
+    };
+
+    const onPadReset = (): void => {
+      // An overlay pausing/resuming this scene must not let the same A press
+      // that dismissed the overlay also fire an attack on resume.
+      padPrimed = false;
+      previousA = false;
+      repeatAt = 0;
+      armedAt = performance.now();
+    };
+
     const onUpdate = (time: number): void => {
-      const pads = this.input.gamepad?.getAll?.() ?? [];
-      const pad = pads.find((candidate) => candidate && candidate.connected);
-      if (!pad) {
-        previousButtons = [];
-        ready = false;
+      if (blocked()) {
+        padPrimed = false;
+        previousA = false;
+        repeatAt = 0;
+        armedAt = performance.now();
         return;
       }
-      const dpadLeft = (pad.leftStick?.x ?? 0) < -DEADZONE || pad.buttons[14]?.pressed === true;
-      const dpadRight = (pad.leftStick?.x ?? 0) > DEADZONE || pad.buttons[15]?.pressed === true;
-      if (time >= repeatAt && (dpadLeft || dpadRight)) {
-        move(dpadLeft ? -1 : 1);
-        repeatAt = time + REPEAT_MS;
-      } else if (!dpadLeft && !dpadRight) {
-        repeatAt = 0;
+      const pad = findPad();
+      if (!pad) {
+        padPrimed = false;
+        previousA = false;
+        return;
+      }
+      if (time >= repeatAt) {
+        const dpadLeft = (pad.leftStick?.x ?? 0) < -DEADZONE || pad.buttons[14]?.pressed === true;
+        const dpadRight = (pad.leftStick?.x ?? 0) > DEADZONE || pad.buttons[15]?.pressed === true;
+        if (dpadLeft || dpadRight) {
+          move(dpadLeft ? -1 : 1);
+          repeatAt = time + REPEAT_MS;
+        }
       }
       const a = Boolean(pad.buttons[0]?.pressed || (pad.buttons[0]?.value ?? 0) > DEADZONE);
-      if (!ready) {
-        // Ignore the held A that started the fight / dismissed a tooltip.
-        ready = true;
-        previousButtons = [a];
+      // Ignore confirm for a short window after install or resume so the A
+      // that started the fight / dismissed a tooltip cannot also attack.
+      if (performance.now() - armedAt < ARM_MS) {
+        previousA = a;
         return;
       }
-      if (a && !previousButtons[0]) {
+      // A button already held when this scene appears must be released once.
+      if (!padPrimed) {
+        padPrimed = true;
+        previousA = a;
+        return;
+      }
+      if (a && !previousA) {
         const action: ActionId = actions[index];
         this.actionCallbacks[action]?.();
       }
-      previousButtons = [a];
+      previousA = a;
     };
 
-    // Unit-test scene stubs model only `once`; treat a missing `on` as no
-    // gamepad polling needed rather than throwing out of create().
-    if (typeof this.events?.on !== 'function') return;
     this.events.on('update', onUpdate);
+    this.events.on?.('pause', onPadReset);
+    this.events.on?.('resume', onPadReset);
     this.events.once?.('shutdown', () => {
       this.events.off?.('update', onUpdate);
+      this.events.off?.('pause', onPadReset);
+      this.events.off?.('resume', onPadReset);
+      this.gamepadPollInstalled = false;
+      resetHighlight();
     });
   }
 

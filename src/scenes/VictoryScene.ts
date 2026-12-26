@@ -191,7 +191,7 @@ export class VictoryScene extends Phaser.Scene {
       backgroundColor: hex(newRunColors.fill),
       padding: { x: 25, y: 12 },
       align: 'center',
-    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true });
+    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true }).setName('victory-new-run');
 
     newRunBtn.on('pointerover', () => {
       newRunBtn.setColor(hex(newRunColors.hoverLabel));
@@ -211,7 +211,7 @@ export class VictoryScene extends Phaser.Scene {
       backgroundColor: hex(menuColors.fill),
       padding: { x: 25, y: 12 },
       align: 'center',
-    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true });
+    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true }).setName('victory-menu');
 
     menuBtn.on('pointerover', () => {
       menuBtn.setColor(hex(menuColors.hoverLabel));

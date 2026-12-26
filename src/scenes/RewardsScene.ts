@@ -177,15 +177,12 @@ export class RewardsScene extends Phaser.Scene {
       activate: this.continueExpedition
     });
     this.navigation?.destroy();
-    // A trait pick disables the cards; the resolver moves the ring onto the
-    // still-enabled CONTINUE item so Enter keeps working without moving first.
+    // A trait pick disables the cards; the helper moves the ring to the
+    // nearest still-enabled sibling (searching from the activated card), so
+    // Enter keeps working without moving first.
     this.navigation = enableMenuNavigation(this, {
       items,
       initialIndex: 0,
-      resolveIndex: (list) => {
-        const first = list.findIndex((item) => item.enabled?.() !== false);
-        return first < 0 ? 0 : first;
-      },
       hint: { x: WIDTH / 2, y: HEIGHT - 118, originX: 0.5, originY: 0.5 }
     });
   }

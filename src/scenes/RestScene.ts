@@ -243,9 +243,12 @@ export class RestScene extends Phaser.Scene {
       onChoose: (id) => {
         this.chosenTraitId = id;
         continueBtn.setAlpha(1).setInteractive({ useHandCursor: true });
-        // Re-install so the focus list picks up the now-enabled CONTINUE;
-        // initialIndex is the first enabled item, i.e. CONTINUE.
-        this.installStudyNavigation(offer.cards.map((card) => card.id), offer);
+        // Do NOT destroy/rebuild navigation from inside MenuNavigation.activate()
+        // — the old instance's post-activate focus move would run against a
+        // destroyed instance. The installed items read `this.chosenTraitId`
+        // through their `enabled()` closures, so after this returns the
+        // activated card is disabled and the helper's own resolver moves the
+        // ring to the nearest still-enabled sibling (CONTINUE).
       }
     });
 

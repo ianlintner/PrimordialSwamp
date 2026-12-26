@@ -44,11 +44,15 @@ export interface MenuNavOptions {
   /** Set false for overlay scenes that need input parity without chrome. */
   visual?: boolean;
   /**
-   * Pick the focus index from the item list, re-evaluated whenever an item
-   * is activated and the stored focus is on a now-disabled entry (a trait
-   * pick, a map node that becomes visited). Defaults to staying put.
+   * Pick the focus index after an item is activated and the stored focus is
+   * on a now-disabled entry (a trait pick, a map node that becomes visited)
+   * or after setItems() leaves the stored index on a missing/disabled entry.
+   * Receives the list and the index focus is coming from so the resolver can
+   * search outward from there. Defaults to the nearest enabled item searching
+   * forward then backward from `from` (wrapping), which is what every menu
+   * wants: focus moves to the next live sibling, never teleports to item 0.
    */
-  resolveIndex?: (items: MenuNavItem[]) => number;
+  resolveIndex?: (items: MenuNavItem[], from: number) => number;
 }
 
 export interface MenuNavigation {
@@ -155,8 +159,31 @@ export function enableMenuNavigation(
     return Math.min(Math.max(0, next), items.length - 1);
   };
 
-  /** Index the scene's resolver (or the original focus) wants right now. */
-  const resolve = (): number => (options.resolveIndex ? options.resolveIndex(items) : index);
+  /**
+   * Nearest enabled item searching forward then backward from `from`,
+   * wrapping around the list. Returns `from` clamped when nothing is enabled.
+   */
+  const nearestEnabled = (from: number): number => {
+    if (!items.length) return 0;
+    const start = clampIndex(from);
+    for (let step = 1; step <= items.length; step++) {
+      const forward = (start + step) % items.length;
+      if (enabled(items[forward])) return forward;
+    }
+    for (let step = 1; step < items.length; step++) {
+      const backward = (start - step + items.length) % items.length;
+      if (enabled(items[backward])) return backward;
+    }
+    return start;
+  };
+
+  /** Index the scene's resolver (or the plain sibling search) wants from `from`. */
+  const resolve = (from: number): number => {
+    const candidate = options.resolveIndex
+      ? options.resolveIndex(items, clampIndex(from))
+      : nearestEnabled(from);
+    return clampIndex(candidate);
+  };
 
   /**
    * Pointer hover moves keyboard focus to that item, so hovering never leaves
@@ -165,9 +192,29 @@ export function enableMenuNavigation(
    * children carry their own hover hooks instead).
    */
   const pointerHandlers = new Map<Phaser.GameObjects.GameObject, () => void>();
+  /**
+   * Find the named object in the scene, looking inside containers too. Menu
+   * controls drawn into a Container (CharacterSelect cards, trait cards) are
+   * removed from the scene display list by `Container.add`, so a plain
+   * `scene.children.getByName` misses them.
+   */
+  const findNamed = (name: string): Phaser.GameObjects.GameObject | undefined => {
+    const children = scene.children as unknown as {
+      getByName?: (n: string) => Phaser.GameObjects.GameObject | null;
+      list?: Phaser.GameObjects.GameObject[];
+    } | undefined;
+    const direct = children?.getByName?.(name);
+    if (direct) return direct;
+    const list = children?.list ?? [];
+    for (const child of list) {
+      const nested = (child as unknown as { getByName?: (n: string) => Phaser.GameObjects.GameObject | null }).getByName?.(name);
+      if (nested) return nested;
+    }
+    return undefined;
+  };
   const bindPointer = (): void => {
     for (const item of items) {
-      const target = item.hoverTarget ?? scene.children?.getByName?.(item.id);
+      const target = item.hoverTarget ?? findNamed(item.id);
       if (!target?.on || !target.off || pointerHandlers.has(target)) continue;
       const handler = (): void => {
         // A hovered item that cannot be activated never steals focus.
@@ -231,7 +278,7 @@ export function enableMenuNavigation(
       // visited). Move the focus to a live item so the ring never sits on a
       // dead control and Enter keeps working.
       if (!destroyed && !enabled(items[index])) {
-        const next = resolve();
+        const next = resolve(index);
         if (next !== index) api.focus(next);
       }
     },
@@ -243,7 +290,7 @@ export function enableMenuNavigation(
       // stored item is gone or disabled (a caller that re-lists items such as
       // species paging keeps its focus while it still exists).
       if (options.resolveIndex && (!items[index] || !enabled(items[index]))) {
-        index = clampIndex(resolve());
+        index = resolve(clampIndex(index));
       }
       index = clampIndex(index);
       draw();
