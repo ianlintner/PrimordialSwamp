@@ -9,6 +9,9 @@ import { portraitEndBinding } from '../utils/portraitEndBinding';
 import { drawSpecies } from '../art/DinoArt';
 import { END_SCREEN_BUTTON_COLORS, END_SCREEN_VICTORY_BG } from '../utils/endScreenColors';
 import type { PortraitSceneBinding } from '../ui/portraitShell';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
@@ -19,6 +22,7 @@ const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 export class VictoryScene extends Phaser.Scene {
   private summary!: VictorySummary;
   private transitioning = false;
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.VICTORY });
@@ -84,6 +88,8 @@ export class VictoryScene extends Phaser.Scene {
 
   create(): void {
     this.transitioning = false;
+    this.navigation?.destroy();
+    this.navigation = undefined;
     const { WIDTH, HEIGHT } = GAME_CONFIG;
     const summary = this.summary;
 
@@ -185,7 +191,7 @@ export class VictoryScene extends Phaser.Scene {
       backgroundColor: hex(newRunColors.fill),
       padding: { x: 25, y: 12 },
       align: 'center',
-    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true });
+    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true }).setName('victory-new-run');
 
     newRunBtn.on('pointerover', () => {
       newRunBtn.setColor(hex(newRunColors.hoverLabel));
@@ -205,7 +211,7 @@ export class VictoryScene extends Phaser.Scene {
       backgroundColor: hex(menuColors.fill),
       padding: { x: 25, y: 12 },
       align: 'center',
-    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true });
+    }).setOrigin(0.5).setFixedSize(260, 64).setInteractive({ useHandCursor: true }).setName('victory-menu');
 
     menuBtn.on('pointerover', () => {
       menuBtn.setColor(hex(menuColors.hoverLabel));
@@ -216,6 +222,34 @@ export class VictoryScene extends Phaser.Scene {
       menuBtn.setBackgroundColor(hex(menuColors.fill));
     });
     menuBtn.on('pointerdown', () => this.toMenu());
+
+    // Keyboard/gamepad parity with GameOverScene: arrows/D-pad move, Enter,
+    // Space or A activates, Escape or B returns to the menu. The New Run
+    // button still owns pointer input; `activate` calls the same handler.
+    const items: MenuNavItem[] = [
+      {
+        id: 'victory-new-run',
+        x: newRunBtn.x,
+        y: newRunBtn.y,
+        width: 260,
+        height: 64,
+        activate: () => this.newRun()
+      },
+      {
+        id: 'victory-menu',
+        x: menuBtn.x,
+        y: menuBtn.y,
+        width: 260,
+        height: 64,
+        activate: () => this.toMenu()
+      }
+    ];
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: 0,
+      back: () => this.toMenu(),
+      hint: { x: WIDTH / 2, y: HEIGHT - 174, originX: 0.5, originY: 0.5 }
+    });
 
     this.add.text(
       WIDTH / 2,

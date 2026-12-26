@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { enableMenuNavigation } from '../input/menuNavigation';
 import { GAME_CONFIG, SCENE_KEYS } from '../utils/Constants';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
@@ -42,6 +43,9 @@ export class HowToScene extends Phaser.Scene {
 
   create(): void {
     this.createdAt = this.time.now;
+    // Shared menu navigation treats scenes above this one as modal: their
+    // confirm/back must never leak into the scene underneath.
+    this.data.set('modal', true);
     const { WIDTH, HEIGHT } = GAME_CONFIG;
     const left = WIDTH / 2 - 380;
 
@@ -116,6 +120,12 @@ export class HowToScene extends Phaser.Scene {
       this.dismiss();
     });
     this.input.keyboard?.on('keydown-ENTER', () => this.dismiss());
+    // Same shared input contract for Space / gamepad A. No visible chrome:
+    // the field guide already says "press any key or click to continue".
+    enableMenuNavigation(this, {
+      items: [{ id: 'howto-dismiss', x: 0, y: 0, width: 1, height: 1, activate: () => this.dismiss() }],
+      visual: false
+    });
   }
 
   private dismiss(): void {

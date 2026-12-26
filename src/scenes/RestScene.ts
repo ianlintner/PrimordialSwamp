@@ -1,10 +1,13 @@
 import Phaser from 'phaser';
+import {
+  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+} from '../input/menuNavigation';
 import { GAME_CONFIG, REST_SITE, SCENE_KEYS, TYPOGRAPHY } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { getRunMaxStats } from '../utils/RunStats';
 import { rollTraitOffer } from '../systems/TraitOffers';
-import { createTraitOfferUI } from '../utils/TraitOfferUI';
+import { createTraitOfferUI, type TraitOfferUI } from '../utils/TraitOfferUI';
 import { Sfx } from '../audio/Sfx';
 import { fadeInScene, fadeToScene } from '../utils/transition';
 
@@ -25,6 +28,8 @@ export class RestScene extends Phaser.Scene {
   private resolving = false;
   private finishing = false;
   private chosenTraitId?: string;
+  private navActions: Array<{ name: string; y: number; enabled: boolean; activate: () => void }> = [];
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.REST });
@@ -34,6 +39,7 @@ export class RestScene extends Phaser.Scene {
     this.sceneData = data;
     this.nodeId = '';
     this.optionObjects = [];
+    this.navActions = [];
     this.resolving = false;
     this.finishing = false;
     this.chosenTraitId = undefined;
@@ -90,9 +96,30 @@ export class RestScene extends Phaser.Scene {
 
     this.add.text(WIDTH / 2, HEIGHT - 42, 'A reload on this screen returns here — the site is not visited until you choose.', {
       fontFamily: TYPOGRAPHY.FONT_FAMILY,
-      fontSize: TYPOGRAPHY.SIZE_XS,
-      color: '#a8b8aa'
+      fontSize: TYPOGRAPHY.SIZE_SM,
+      color: '#d0ded2'
     }).setOrigin(0.5);
+    this.installNavigation();
+  }
+
+  /** Rebuild the shared keyboard/gamepad focus list for the visible options. */
+  private installNavigation(): void {
+    const { WIDTH } = GAME_CONFIG;
+    const items: MenuNavItem[] = this.navActions.map((action) => ({
+      id: action.name,
+      x: WIDTH / 2,
+      y: action.y,
+      width: 940,
+      height: 118,
+      enabled: () => action.enabled,
+      activate: action.activate
+    }));
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false)),
+      hint: { x: GAME_CONFIG.WIDTH - 20, y: GAME_CONFIG.HEIGHT - 108 }
+    });
   }
 
   private addOption(
@@ -127,6 +154,7 @@ export class RestScene extends Phaser.Scene {
     }).setOrigin(1, 0.5).setName(`${name}_price`);
 
     this.optionObjects.push(bg, heading, description, priceText);
+    this.navActions.push({ name, y, enabled, activate: onClick });
 
     if (!enabled) {
       bg.setAlpha(0.45);
@@ -207,7 +235,7 @@ export class RestScene extends Phaser.Scene {
 
     // Nothing is charged or granted until CONTINUE: reloading on the offer
     // simply reopens the choice panel with the balance untouched.
-    createTraitOfferUI(this, run, `${this.nodeId}:rest`, {
+    const offer = createTraitOfferUI(this, run, `${this.nodeId}:rest`, {
       headerY: 170,
       cardY: 380,
       headerText: 'CHOOSE ONE TRAIT',
@@ -215,6 +243,12 @@ export class RestScene extends Phaser.Scene {
       onChoose: (id) => {
         this.chosenTraitId = id;
         continueBtn.setAlpha(1).setInteractive({ useHandCursor: true });
+        // Do NOT destroy/rebuild navigation from inside MenuNavigation.activate()
+        // — the old instance's post-activate focus move would run against a
+        // destroyed instance. The installed items read `this.chosenTraitId`
+        // through their `enabled()` closures, so after this returns the
+        // activated card is disabled and the helper's own resolver moves the
+        // ring to the nearest still-enabled sibling (CONTINUE).
       }
     });
 
@@ -233,6 +267,46 @@ export class RestScene extends Phaser.Scene {
       continueBtn.disableInteractive().setAlpha(0.45);
       Sfx.getInstance().play('uiClick');
       this.finish();
+    });
+    this.installStudyNavigation(offer.cards.map((card) => card.id), offer);
+  }
+
+  /**
+   * Study-offer navigation. `offer` is the live TraitOfferUI handle: its card
+   * backgrounds live inside containers (Container.add removes them from the
+   * scene display list), so a scene-level getByName never finds them. Call
+   * offer.choose(id) directly, exactly as RewardsScene does.
+   */
+  private installStudyNavigation(ids: string[], offer: TraitOfferUI): void {
+    const { WIDTH } = GAME_CONFIG;
+    const items: MenuNavItem[] = ids.map((id, i) => ({
+      id: `rest-trait-${id}`,
+      x: WIDTH / 2 + (i - (ids.length - 1) / 2) * 360,
+      y: 380,
+      width: 340,
+      height: 170,
+      enabled: () => !this.chosenTraitId,
+      activate: () => offer.choose(id)
+    }));
+    items.push({
+      id: 'rest-continue',
+      x: WIDTH / 2,
+      y: GAME_CONFIG.HEIGHT - 70,
+      width: 320,
+      height: 60,
+      enabled: () => Boolean(this.chosenTraitId),
+      activate: () => {
+        if (this.finishing || !this.chosenTraitId) return;
+        if (GameStateManager.getInstance().getFossilBalance() < REST_SITE.STUDY_COST) return;
+        this.finish();
+      }
+    });
+    this.navigation?.destroy();
+    // A pick lands on the now-enabled CONTINUE item instead of leaving the
+    // ring on a disabled card (the reinstall happens inside choose()).
+    this.navigation = enableMenuNavigation(this, {
+      items,
+      initialIndex: Math.max(0, items.findIndex((item) => item.enabled?.() !== false))
     });
   }
 

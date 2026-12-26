@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
 import { SCENE_KEYS, GAME_CONFIG } from '../utils/Constants';
+import {
+  enableMenuNavigation, type MenuNavigation
+} from '../input/menuNavigation';
 import { GameStateManager } from '../managers/GameStateManager';
 import { Sfx } from '../audio/Sfx';
 import { fadeToScene } from '../utils/transition';
@@ -21,6 +24,7 @@ interface GameOverData {
 export class GameOverScene extends Phaser.Scene {
   private gameOverData!: GameOverData;
   private transitioning = false;
+  private navigation?: MenuNavigation;
 
   constructor() {
     super({ key: SCENE_KEYS.GAME_OVER });
@@ -190,11 +194,36 @@ export class GameOverScene extends Phaser.Scene {
     const randomFact = Phaser.Math.RND.pick(extinctionFacts);
 
     this.add.text(WIDTH / 2, HEIGHT - 40, `🔬 ${randomFact}`, {
-      fontSize: '14px',
-      color: '#b0c2b4',
+      fontSize: '16px',
+      color: '#d9e6dc',
       fontFamily: 'Courier New, monospace',
       wordWrap: { width: 800 }
     }).setOrigin(0.5);
+
+    this.navigation?.destroy();
+    this.navigation = enableMenuNavigation(this, {
+      initialIndex: 0,
+      items: [
+        {
+          id: 'gameover-retry',
+          x: tryAgainBtn.x,
+          y: tryAgainBtn.y,
+          width: 280,
+          height: 64,
+          activate: () => this.retry()
+        },
+        {
+          id: 'gameover-menu',
+          x: menuBtn.x,
+          y: menuBtn.y,
+          width: 280,
+          height: 64,
+          activate: () => this.toMenu()
+        }
+      ],
+      back: () => this.toMenu(),
+      hint: { x: WIDTH / 2, y: HEIGHT - 174, originX: 0.5, originY: 0.5 }
+    });
 
     // Fade in animation
     this.cameras.main.fadeIn(1000, 0, 0, 0);
