@@ -137,34 +137,48 @@ function nodeOptions(runSeed: string, column: number): NodeType[] {
   return rng.shuffle([NodeType.COMBAT, NodeType.ELITE, NodeType.REST]);
 }
 
-function chooseNode(options: NodeType[], run: SimRun): NodeType {
+function chooseNode(options: NodeType[], run: SimRun, policy: Policy): NodeType {
   const max = getRunMaxStats(run as unknown as CurrentRunState);
-  if (options.includes(NodeType.REST) && run.health < max.maxHp * LOW_HP_FRACTION) {
+  if (
+    policy === 'intentAware' &&
+    options.includes(NodeType.REST) &&
+    run.health < max.maxHp * LOW_HP_FRACTION
+  ) {
     return NodeType.REST;
   }
   // A healthy dino takes the seeded first non-rest node; elites are not dodged.
   return options.find((option) => option !== NodeType.REST) ?? NodeType.COMBAT;
 }
 
-/** Sim bot reserve: spends fewer turns on signature abilities for overtuned kits. */
-function attackReserve(id: string, biome: BiomeType = BiomeType.COASTAL_WETLANDS): number {
-  if (id === 'ankylosaurus' || id === 'spinosaurus') {
-    return ATTACK_STAMINA_COST * (biome === BiomeType.FERN_PRAIRIES ? 8 : 4);
-  }
-  if (id === 'pteranodon') return ATTACK_STAMINA_COST * 2;
-  if (id === 'pachycephalosaurus') return 0;
-  return ATTACK_STAMINA_COST;
+/**
+ * Sim bot policy: keep a follow-up attack affordable before committing to a
+ * signature ability, and conserve more stamina when the enemy's intent is
+ * unknown. A reliable stun is worth spending everything on: it buys a free
+ * turn even when no follow-up attack is affordable.
+ */
+function attackReserve(policy: Policy, kit: ReturnType<typeof getSpeciesKit>): number {
+  if (policy === 'intentAware' && (kit.ability.stunChance ?? 0) >= 0.75) return 0;
+  return ATTACK_STAMINA_COST * (policy === 'intentAware' ? 1 : 2);
 }
 
-/** The two policies differ in exactly one decision: defending against `heavy`. */
+/** The two policies differ in decision quality: intent-aware reacts to `heavy`. */
 function chooseAction(
   player: SimCombatant,
   intent: EnemyIntent,
   policy: Policy
 ): 'attack' | 'ability' | 'defend' {
-  if (policy === 'intentAware' && intent === 'heavy') return 'defend';
   const kit = getSpeciesKit(player.speciesId);
-  if (player.cooldown === 0 && player.stamina >= kit.ability.staminaCost + attackReserve(player.speciesId, player.biome)) return 'ability';
+  if (
+    policy === 'intentAware' &&
+    intent === 'heavy' &&
+    // Brace is usually redundant when a passive already rewards/protects the
+    // hit; only take it at low health where the extra mitigation matters.
+    (!kit.passive?.thorns || player.hp < player.maxHp * 0.15) &&
+    (!kit.passive?.defendHeal || player.hp < player.maxHp * 0.3)
+  ) {
+    return 'defend';
+  }
+  if (player.cooldown === 0 && player.stamina >= kit.ability.staminaCost + attackReserve(policy, kit)) return 'ability';
   if (player.stamina >= ATTACK_STAMINA_COST) return 'attack';
   return 'defend';
 }
@@ -273,9 +287,9 @@ function simulateCombat(
         player.defending = true;
         player.stamina = Math.min(
           player.maxStamina,
-          player.stamina + DEFEND_STAMINA_RECOVERY + ((biome === BiomeType.FERN_PRAIRIES && (dino.id === 'ankylosaurus' || dino.id === 'spinosaurus')) ? 0 : kit.passive?.defendStaminaBonus ?? 0)
+          player.stamina + DEFEND_STAMINA_RECOVERY + (kit.passive?.defendStaminaBonus ?? 0)
         );
-        if (kit.passive?.defendHeal && !(dino.id === 'spinosaurus' && biome === BiomeType.FERN_PRAIRIES)) {
+        if (kit.passive?.defendHeal) {
           player.hp = Math.min(player.maxHp, player.hp + kit.passive.defendHeal);
         }
         if (dino.id === 'baryonyx') player.counterReady = true;
@@ -315,7 +329,7 @@ function simulateCombat(
           if (kit.ability.poisonChance && foe.hp > 0 && rng.chance(kit.ability.poisonChance)) {
             foe.statuses = withStatus(foe.statuses, 'poisoned');
           }
-          if (kit.ability.healFraction && kit.ability.healFraction > 0 && !(dino.id === 'spinosaurus' && biome === BiomeType.FERN_PRAIRIES)) {
+          if (kit.ability.healFraction && kit.ability.healFraction > 0) {
             player.hp = Math.min(player.maxHp, player.hp + Math.max(1, Math.floor(damage * kit.ability.healFraction)));
           }
           if (kit.ability.healMaxHpFraction) {
@@ -363,7 +377,7 @@ function simulateCombat(
           const reduction = kit.passive?.incomingDamageMultiplier?.(
             simContext(player, foe, 'attack', intent, turn, biome)
           ) ?? 1;
-          if (reduction < 1 && base > foe.attack * (intent === 'heavy' ? HEAVY_MULTIPLIER : 1)) {
+          if (reduction < 1) {
             base *= reduction;
             if (dino.id === 'tyrannosaurus') player.apexIntimidateUsed = true;
           }
@@ -375,9 +389,7 @@ function simulateCombat(
           const onHit = resolveOnHit(player.traits, raw);
           player.hp = Math.max(0, player.hp - onHit.damageTaken);
           if (onHit.reflected > 0) foe.hp = Math.max(0, foe.hp - onHit.reflected);
-          const kitThorns = (biome === BiomeType.FERN_PRAIRIES && (dino.id === 'ankylosaurus' || dino.id === 'spinosaurus'))
-            ? 0
-            : kit.passive?.thorns?.(base, defense, roll, player.defending, intent) ?? 0;
+          const kitThorns = kit.passive?.thorns?.(base, defense, roll, player.defending, intent) ?? 0;
           if (kitThorns > 0) foe.hp = Math.max(0, foe.hp - kitThorns);
         }
       }
@@ -439,7 +451,7 @@ export function simulateRun(
   for (let column = 0; column < MAP_SHAPE.length; column++) {
     run.depth = column + 1;
     const options = nodeOptions(seed, column);
-    const nodeType = chooseNode(options, run);
+    const nodeType = chooseNode(options, run, policy);
     const row = Math.max(0, options.indexOf(nodeType));
     const nodeId = `${column}-${row}`;
     run.nodesVisited.push(nodeId);
