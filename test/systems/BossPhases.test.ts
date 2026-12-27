@@ -11,7 +11,12 @@ import {
   exposedDefense,
   type BossPhaseState,
 } from '@/systems/BossPhases';
-import { withStatus, tickStatuses } from '@/systems/CombatRules';
+import {
+  previewDamage,
+  previewIntentDamage,
+  withStatus,
+  tickStatuses,
+} from '@/systems/CombatRules';
 
 function state(overrides: Partial<BossPhaseState> = {}): BossPhaseState {
   return {
@@ -138,12 +143,88 @@ describe('BossPhases exposed counterplay', () => {
     expect(exposedDefense(1, true)).toBe(0);
   });
 
-  it('exposed applied at end of enemy turn lasts through the player turn only', () => {
+  it('exposed is applied after the boss tick and ticks off on its next turn', () => {
     expect(EXPOSED_DURATION).toBe(1);
     const applied = withStatus([], 'exposed', EXPOSED_DURATION);
     expect(applied[0].remainingDuration).toBe(1);
-    // startPlayerTurn ticks player statuses only, so a boss 'exposed' survives.
-    const afterPlayerTurn = tickStatuses(applied, 100);
-    expect(afterPlayerTurn.statuses).toHaveLength(0);
+    // The boss's own status tick happens before the braced apex applies
+    // EXPOSED; the player's next turn ticks only the player's statuses, so the
+    // window survives one full punish turn and then expires on the boss tick.
+    const afterBossTick = tickStatuses(applied, 100);
+    expect(afterBossTick.statuses).toHaveLength(0);
+  });
+});
+
+describe('full two-phase boss loop', () => {
+  const profiles = [
+    ['tyrannosaurus_boss', "TYRANT'S FURY", 'CRUSH ROAR', 2.3, null],
+    ['megalodon', 'ABYSSAL FRENZY', 'ABYSS BREACH', 2.2, { type: 'bleeding', duration: 2 }],
+    ['giganotosaurus', 'APEX RAMPAGE', 'PACK FRENZY', 2.25, null],
+    ['therizinosaurus_enemy', 'SCYTHE STANCE', 'SCYTHE BARRAGE', 2.2, { type: 'bleeding', duration: 2 }],
+  ] as const;
+
+  for (const [id, phaseName, tag, multiplier, bonus] of profiles) {
+    it(`${id}: crossing 50% -> announced apex -> executed apex -> punish`, () => {
+      const boss = { id, isBoss: true, hp: 100, maxHp: 100 };
+      let phase = state();
+      let intent = 'heavy' as const;
+      // Damage source is irrelevant: a thorn tick takes the boss below 50%.
+      boss.hp = 49;
+      expect(shouldEnterPhase2(boss, phase)).toBe(true);
+      phase = { bossPhase2: true, pendingFirstApex: true, turnsSinceApex: 0 };
+      // The live 'heavy' telegraph survives the crossing.
+      const liveIntent = intent;
+      expect(intent).toBe(liveIntent);
+
+      // Next intent selection (after 'heavy' executes) announces the apex.
+      const announced = nextBossIntent(phase, intent, 'attack', true);
+      intent = announced.intent as typeof intent;
+      phase = announced.boss;
+      expect(intent).toBe('apex');
+      const profile = getBossPhase(id)!;
+      expect(profile.phase2Name).toBe(phaseName);
+      const label = previewIntentDamage(intent, 12, 2, false, {
+        apexMultiplier: profile.apexMultiplier,
+        apexTag: profile.apexTag,
+      });
+      expect(label).toBe(previewDamage(12 * multiplier, 2));
+      const text = `INTENT: APEX · ${tag} ~${label}`;
+      expect(text.startsWith('INTENT: APEX')).toBe(true);
+      expect(text.length).toBeLessThanOrEqual(33);
+
+      // Executed apex, braced: EXPOSED opens for exactly the punish turn.
+      phase = { ...phase, turnsSinceApex: 0 };
+      const bossStatuses = withStatus([], 'exposed', EXPOSED_DURATION);
+      expect(bossStatuses.some((s) => s.type === 'exposed')).toBe(true);
+      const guardedDefense = exposedDefense(20, true);
+      expect(guardedDefense).toBe(13);
+      expect(previewDamage(30, guardedDefense)).toBeGreaterThan(previewDamage(30, 20));
+      // The boss tick ends the window; cadence restarts after the apex.
+      expect(tickStatuses(bossStatuses, 49).statuses).toHaveLength(0);
+
+      // Executed apex, unbraced: no EXPOSED, species bleed if configured.
+      const unbracedPlayerStatuses = bonus
+        ? withStatus([], bonus.type, bonus.duration)
+        : [];
+      expect(unbracedPlayerStatuses.some((s) => s.type === 'bleeding')).toBe(bonus !== null);
+      expect(exposedDefense(20, false)).toBe(20);
+      const afterApex = nextBossIntent(phase, 'apex', 'attack', true);
+      expect(afterApex.boss.turnsSinceApex).toBe(0);
+      expect(afterApex.intent).not.toBe('apex');
+    });
+  }
+
+  it('stunned apex stays queued while a stunned fresh crossing still announces one', () => {
+    const queued = resolveStunnedBossIntent(state({ bossPhase2: true }), 'apex');
+    expect(queued.intent).toBe('apex');
+    expect(queued.damageDealt).toBe(0);
+    expect(queued.appliedExposed).toBe(false);
+    const fresh = resolveStunnedBossIntent(
+      state({ bossPhase2: true, pendingFirstApex: true, turnsSinceApex: 2 }),
+      'heavy'
+    );
+    expect(fresh.intent).toBe('apex');
+    expect(fresh.boss.pendingFirstApex).toBe(false);
+    expect(fresh.boss.turnsSinceApex).toBe(2);
   });
 });

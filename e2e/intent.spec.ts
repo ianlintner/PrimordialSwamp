@@ -1,5 +1,139 @@
 import { expect, test } from '@playwright/test';
+import { generateMapLayout } from '../src/utils/mapLayout';
 import { capture, clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
+
+const BOSS_SEED = 'ps-identity-apex-loop';
+const SAVE_KEY = 'primordial_swamp_save_v1';
+
+function bossFixture(): Record<string, unknown> {
+  const mapNodes = generateMapLayout(BOSS_SEED);
+  for (const column of mapNodes) {
+    for (const node of column) node.data.enemy = 'tyrannosaurus_boss';
+  }
+  return {
+    currentRun: {
+      seed: BOSS_SEED, dinosaur: 'deinonychus', currentNodeId: '0-0', nodesVisited: [],
+      mapNodes, health: 100, stamina: 100, traits: [], inventory: [],
+      biome: 'coastal_wetlands', depth: 0, fossilsCollected: 0, combatsWon: 0,
+      startTime: 0, maxHpBonus: 0, maxStaminaBonus: 0, fossilsSpent: 0,
+    },
+    metaProgress: {
+      unlockedSpecies: ['deinonychus'], totalRuns: 0, totalWins: 0,
+      bestDepth: 0, achievements: [], codexEntries: [], seenSpecies: [],
+    },
+    settings: {
+      volume: 1, musicVolume: 0.5, sfxVolume: 0.8, masterVolume: 1, muted: false,
+      accessibility: {
+        highContrast: false, colorBlindMode: 'none', textSize: 1,
+        screenReader: false, reducedMotion: false, autoAdvanceText: false,
+      },
+      graphics: {
+        particleEffects: true, screenShake: true, flashEffects: true, pixelPerfect: true,
+      },
+      controls: { keyBindings: {}, gamepadEnabled: true, touchControls: false },
+      onboarding: { howToSeen: true },
+    },
+  };
+}
+
+async function apexState(page: import('@playwright/test').Page) {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const s = scene as any;
+    return {
+      active: !!s?.scene?.isActive(),
+      hp: s?.enemy?.hp ?? 0,
+      maxHp: s?.enemy?.maxHp ?? 0,
+      playerHp: s?.player?.hp ?? 0,
+      turn: s?.turn ?? 0,
+      intent: s?.intent ?? '',
+      label: (s?.children?.list ?? []).find((o: any) => o?.name === 'enemyIntentText')?.text ?? '',
+      phase2: s?.bossPhase?.bossPhase2 === true,
+      pending: s?.bossPhase?.pendingFirstApex === true,
+      banner: (s?.children?.list ?? []).some((o: any) => o?.name === 'bossPhaseBanner'),
+      notch: (s?.children?.list ?? []).some((o: any) => o?.name === 'bossPhaseNotch'),
+      enemyStatuses: (s?.enemy?.statusEffects ?? []).map((e: any) => e.type),
+      playerStatuses: (s?.player?.statusEffects ?? []).map((e: any) => e.type),
+      canAct: s?.playerCanAct === true
+    };
+  });
+}
+
+/** Real scene integration: one braced apex opens a one-turn EXPOSED window. */
+test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', async ({ page }) => {
+  await page.addInitScript(
+    ({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
+    { key: SAVE_KEY, save: bossFixture() }
+  );
+  await page.goto(`/?seed=${BOSS_SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(1300);
+  await page.evaluate(() => {
+    const game = (window as any).__psGame;
+    for (const scene of game.scene.getScenes(true) as any[]) scene.scene.stop();
+    game.scene.start('CombatScene', {
+      dinosaur: 'deinonychus', nodeType: 'boss', nodeId: '0-0',
+      traits: [], enemy: 'tyrannosaurus_boss', depth: 5,
+    });
+  });
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(300);
+
+  // Cross 50% through the same entry point every damage source uses.
+  const crossed = await page.evaluate(() => {
+    const s = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    if (s.enemy.id !== 'tyrannosaurus_boss') throw new Error(`unexpected boss ${s.enemy.id}`);
+    const telegraphed = s.intent;
+    s.enemy.hp = Math.floor(s.enemy.maxHp * 0.4);
+    s.checkBossPhase2();
+    return { telegraphed, liveIntent: s.intent, phase: { ...s.bossPhase } };
+  });
+  expect(crossed.phase.bossPhase2).toBe(true);
+  expect(crossed.phase.pendingFirstApex).toBe(true);
+  expect(crossed.liveIntent, 'crossing 50% must not overwrite the live telegraph').toBe(crossed.telegraphed);
+  const banner = await apexState(page);
+  expect(banner.phase2).toBe(true);
+  expect(banner.banner).toBe(true);
+  expect(banner.notch).toBe(true);
+
+  // Let the already-telegraphed move execute; the next telegraph is the apex.
+  await clickWhere(page, 'DEFEND', (c) =>
+    c.scene === 'CombatScene' && c.parentName === 'btn_defend'
+  );
+  await expect.poll(async () => (await apexState(page)).intent === 'apex', { timeout: 15_000 }).toBe(true);
+  const announced = await apexState(page);
+  expect(announced.label).toMatch(/^INTENT: APEX · CRUSH ROAR ~\d+$/);
+  expect(announced.pending).toBe(false);
+
+  // Brace the executed apex: EXPOSED must survive the player's next action.
+  await clickWhere(page, 'DEFEND', (c) =>
+    c.scene === 'CombatScene' && c.parentName === 'btn_defend'
+  );
+  await expect.poll(
+    async () => {
+      const state = await apexState(page);
+      return state.turn > announced.turn && state.canAct;
+    },
+    { timeout: 15_000 }
+  ).toBe(true);
+  const exposed = await apexState(page);
+  expect(exposed.enemyStatuses).toContain('exposed');
+  expect(exposed.playerStatuses).not.toContain('bleeding');
+  const beforeStrike = exposed.hp;
+  await clickWhere(page, 'ATTACK', (c) =>
+    c.scene === 'CombatScene' && c.parentName === 'btn_attack'
+  );
+  await expect.poll(
+    async () => {
+      const state = await apexState(page);
+      return state.turn > exposed.turn && state.canAct;
+    },
+    { timeout: 15_000 }
+  ).toBe(true);
+  expect((await apexState(page)).hp).toBeLessThan(beforeStrike);
+  const afterPunish = await apexState(page);
+  expect(afterPunish.enemyStatuses, 'EXPOSED ticks off at the boss\'s next turn').not.toContain('exposed');
+});
 
 const SEED = 'ps-fun-2-intent';
 type Intent = 'attack' | 'heavy' | 'defend' | 'rest' | 'apex';
@@ -115,9 +249,15 @@ test('enemy intent: telegraph is visible and the enemy executes exactly what it 
     expect(after.playerHp, 'DEFEND telegraph should not damage the player').toBe(before.playerHp);
     expect(after.enemyHp).toBe(before.enemyHp);
     expect(after.enemyDefending, 'enemy should be defending until its next turn').toBe(true);
-  } else {
+  } else if (shown === 'rest') {
     expect(after.playerHp, 'REST telegraph should not damage the player').toBe(before.playerHp);
     expect(after.enemyHp, 'REST telegraph should heal the enemy').toBeGreaterThanOrEqual(before.enemyHp);
+  } else {
+    // Apex is a boss-only telegraph. Bracing it does not damage the player and
+    // opens EXPOSED on the boss; it never heals the boss.
+    expect(shown, 'known intent kinds only').toBe('apex');
+    expect(after.playerHp, 'APEX telegraph should be braced').toBe(before.playerHp);
+    expect(after.enemyHp, 'APEX telegraph should not heal the enemy').toBeLessThanOrEqual(before.enemyHp);
   }
 
   // A new telegraph is posted immediately after the action, and HEAVY never repeats.

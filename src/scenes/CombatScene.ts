@@ -525,7 +525,8 @@ export class CombatScene extends Phaser.Scene {
 
   /** Profile for this fight's boss, if it is one of the four apex encounters. */
   private bossProfile() {
-    return hasBossPhase2(this.enemy?.id) ? getBossPhase(this.enemy.id) : undefined;
+    if (this.nodeType !== NodeType.BOSS || !this.enemy) return undefined;
+    return hasBossPhase2(this.enemy.id) ? getBossPhase(this.enemy.id) : undefined;
   }
 
   /**
@@ -570,9 +571,9 @@ export class CombatScene extends Phaser.Scene {
   /** Visible 50% notch on the boss HP bar, drawn once per fight. */
   private drawBossPhaseNotch(x: number, y: number): void {
     if (!this.bossProfile()) return;
-    const notch = this.add.rectangle(x, y, 2, 24, 0xffffff, 0.9)
+    // The HP bar is 200px wide and centred at x; its halfway mark is x itself.
+    this.add.rectangle(x, y, 2, 24, 0xffffff, 0.9)
       .setName('bossPhaseNotch').setDepth(4);
-    notch.x = x - 100 + 100;
   }
 
   private createVsSeparator(width: number, height: number): void {
@@ -1939,7 +1940,7 @@ export class CombatScene extends Phaser.Scene {
       if (executedIntent === 'apex') {
         if (this.playerDefending) {
           this.applyStatusEffect(this.enemy, StatusEffectType.EXPOSED, EXPOSED_DURATION);
-          this.addLog(`${this.enemy.name} is EXPOSED! Your next strike ignores 35% of its DEF.`);
+          this.addLog(`${this.enemy.name} is EXPOSED! Its DEF drops 35% for your next strike.`);
         } else {
           const bonus = this.bossProfile()?.bonusStatus;
           if (bonus && this.player.hp > 0) {
@@ -1996,14 +1997,13 @@ export class CombatScene extends Phaser.Scene {
    */
   getPortraitBinding(): () => PortraitSceneBinding {
     return () => {
-      const intent =      formatIntentLabel(
+      const profile = this.bossProfile();
+      const intent = formatIntentLabel(
         this.intent,
         this.enemy.attack,
         this.player.defense,
         this.playerDefending,
-        this.bossProfile()
-          ? { apexMultiplier: this.bossProfile()!.apexMultiplier, apexTag: this.bossProfile()!.apexTag }
-          : undefined
+        profile ? { apexMultiplier: profile.apexMultiplier, apexTag: profile.apexTag } : undefined
       );
       const canAct = this.playerCanAct && this.player.hp > 0 && this.enemy.hp > 0;
       const intentTone =
