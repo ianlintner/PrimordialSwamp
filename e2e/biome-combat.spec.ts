@@ -40,6 +40,12 @@ const TIERS: Record<string, Record<string, string[]>> = {
     elite: ['allosaurus', 'carnotaurus_enemy', 'acrocanthosaurus'],
     boss: ['giganotosaurus', 'therizinosaurus_enemy', 'tyrannosaurus_boss'],
   },
+  [BiomeType.VOLCANIC_HIGHLANDS]: {
+    basic: ['velociraptor', 'dilophosaurus', 'coelophysis', 'titanomyrma'],
+    advanced: ['iguanodon', 'pachyrhinosaurus', 'dimetrodon', 'pteranodon_enemy'],
+    elite: ['quetzalcoatlus', 'allosaurus', 'carnotaurus_enemy', 'acrocanthosaurus'],
+    boss: ['giganotosaurus', 'therizinosaurus_enemy', 'tyrannosaurus_boss'],
+  },
 };
 
 interface Fixture {
@@ -157,7 +163,7 @@ async function liveEnemy(page: Page): Promise<{ id: string; tier: string }> {
   return enemy;
 }
 
-for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
+for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES, BiomeType.VOLCANIC_HIGHLANDS]) {
   for (const [label, enemy] of [
     ['missing', undefined],
     ['empty', ''],

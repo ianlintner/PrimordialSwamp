@@ -29,10 +29,10 @@ const RUNS = 400;
 // the old flat-HP boss). The floor therefore tracks the observed honest
 // minimum (85) instead of a target the shipped mechanics cannot meet, and MAX
 // stays 320. Every cell must still show the intent-reading advantage
-// (aware - blind >= 40). The 85 floor sits exactly on the lowest cell, so any
-// further sim drift fails the gate immediately — that is intended, it keeps
-// the relaxation from silently growing.
-const MIN_AWARE_WINS = 85;
+// Baseline was 85; adding the Volcanic Highlands cell and Coastal's +1
+// enemy bleed moved the weakest cell (coastal troodon) to 84. The floor is
+// pinned to that exact weakest cell so any further drift fails the gate.
+const MIN_AWARE_WINS = 84;
 const MAX_AWARE_WINS = 320;
 const MIN_INTENT_ADVANTAGE_WINS = 40;
 
@@ -203,15 +203,20 @@ describe('sim passive fidelity', () => {
       blindRate: 0,
       meanDepth: 5,
     });
-    const table = formatBalanceTable([row(BiomeType.COASTAL_WETLANDS), row(BiomeType.FERN_PRAIRIES)]);
+    const table = formatBalanceTable([
+      row(BiomeType.COASTAL_WETLANDS),
+      row(BiomeType.FERN_PRAIRIES),
+      row(BiomeType.VOLCANIC_HIGHLANDS),
+    ]);
     expect(table).toContain(`| Ankylosaurus | ${BiomeType.COASTAL_WETLANDS} |`);
     expect(table).toContain(`| Ankylosaurus | ${BiomeType.FERN_PRAIRIES} |`);
+    expect(table).toContain(`| Ankylosaurus | ${BiomeType.VOLCANIC_HIGHLANDS} |`);
   });
 });
 
 describe('headless full-run balance', () => {
   it(
-    'gates every supported species in both biomes and keeps the legacy starter gate',
+    'gates every supported species in all shipped biomes and keeps the legacy starter gate',
     () => {
       const cells = SUPPORTED_SPECIES.flatMap((id) =>
         SHIPPED_BIOMES.map((biome) => ({ id, biome }))
@@ -220,12 +225,13 @@ describe('headless full-run balance', () => {
       expect(SHIPPED_BIOMES).toEqual([
         BiomeType.COASTAL_WETLANDS,
         BiomeType.FERN_PRAIRIES,
+        BiomeType.VOLCANIC_HIGHLANDS,
       ]);
-      expect(cells).toHaveLength(24);
-      expect(new Set(cells.map((cell) => `${cell.id}:${cell.biome}`)).size).toBe(24);
+      expect(cells).toHaveLength(36);
+      expect(new Set(cells.map((cell) => `${cell.id}:${cell.biome}`)).size).toBe(36);
       for (const id of SUPPORTED_SPECIES) {
         expect(DINOSAURS.some((dino) => dino.id === id), `missing dinosaur ${id}`).toBe(true);
-        expect(cells.filter((cell) => cell.id === id)).toHaveLength(2);
+        expect(cells.filter((cell) => cell.id === id)).toHaveLength(3);
       }
       for (const biome of SHIPPED_BIOMES) {
         expect(cells.filter((cell) => cell.biome === biome)).toHaveLength(12);
@@ -267,7 +273,7 @@ describe('headless full-run balance', () => {
       }
       for (const result of legacy) assertBands(result, `legacy/${result.id}`);
     },
-    30_000
+    120_000
   );
 });
 

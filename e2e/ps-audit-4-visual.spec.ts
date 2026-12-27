@@ -33,11 +33,19 @@ async function startRun(page: Page, biome: BiomeType): Promise<void> {
   await waitForScene(page, 'CharacterSelectScene');
   await page.waitForTimeout(900);
 
-  if (biome === BiomeType.FERN_PRAIRIES) {
-    await clickWhere(page, 'biome toggle', (c) =>
-      c.scene === 'CharacterSelectScene' && c.label === 'BIOME: Coastal Wetlands ↔');
-    await expect.poll(async () => (await gameSnapshot(page)).clickables.some((c) =>
-      c.scene === 'CharacterSelectScene' && c.label === 'BIOME: Fern Prairies ↔')).toBe(true);
+  if (biome !== BiomeType.COASTAL_WETLANDS) {
+    const names = [
+      BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES, BiomeType.VOLCANIC_HIGHLANDS
+    ];
+    const clicks = biome === BiomeType.VOLCANIC_HIGHLANDS ? 2 : 1;
+    for (let step = 0; step < clicks; step++) {
+      const from = names[step];
+      const to = names[step + 1];
+      await clickWhere(page, 'biome toggle', (c) =>
+        c.scene === 'CharacterSelectScene' && c.label === `BIOME: ${from === BiomeType.COASTAL_WETLANDS ? 'Coastal Wetlands' : 'Fern Prairies'} ↔`);
+      await expect.poll(async () => (await gameSnapshot(page)).clickables.some((c) =>
+        c.scene === 'CharacterSelectScene' && c.label === `BIOME: ${to === BiomeType.FERN_PRAIRIES ? 'Fern Prairies' : 'Volcanic Highlands'} ↔`)).toBe(true);
+    }
   }
   await clickWhere(page, 'a dinosaur card', (c) =>
     c.scene === 'CharacterSelectScene' && /DEINONYCHUS/.test(c.label) && /^panel:card-/.test(c.name));
@@ -91,7 +99,7 @@ test('ps-audit-4: menu backdrop and button hierarchy', async ({ page }, testInfo
   }
 });
 
-for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
+for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES, BiomeType.VOLCANIC_HIGHLANDS]) {
   test(`ps-audit-4: ${biome} map composition`, async ({ page }, testInfo) => {
     await startRun(page, biome);
     await shoot(page, testInfo, `ps-audit-4-map-${biome}-1280x720.png`);

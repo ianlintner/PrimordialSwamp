@@ -379,6 +379,14 @@ export interface CombatPalette {
 
 /** Deterministic palette selection — the live biome is the only input. */
 export function combatPalette(biome: BiomeType): CombatPalette {
+  if (biome === BiomeType.VOLCANIC_HIGHLANDS) {
+    return {
+      skyTop: 0x1a1014, skyBottom: 0x6d2418,
+      ridge: [0x3d1c19, 0x2b1515, 0x1d1012],
+      tree: 0x2c1a17, canopy: 0x4d5a2c,
+      ground: 0x2a1a17, water: 0x3b1c17, ripple: 0xff7a45, fern: 0x5f7334
+    };
+  }
   return biome === BiomeType.FERN_PRAIRIES
     ? {
         skyTop: 0x4a2f1c, skyBottom: 0xb0703c,
@@ -411,13 +419,50 @@ export function createCombatBackdrop(
 
   const skyG = make('arena:sky');
   sky(skyG, w, h, palette.skyTop, palette.skyBottom);
-  haze(skyG, w, h, options.biome === BiomeType.FERN_PRAIRIES ? 0xe8bd7c : 0x9fcdc0, random);
+  haze(skyG, w, h,
+    options.biome === BiomeType.FERN_PRAIRIES ? 0xe8bd7c
+      : options.biome === BiomeType.VOLCANIC_HIGHLANDS ? 0xff7a45
+      : 0x9fcdc0,
+    random);
+  if (options.biome === BiomeType.VOLCANIC_HIGHLANDS) {
+    // Glowing caldera rim behind the basalt ridges, low alpha over the UI band.
+    for (let i = 0; i < 7; i++) {
+      const x = (i + 0.5) * (w / 7) + (random() - 0.5) * 60;
+      const edge = 0.4 + (Math.abs(x - w / 2) / (w / 2)) * 0.6;
+      skyG.fillStyle(0xff7a45, 0.12 * edge);
+      skyG.fillEllipse(x, 250, 240 + random() * 120, 90 + random() * 40);
+      skyG.lineStyle(3, 0xffb066, 0.22 * edge);
+      skyG.lineBetween(x - 100, 270, x + 100, 270);
+    }
+  }
 
   const ridgeG = make('arena:ridges');
   ridges(ridgeG, w, h, 210, palette.ridge, random);
 
   const midG = make('arena:midground');
-  if (options.biome === BiomeType.COASTAL_WETLANDS) {
+  if (options.biome === BiomeType.VOLCANIC_HIGHLANDS) {
+    // Black basalt columns and glowing fissures; pioneer ferns and ginkgoes
+    // at the edges only, so the centre HUD band stays low contrast.
+    for (let i = 0; i < 15; i++) {
+      const x = 10 + random() * (w - 20);
+      const height = 90 + random() * 170;
+      const width = 14 + random() * 22;
+      const edge = 0.35 + (Math.abs(x - w / 2) / (w / 2)) * 0.65;
+      midG.fillStyle(0x241716, 0.85 * edge);
+      midG.fillRect(x - width / 2, 460 - height, width, height);
+      midG.lineStyle(2, 0x4d3026, 0.4 * edge);
+      midG.lineBetween(x - width / 2, 460 - height, x - width / 2, 460);
+      midG.lineStyle(1.5, 0xff7a45, 0.28 * edge);
+      midG.lineBetween(x + width / 2 - 2, 460 - height + 10, x + width / 2 - 2, 460);
+    }
+    for (let i = 0; i < 9; i++) {
+      const x = i < 5 ? random() * 180 : w - random() * 180;
+      const size = 50 + random() * 80;
+      fern(midG, x, 470, size, 0x6f8a3c, random() > 0.5);
+      midG.fillStyle(0x4d5a2c, 0.4);
+      midG.fillEllipse(x + (random() - 0.5) * 30, 470 - size * 0.5, 26, 36);
+    }
+  } else if (options.biome === BiomeType.COASTAL_WETLANDS) {
     swampTrees(midG, w, h, 460, palette.tree, palette.canopy, random);
   } else {
     // Lush Mesozoic prairie: layered fern fronds, cycad crowns and Araucaria
@@ -434,7 +479,18 @@ export function createCombatBackdrop(
 
   const floorY = Math.round(h / 2) + 60;
   const floorG = make('arena:floor');
-  if (options.biome === BiomeType.COASTAL_WETLANDS) {
+  if (options.biome === BiomeType.VOLCANIC_HIGHLANDS) {
+    floorG.fillStyle(palette.ground, 1);
+    floorG.fillRect(0, floorY, w, h - floorY);
+    // Cooling lava seams across the ash plain, alpha-damped at the centre.
+    for (let i = 0; i < 12; i++) {
+      const x = random() * w;
+      const y = floorY + random() * (h - floorY);
+      const edge = 0.35 + (Math.abs(x - w / 2) / (w / 2)) * 0.65;
+      floorG.lineStyle(2 + random() * 2, 0xff7a45, 0.18 * edge);
+      floorG.lineBetween(x, y, x + 30 + random() * 90, y + (random() - 0.5) * 20);
+    }
+  } else if (options.biome === BiomeType.COASTAL_WETLANDS) {
     water(floorG, w, h, floorY, palette.ground, palette.ripple, random);
     // Shallow reflective pools on the muddy bank.
     for (let i = 0; i < 8; i++) {
@@ -471,7 +527,8 @@ export function createCombatBackdrop(
   }
 
   const detailG = make('arena:detail');
-  const fernColor = options.biome === BiomeType.FERN_PRAIRIES ? 0x9ad46a : palette.fern;
+  const fernColor = options.biome === BiomeType.FERN_PRAIRIES ? 0x9ad46a
+    : options.biome === BiomeType.VOLCANIC_HIGHLANDS ? 0x7c913f : palette.fern;
   fernThicket(detailG, w, h, floorY + 6, fernColor, random);
   if (options.biome === BiomeType.FERN_PRAIRIES) {
     // A few larger, backlit fern fans at the prairie edges make the layered
@@ -501,6 +558,13 @@ export function createCombatBackdrop(
     const specs = Array.from({ length: 18 }, () => ({
       x: random() * w, y: 100 + random() * 460, r: 1 + random(), a: 0.1 + random() * 0.16
     }));
+    // Volcanic ember motes drift upward and glow amber rather than pale teal.
+    const emberSpecs = options.biome === BiomeType.VOLCANIC_HIGHLANDS
+      ? Array.from({ length: 26 }, () => ({
+          x: random() * w, y: 100 + random() * 500, r: 1 + random() * 2,
+          a: 0.12 + random() * 0.25
+        }))
+      : [];
     layers.push({
       draw: () => {},
       update: (time: number) => {
@@ -508,6 +572,10 @@ export function createCombatBackdrop(
         for (const s of specs) {
           motes.fillStyle(palette.ripple, s.a);
           motes.fillCircle(s.x, ((s.y - time * 0.004) % 460 + 460) % 460 + 100, s.r);
+        }
+        for (const s of emberSpecs) {
+          motes.fillStyle(0xff9448, s.a);
+          motes.fillCircle(s.x, ((s.y - time * 0.012) % 500 + 500) % 500 + 100, s.r);
         }
       }
     });
@@ -530,10 +598,43 @@ export function createMapBackdrop(
   graphics.push(g);
 
   // Base wash: barely lighter than the panel background.
-  g.fillStyle(options.biome === BiomeType.FERN_PRAIRIES ? 0x241d17 : 0x16231f, 1);
+  g.fillStyle(
+    options.biome === BiomeType.FERN_PRAIRIES ? 0x241d17
+      : options.biome === BiomeType.VOLCANIC_HIGHLANDS ? 0x1e1211
+      : 0x16231f,
+    1
+  );
   g.fillRect(0, 0, w, h);
 
-  if (options.biome === BiomeType.COASTAL_WETLANDS) {
+  if (options.biome === BiomeType.VOLCANIC_HIGHLANDS) {
+    // Basalt ridges and a low, glowing caldera rim behind the node graph.
+    for (let r = 0; r < 7; r++) {
+      const y = 130 + r * 84 + (random() - 0.5) * 24;
+      g.fillStyle(0x321c19, 0.35);
+      g.beginPath();
+      g.moveTo(0, y + 80);
+      for (let x = 0; x <= 900; x += 60) {
+        g.lineTo(x, y + (random() - 0.5) * 34);
+      }
+      g.lineTo(900, y + 80);
+      g.closePath();
+      g.fillPath();
+      if (r < 3) {
+        g.lineStyle(2, 0xff7a45, 0.14);
+        g.lineBetween(0, y + 4, 900, y + 4 + (random() - 0.5) * 18);
+      }
+    }
+    for (let i = 0; i < 28; i++) {
+      const x = random() * 880;
+      const y = 110 + random() * 540;
+      const edge = 0.3 + (Math.abs(x - w / 2) / (w / 2)) * 0.7;
+      g.fillStyle(0xff7a45, 0.1 * edge);
+      g.fillCircle(x, y, 1 + random() * 2);
+    }
+    for (let i = 0; i < 16; i++) {
+      fern(g, random() * 880, 120 + random() * 540, 16 + random() * 30, 0x647b38, random() > 0.5);
+    }
+  } else if (options.biome === BiomeType.COASTAL_WETLANDS) {
     // Meandering channels and scattered islets behind the node graph.
     for (let c = 0; c < 6; c++) {
       let x = -60 + random() * 200;

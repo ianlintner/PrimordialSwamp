@@ -57,7 +57,8 @@ describe('portraitMapBinding', () => {
   it('applies a live accent to the map title and never claims another biome or biome exit', () => {
     for (const [id, name, accent] of [
       [BiomeType.COASTAL_WETLANDS, 'Coastal Wetlands', '#59D9CA'],
-      [BiomeType.FERN_PRAIRIES, 'Fern Prairies', '#FFC15E']
+      [BiomeType.FERN_PRAIRIES, 'Fern Prairies', '#FFC15E'],
+      [BiomeType.VOLCANIC_HIGHLANDS, 'Volcanic Highlands', '#FF7A45']
     ] as const) {
       const binding = portraitMapBinding(() => state({ biome: name }), vi.fn(), undefined, accent);
       const current = binding();

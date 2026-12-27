@@ -11,7 +11,7 @@ import {
 import { refreshPortraitBinding } from '../ui/portraitShell';
 import { speciesSelectionBinding } from '../utils/portraitSelectionBinding';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
-import { biomeName, SHIPPED_BIOMES } from '../systems/Biomes';
+import { biomeName, biomeAccentColor, SHIPPED_BIOMES } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
 import { getSpeciesKit } from '../systems/SpeciesKits';
 import { kitCardCopy } from '../utils/KitCardCopy';
@@ -146,7 +146,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     );
   }
 
-  /** Alternate the two named expedition choices without clearing the species. */
+  /** Cycle through the shipped expedition biomes without clearing the species. */
   toggleBiome(): void {
     if (this.starting) return;
     if (this.cameras.main.fadeEffect?.isRunning) return;
@@ -162,7 +162,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     const label = this.biomeToggleLabel;
     if (label) {
       label.setText(`BIOME: ${biomeName(this.selectedBiome)} ↔`);
-      label.setColor(biomeName(this.selectedBiome) === 'Coastal Wetlands' ? '#59D9CA' : '#FFC15E');
+      label.setColor(biomeAccentColor(this.selectedBiome));
     }
   }
 
@@ -486,7 +486,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     bg.setInteractive({ useHandCursor: true });
     const label = this.add.text(0, 0, `BIOME: ${biomeName(this.selectedBiome)} ↔`, {
       fontSize: '20px',
-      color: '#59D9CA',
+      color: biomeAccentColor(this.selectedBiome),
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
     }).setOrigin(0.5);

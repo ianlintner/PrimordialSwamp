@@ -57,6 +57,14 @@ import { getRunMaxStats } from '../../src/utils/RunStats';
 import { SeededRandom } from '../../src/utils/SeededRandom';
 import { NodeType, BiomeType, type CurrentRunState } from '../../src/types/Encounter.types';
 import { DEFAULT_BIOME } from '../../src/systems/Biomes';
+import {
+  bleedTickDamage,
+  defendStaminaBonus as ecologyDefendStaminaBonus,
+  effectiveAttack as ecologyEffectiveAttack,
+  fossilPayout,
+  shouldStrikeSulfurAsh,
+  sulfurAshDamage,
+} from '../../src/systems/BiomeEcology';
 import { DinosaurType } from '../../src/types/Dinosaur.types';
 
 export type Policy = 'intentAware' | 'intentBlind';
@@ -321,6 +329,10 @@ function simulateCombat(
         player.stamina = Math.min(
           player.maxStamina,
           player.stamina + DEFEND_STAMINA_RECOVERY + (kit.passive?.defendStaminaBonus ?? 0)
+            + ecologyDefendStaminaBonus({
+              biome, turn, speciesId: dino.id,
+              locomotion: dinosaursData.find((d) => d.id === dino.id)?.locomotion,
+            })
         );
         if (kit.passive?.defendHeal) {
           player.hp = Math.min(player.maxHp, player.hp + kit.passive.defendHeal);
@@ -337,12 +349,13 @@ function simulateCombat(
           nodeType,
         });
         const ctx = simContext(player, foe, action, intent, turn, biome);
+        const ecologyAttack = ecologyEffectiveAttack(resolved.attack, { biome, turn });
         let damage: number;
         if (action === 'ability') {
           const cost = kit.passive?.effectiveStaminaCost?.(kit.ability.staminaCost, ctx) ?? kit.ability.staminaCost;
           const ability = resolveAbilityAttack(
             kit,
-            resolved.attack,
+            ecologyAttack,
             exposedDefense(foe.defense, foe.statuses.some((s) => s.type === 'exposed')),
             enemyDefending,
             ctx
@@ -368,7 +381,7 @@ function simulateCombat(
             enemyDefending ? defendedDefense(foe.defense) : foe.defense,
             foe.statuses.some((s) => s.type === 'exposed')
           );
-          const bonus = kit.passive?.resolveAttack?.(resolved.attack, ctx) ?? resolved.attack;
+          const bonus = kit.passive?.resolveAttack?.(ecologyAttack, ctx) ?? ecologyAttack;
           damage = rollDamage(rng, bonus, defense);
           const attackCost = kit.passive?.effectiveStaminaCost?.(ATTACK_STAMINA_COST, ctx) ?? ATTACK_STAMINA_COST;
           player.stamina -= attackCost;
@@ -407,7 +420,12 @@ function simulateCombat(
 
     // Enemy turn (CombatScene.enemyTurn): advance the turn, tick statuses, act.
     turn++;
-    const foeTick = tickStatuses(foe.statuses, foe.hp);
+    const foeTick = tickStatuses(
+      foe.statuses.map((s) => s.type === 'bleeding'
+        ? { ...s, tickDamage: bleedTickDamage(biome, s.tickDamage ?? 5) }
+        : s),
+      foe.hp
+    );
     foe.hp = foeTick.hp;
     checkBossPhase2();
     foe.statuses = foeTick.statuses;
@@ -466,6 +484,11 @@ function simulateCombat(
         player.statuses = withStatus(player.statuses, bossProfile.bonusStatus.type, bossProfile.bonusStatus.duration);
       }
     }
+    // Sulfur Ash: end of the enemy turn, after its action, before the brace
+    // flag resets. No reflect; enemies are immune to environmental damage.
+    if (shouldStrikeSulfurAsh({ biome, turn }) && player.hp > 0 && foe.hp > 0) {
+      player.hp = Math.max(0, player.hp - sulfurAshDamage(player.defending, player.defense));
+    }
     player.defending = false;
     if (player.hp <= 0 || foe.hp <= 0) break;
 
@@ -486,6 +509,7 @@ function simulateCombat(
     }
 
     // startPlayerTurn: player status tick, regeneration, cooldown.
+    // Player ticks keep the base value; coastal's +1 applies to enemy ticks.
     const playerTick = tickStatuses(player.statuses, player.hp);
     // startPlayerTurn in the scene defeats a player killed by a DoT tick
     // before TURN_START regeneration can bring them back.
@@ -507,7 +531,7 @@ function simulateCombat(
   run.stamina = player.stamina;
   const won = foe.hp <= 0 && player.hp > 0;
   if (won) {
-    run.fossilsCollected += scaled.fossilReward;
+    run.fossilsCollected += fossilPayout(biome, scaled.fossilReward);
     run.combatsWon++;
     // Trait pick after a win: policy takes the first seeded offered trait.
     const offer = rollTraitOffer(run, nodeId);

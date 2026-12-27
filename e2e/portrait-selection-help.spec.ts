@@ -119,6 +119,11 @@ test('portrait species panel is readable, selects a dinosaur, and starts once [p
   expect(toggled.actions.find((a) => a.id === 'biome_toggle')?.label).toBe('PRAIRIE ↔');
   expect(toggled.decision.fontSize).toBeGreaterThanOrEqual(16);
   await tapPanel(page, 'biome_toggle');
+  await expect.poll(async () => (await panelMetrics(page)).decision.text).toContain('Volcanic Highlands');
+  const volcanic = await panelMetrics(page);
+  expect(volcanic.actions.find((a) => a.id === 'biome_toggle')?.label).toBe('VOLCANIC ↔');
+  expect(volcanic.decision.fontSize).toBeGreaterThanOrEqual(16);
+  await tapPanel(page, 'biome_toggle');
   await expect.poll(async () => (await panelMetrics(page)).decision.text).toContain('Coastal Wetlands');
 
   const firstSpecies = species[0];

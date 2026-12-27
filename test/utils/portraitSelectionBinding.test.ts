@@ -20,9 +20,8 @@ function makeScene() {
     selectDinosaur: (id: string) => { state.selected = id; },
     selectedBiome: () => state.biome,
     toggleBiome: () => {
-      state.biome = state.biome === BiomeType.COASTAL_WETLANDS
-        ? BiomeType.FERN_PRAIRIES
-        : BiomeType.COASTAL_WETLANDS;
+      const shipped = [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES, BiomeType.VOLCANIC_HIGHLANDS];
+      state.biome = shipped[(shipped.indexOf(state.biome) + 1) % shipped.length];
     },
     startRun: () => {
       if (state.transitions > 0) return;
@@ -92,6 +91,11 @@ describe('species selection portrait binding', () => {
     current = binding();
     expect(current.decision).toContain('Fern Prairies');
     expect(current.actions.find((a) => a.id === 'biome_toggle')!.label).toBe('PRAIRIE ↔');
+
+    current.actions.find((a) => a.id === 'biome_toggle')!.activate();
+    current = binding();
+    expect(current.decision).toContain('Volcanic Highlands');
+    expect(current.actions.find((a) => a.id === 'biome_toggle')!.label).toBe('VOLCANIC ↔');
     expect(current.selectedAction, 'toggle never changes species selection').toBeUndefined();
 
     current.actions.find((a) => a.id === 'species_a')!.activate();
