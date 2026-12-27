@@ -26,6 +26,7 @@ import {
   rollDamage,
   tickStatuses,
   withStatus,
+  STATUS_TICK_DAMAGE as STATUS_TICK_DAMAGE_LOOKUP,
   type CombatStatus,
   type CombatStatusType,
   type EnemyIntent,
@@ -58,10 +59,10 @@ import { SeededRandom } from '../../src/utils/SeededRandom';
 import { NodeType, BiomeType, type CurrentRunState } from '../../src/types/Encounter.types';
 import { DEFAULT_BIOME } from '../../src/systems/Biomes';
 import {
-  bleedTickDamage,
   defendStaminaBonus as ecologyDefendStaminaBonus,
   effectiveAttack as ecologyEffectiveAttack,
   fossilPayout,
+  normalizeStatusTicks,
   shouldStrikeSulfurAsh,
   sulfurAshDamage,
 } from '../../src/systems/BiomeEcology';
@@ -420,10 +421,10 @@ function simulateCombat(
 
     // Enemy turn (CombatScene.enemyTurn): advance the turn, tick statuses, act.
     turn++;
+    // Same shared rewrite as CombatScene.processStatusEffects: coastal's +1
+    // bleeding is a flat tick derived from the canonical base, never stored.
     const foeTick = tickStatuses(
-      foe.statuses.map((s) => s.type === 'bleeding'
-        ? { ...s, tickDamage: bleedTickDamage(biome, s.tickDamage ?? 5) }
-        : s),
+      normalizeStatusTicks(foe.statuses, biome, STATUS_TICK_DAMAGE_LOOKUP),
       foe.hp
     );
     foe.hp = foeTick.hp;
@@ -509,8 +510,12 @@ function simulateCombat(
     }
 
     // startPlayerTurn: player status tick, regeneration, cooldown.
-    // Player ticks keep the base value; coastal's +1 applies to enemy ticks.
-    const playerTick = tickStatuses(player.statuses, player.hp);
+    // Coastal's +1 bleeding applies to BOTH recipients, the player included,
+    // and is a flat per-tick value (same shared rewrite as the scene).
+    const playerTick = tickStatuses(
+      normalizeStatusTicks(player.statuses, biome, STATUS_TICK_DAMAGE_LOOKUP),
+      player.hp
+    );
     // startPlayerTurn in the scene defeats a player killed by a DoT tick
     // before TURN_START regeneration can bring them back.
     if (playerTick.hp <= 0) {

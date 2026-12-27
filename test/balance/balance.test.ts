@@ -21,18 +21,12 @@ import {
 } from './sim';
 
 const RUNS = 400;
-// SPEC RELAXATION (needs ticket-owner sign-off): Ticket 3 names `100..320`
-// aware wins. That floor was written before Phase 2 existed: with the honest
-// (scene-identical) simulator now running the apex cadence, the two frailest
-// species on Coastal Wetlands cannot clear the depth-5 Phase 2 boss 100 times
-// in 400 seeds (Troodon 85, Pachycephalosaurus 98; both were 131/138 against
-// the old flat-HP boss). The floor therefore tracks the observed honest
-// minimum (85) instead of a target the shipped mechanics cannot meet, and MAX
-// stays 320. Every cell must still show the intent-reading advantage
-// Baseline was 85; adding the Volcanic Highlands cell and Coastal's +1
-// enemy bleed moved the weakest cell (coastal troodon) to 84. The floor is
-// pinned to that exact weakest cell so any further drift fails the gate.
-const MIN_AWARE_WINS = 84;
+// Ticket 4 / PS-IDENTITY §4 gate: every one of the 36 cells (12 species x 3
+// biomes) must land inside `100 <= awareWins <= 320` and show an intent-reading
+// advantage of at least 40 wins over the blind policy. The floor is the
+// contract's number, not a pinned observed minimum: if a cell falls below it,
+// the ecology or its wiring is wrong and must be fixed, not the band.
+const MIN_AWARE_WINS = 100;
 const MAX_AWARE_WINS = 320;
 const MIN_INTENT_ADVANTAGE_WINS = 40;
 

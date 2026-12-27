@@ -33,6 +33,8 @@ export const SULFUR_ASH_WARNING = 'Sulfur Ash gathers on the horizon — brace f
 export const SULFUR_ASH_HIT_LOG = 'Sulfur Ash eruption scorches you for {damage} damage!';
 export const SULFUR_ASH_GUARD_LOG = 'You weather the Sulfur Ash eruption.';
 export const SULFUR_ASH_HUD = 'SULFUR ASH · eruption imminent';
+/** Passive Volcanic HUD badge: the hazard is named from turn 1. */
+export const SULFUR_ASH_BIOME_BADGE = 'SULFUR ASH · every 4th turn';
 
 /** Names of the two semi-aquatic species in dinosaurs.json. */
 export const SEMI_AQUATIC_SPECIES = new Set(['spinosaurus', 'baryonyx']);
@@ -48,6 +50,42 @@ export interface EcologyContext {
 export function bleedTickDamage(biome: BiomeType, base = BASE_STATUS_TICK_DAMAGE): number {
   return biome === BiomeType.COASTAL_WETLANDS ? base + 1 : base;
 }
+
+/** Structural seam for the scene's StatusEffect and the sim's CombatStatus. */
+export interface EcologyStatus {
+  type?: string;
+  remainingDuration?: number;
+  tickDamage?: number;
+}
+
+/**
+ * Rewrite every bleeding status so its stored `tickDamage` equals the biome's
+ * flat tick (6 in Coastal Wetlands, 5 elsewhere) and non-bleeding statuses keep
+ * the runtime's canonical tick for their type.
+ *
+ * Both the scene and the simulator run this on the copy that `tickStatuses`
+ * consumes. Without it a single boosted tick gets persisted back onto the
+ * surviving status and compounds (6, 7, 8), and re-applying bleed would extend
+ * that drifted value instead of resetting it. Because the array is replaced
+ * rather than mutated, the stored status always carries the base tick.
+ */
+export function normalizeStatusTicks<T extends EcologyStatus>(
+  statuses: readonly T[],
+  biome: BiomeType,
+  canonical: Readonly<Record<string, number>> = {}
+): T[] {
+  return statuses.map((status) => {
+    const type = status.type ?? '';
+    const baseTick = canonical[type] ?? status.tickDamage ?? 0;
+    const tickDamage = type === 'bleeding'
+      ? bleedTickDamage(biome, baseTick)
+      : baseTick;
+    return { ...status, tickDamage };
+  });
+}
+
+/** Volcanic: the opening HUD line that announces the hazard before turn 3. */
+export const SULFUR_ASH_OPENING_LOG = 'Sulfur Ash: every 4th turn erupts — brace to take 0, or DEF 8+ to take 2 instead of 4.';
 
 /** Coastal: Tidal Footing applies only to semi-aquatic species. */
 export function defendStaminaBonus(context: EcologyContext): number {
