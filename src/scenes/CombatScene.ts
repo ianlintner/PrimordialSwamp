@@ -52,6 +52,17 @@ import {
 } from '../systems/CombatRules';
 import { getSpeciesKit, resolveAbilityAttack } from '../systems/SpeciesKits';
 import {
+  APEX_CADENCE,
+  EXPOSED_DURATION,
+  exposedDefense,
+  getBossPhase,
+  hasBossPhase2,
+  nextBossIntent,
+  resolveStunnedBossIntent,
+  shouldEnterPhase2,
+  type BossPhaseState,
+} from '../systems/BossPhases';
+import {
   passiveStatBonuses,
   resolveAttackValue,
   resolveOnAttack,
@@ -185,6 +196,9 @@ export class CombatScene extends Phaser.Scene {
   private kit = getSpeciesKit('deinonychus');
   /** T. rex Apex Predator: first heavy/apex of a combat is weakened. */
   private apexIntimidateUsed = false;
+  /** Two-phase boss state (Phase 2, pending first apex, apex cadence). */
+  private bossPhase: BossPhaseState = { bossPhase2: false, pendingFirstApex: false, turnsSinceApex: 0 };
+  private bossPhaseBanner?: Phaser.GameObjects.Text;
   /** Baryonyx Patience Predator: brace charges the next attack/ability. */
   private counterReady = false;
   /** The action currently shown above the enemy, executed verbatim next turn. */
@@ -228,6 +242,8 @@ export class CombatScene extends Phaser.Scene {
     this.counterReady = false;
     this.kit = getSpeciesKit(data.dinosaur);
     this.intent = 'attack';
+    this.bossPhase = { bossPhase2: false, pendingFirstApex: false, turnsSinceApex: 0 };
+    this.bossPhaseBanner = undefined;
     this.enemyIntentText = undefined;
 
     const run = GameStateManager.getInstance().getCurrentRun();
@@ -483,18 +499,80 @@ export class CombatScene extends Phaser.Scene {
 
   private updateIntentText(): void {
     if (!this.enemyIntentText || !this.enemy || !this.player) return;
+    const profile = this.bossProfile();
     this.enemyIntentText.setText(
-      formatIntentLabel(this.intent, this.enemy.attack, this.player.defense, this.playerDefending)
+      formatIntentLabel(
+        this.intent,
+        this.enemy.attack,
+        this.player.defense,
+        this.playerDefending,
+        profile
+          ? { apexMultiplier: profile.apexMultiplier, apexTag: profile.apexTag }
+          : undefined
+      )
     );
     const threatColors: Record<EnemyIntent, string> = {
       attack: '#ffb453',
       heavy: '#ff4d4d',
       defend: '#5fa8ff',
-      rest: '#73d99a'
+      rest: '#73d99a',
+      apex: '#ff2e63'
     };
     this.enemyIntentText.setColor(threatColors[this.intent]);
     this.applyIntentPosture();
     refreshPortraitBinding();
+  }
+
+  /** Profile for this fight's boss, if it is one of the four apex encounters. */
+  private bossProfile() {
+    return hasBossPhase2(this.enemy?.id) ? getBossPhase(this.enemy.id) : undefined;
+  }
+
+  /**
+   * One-time, damage-source-agnostic Phase 2 trigger. Called after every hp
+   * mutation; never clears a stun and never rewrites the live telegraph.
+   */
+  private checkBossPhase2(): void {
+    const boss = this.bossProfile();
+    if (!boss || this.enemy.hp <= 0) return;
+    if (!shouldEnterPhase2(
+      { id: this.enemy.id, isBoss: this.nodeType === NodeType.BOSS, hp: this.enemy.hp, maxHp: this.enemy.maxHp },
+      this.bossPhase
+    )) return;
+    this.bossPhase = { bossPhase2: true, pendingFirstApex: true, turnsSinceApex: 0 };
+    Sfx.getInstance().play('bossPhase');
+    this.addLog(`${this.enemy.name} enters Phase 2: ${boss.phase2Name}!`);
+    this.showPhase2Banner(boss.phase2Name);
+  }
+
+  /** Banner sits at y=250: clear of LOG_PANEL.bottom=208 and nameBg.top=435. */
+  private showPhase2Banner(name: string): void {
+    if (this.bossPhaseBanner) return;
+    this.bossPhaseBanner = this.add.text(GAME_CONFIG.WIDTH / 2, 250, `PHASE 2 · ${name}`, {
+      fontSize: '26px',
+      color: '#ff2e63',
+      fontFamily: 'Courier New, monospace',
+      fontStyle: 'bold',
+      backgroundColor: '#151015',
+      padding: { x: 12, y: 6 }
+    }).setOrigin(0.5).setName('bossPhaseBanner').setDepth(9);
+    if (this.bossPhaseBanner && !this.reducedMotion) {
+      this.tweens.add({
+        targets: this.bossPhaseBanner,
+        alpha: { from: 0.55, to: 1 },
+        duration: 700,
+        yoyo: true,
+        repeat: 2
+      });
+    }
+  }
+
+  /** Visible 50% notch on the boss HP bar, drawn once per fight. */
+  private drawBossPhaseNotch(x: number, y: number): void {
+    if (!this.bossProfile()) return;
+    const notch = this.add.rectangle(x, y, 2, 24, 0xffffff, 0.9)
+      .setName('bossPhaseNotch').setDepth(4);
+    notch.x = x - 100 + 100;
   }
 
   private createVsSeparator(width: number, height: number): void {
@@ -794,6 +872,8 @@ export class CombatScene extends Phaser.Scene {
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0.5).setName(isPlayer ? 'playerHealthText' : 'enemyHealthText');
+
+    if (!isPlayer) this.drawBossPhaseNotch(x, y);
   }
 
   private createStaminaBar(x: number, y: number, current: number, max: number): void {
@@ -1376,6 +1456,7 @@ export class CombatScene extends Phaser.Scene {
     }
 
     combatant.hp = tick.hp;
+    if (combatant === this.enemy) this.checkBossPhase2();
     combatant.statusEffects = tick.statuses;
     this.updateCombatUI();
   }
@@ -1496,7 +1577,11 @@ export class CombatScene extends Phaser.Scene {
     this.playAttackAnimation('player');
     
     // Calculate damage through the shared rules (no inline formula here).
-    const defense = this.enemyDefending ? defendedDefense(this.enemy.defense) : this.enemy.defense;
+    const enemyExposed = this.enemy.statusEffects.some((e) => e.type === StatusEffectType.EXPOSED);
+    const defense = exposedDefense(
+      this.enemyDefending ? defendedDefense(this.enemy.defense) : this.enemy.defense,
+      enemyExposed
+    );
     
     // Conditional attack traits (ambush, adrenaline, apex) via the pure resolver.
     const resolved = resolveAttackValue(this.player.traits, {
@@ -1512,6 +1597,7 @@ export class CombatScene extends Phaser.Scene {
     const damage = rollDamage(this.rng, baseDamage, defense);
     
     this.enemy.hp = Math.max(0, this.enemy.hp - damage);
+    this.checkBossPhase2();
     this.player.stamina -= staminaCost;
     if (this.counterReady) {
       this.counterReady = false;
@@ -1592,10 +1678,11 @@ export class CombatScene extends Phaser.Scene {
     });
     for (const name of resolved.active) this.addLog(`${name} active!`);
 
+    const enemyExposed = this.enemy.statusEffects.some((e) => e.type === StatusEffectType.EXPOSED);
     const ability = resolveAbilityAttack(
       this.kit,
       resolved.attack,
-      this.enemy.defense,
+      exposedDefense(this.enemy.defense, enemyExposed),
       this.enemyDefending,
       this.passiveContext('ability')
     );
@@ -1615,10 +1702,12 @@ export class CombatScene extends Phaser.Scene {
         const part = Math.max(1, previewDamage(strikeAttack, ability.defense));
         damage += part;
         this.enemy.hp = Math.max(0, this.enemy.hp - part);
+        this.checkBossPhase2();
       }
     } else {
       damage = rollDamage(this.rng, strikeAttack, ability.defense, false);
       this.enemy.hp = Math.max(0, this.enemy.hp - damage);
+      this.checkBossPhase2();
     }
 
     this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina - staminaCost + (this.kit.ability.staminaRefund ?? 0));
@@ -1756,6 +1845,12 @@ export class CombatScene extends Phaser.Scene {
       const isStunned = this.enemy.statusEffects.some(e => e.type === StatusEffectType.STUNNED);
       if (isStunned) {
         this.addLog(`${this.enemy.name} is stunned and cannot act!`);
+        const stunned = resolveStunnedBossIntent(this.bossPhase, this.intent);
+        if (stunned.intent !== this.intent || stunned.boss.pendingFirstApex !== this.bossPhase.pendingFirstApex) {
+          this.intent = stunned.intent;
+          this.bossPhase = stunned.boss;
+        }
+        if (this.bossProfile()) this.updateIntentText();
         this.startPlayerTurn();
         return;
       }
@@ -1780,9 +1875,12 @@ export class CombatScene extends Phaser.Scene {
           this.playAttackAnimation('enemy');
 
           const defense = this.player.defense;
+          const apexProfile = executedIntent === 'apex' ? this.bossProfile() : undefined;
           let baseDamage = executedIntent === 'heavy'
             ? this.enemy.attack * HEAVY_MULTIPLIER
-            : this.enemy.attack;
+            : executedIntent === 'apex'
+              ? this.enemy.attack * (apexProfile?.apexMultiplier ?? 2.2)
+              : this.enemy.attack;
           const weakened = this.enemy.statusEffects.some((e) => e.type === StatusEffectType.WEAKENED);
           if (weakened) {
             baseDamage *= 0.7;
@@ -1812,18 +1910,24 @@ export class CombatScene extends Phaser.Scene {
           ) ?? 0;
           if (kitThorns > 0 && this.enemy.hp > 0) {
             this.enemy.hp = Math.max(0, this.enemy.hp - kitThorns);
+            this.checkBossPhase2();
             this.logPassive(this.kit.passive!.name, `${kitThorns} reflected damage`);
             this.spawnDamageNumber('enemy', kitThorns);
           }
 
           this.player.hp = Math.max(0, this.player.hp - damage);
           Sfx.getInstance().play('playerHit');
-          const verb = executedIntent === 'heavy' ? 'unleashes a heavy attack' : 'attacks';
+          const verb = executedIntent === 'apex'
+            ? `unleashes ${apexProfile?.apexName ?? 'an apex attack'}`
+            : executedIntent === 'heavy'
+              ? 'unleashes a heavy attack'
+              : 'attacks';
           this.addLog(`${this.enemy.name} ${verb} for ${damage} damage!`);
           this.spawnDamageNumber('player', damage);
           if (onHit.reduced > 0) this.addLog(`Your armor absorbs ${onHit.reduced}!`);
           if (onHit.reflected > 0) {
             this.enemy.hp = Math.max(0, this.enemy.hp - onHit.reflected);
+            this.checkBossPhase2();
             this.addLog(`${this.enemy.name} takes ${onHit.reflected} reflected damage!`);
             this.spawnDamageNumber('enemy', onHit.reflected);
           }
@@ -1831,6 +1935,19 @@ export class CombatScene extends Phaser.Scene {
         }
       }
       
+      // Braced apex: the boss is braced/open for the player's entire next turn.
+      if (executedIntent === 'apex') {
+        if (this.playerDefending) {
+          this.applyStatusEffect(this.enemy, StatusEffectType.EXPOSED, EXPOSED_DURATION);
+          this.addLog(`${this.enemy.name} is EXPOSED! Your next strike ignores 35% of its DEF.`);
+        } else {
+          const bonus = this.bossProfile()?.bonusStatus;
+          if (bonus && this.player.hp > 0) {
+            this.applyStatusEffect(this.player, StatusEffectType.BLEEDING, bonus.duration);
+          }
+        }
+      }
+
       // Reset player defending status for next turn
       this.playerDefending = false;
       
@@ -1842,10 +1959,19 @@ export class CombatScene extends Phaser.Scene {
         this.victory();
       } else {
         // Immediately telegraph the next move from the action just executed.
-        this.intent = chooseIntent(
+        // Apex cadence (and the pending first apex) outrank the low-HP turtle.
+        const chosen = chooseIntent(
           { hp: this.enemy.hp, maxHp: this.enemy.maxHp, previousIntent: executedIntent },
           this.rng
         );
+        const next = nextBossIntent(
+          this.bossPhase,
+          executedIntent,
+          chosen,
+          this.bossProfile() !== undefined
+        );
+        this.intent = next.intent;
+        this.bossPhase = next.boss;
         this.updateIntentText();
         this.startPlayerTurn();
       }
@@ -1870,15 +1996,18 @@ export class CombatScene extends Phaser.Scene {
    */
   getPortraitBinding(): () => PortraitSceneBinding {
     return () => {
-      const intent = formatIntentLabel(
+      const intent =      formatIntentLabel(
         this.intent,
         this.enemy.attack,
         this.player.defense,
-        this.playerDefending
+        this.playerDefending,
+        this.bossProfile()
+          ? { apexMultiplier: this.bossProfile()!.apexMultiplier, apexTag: this.bossProfile()!.apexTag }
+          : undefined
       );
       const canAct = this.playerCanAct && this.player.hp > 0 && this.enemy.hp > 0;
       const intentTone =
-        this.intent === 'heavy' ? 'danger' :
+        this.intent === 'heavy' || this.intent === 'apex' ? 'danger' :
         this.intent === 'attack' ? 'warning' :
         this.intent === 'defend' ? 'info' : 'neutral';
       // formatIntentLabel already carries the INTENT: prefix; never repeat it

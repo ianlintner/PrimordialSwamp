@@ -259,3 +259,25 @@ describe('headless full-run balance', () => {
     30_000
   );
 });
+
+describe('apex counterplay in the balance simulator', () => {
+  const player: SimCombatant = {
+    speciesId: 'tyrannosaurus',
+    hp: 80,
+    maxHp: 100,
+    attack: 16,
+    defense: 8,
+    stamina: 60,
+    maxStamina: 100,
+    cooldown: 0,
+    turn: 3,
+    statuses: [],
+    defending: false,
+  };
+
+  it('braces a telegraphed apex just like a heavy', () => {
+    expect(chooseAction(player, 'apex', 'intentAware')).toBe('defend');
+    expect(chooseAction(player, 'heavy', 'intentAware')).toBe('defend');
+    expect(chooseAction(player, 'attack', 'intentAware')).not.toBe('defend');
+  });
+});

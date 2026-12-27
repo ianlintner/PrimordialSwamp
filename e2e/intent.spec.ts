@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { capture, clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
 
 const SEED = 'ps-fun-2-intent';
-type Intent = 'attack' | 'heavy' | 'defend' | 'rest';
+type Intent = 'attack' | 'heavy' | 'defend' | 'rest' | 'apex';
 
 interface IntentState {
   active: boolean;
@@ -39,6 +39,7 @@ async function intentState(page: import('@playwright/test').Page): Promise<Inten
 }
 
 function intentFromLabel(label: string): Intent {
+  if (label.startsWith('INTENT: APEX')) return 'apex';
   if (label.startsWith('INTENT: HEAVY')) return 'heavy';
   if (label.startsWith('INTENT: ATTACK')) return 'attack';
   if (label.startsWith('INTENT: DEFEND')) return 'defend';

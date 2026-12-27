@@ -168,6 +168,14 @@ describe('Sfx audio engine', () => {
     expect(sfx.getProbe().counts.playerHit).toBe(1);
   });
 
+  it('plays the procedural bossPhase cue', () => {
+    const sfx = Sfx.getInstance();
+    sfx.unlock();
+    sfx.play('bossPhase');
+    expect(sfx.getProbe().counts.bossPhase).toBe(1);
+    expect(sfx.getProbe().total).toBe(1);
+  });
+
   it('exposes the exact cue set in the probe counts', () => {
     const sfx = Sfx.getInstance();
     expect(Object.keys(sfx.getProbe().counts).sort()).toEqual(
@@ -183,7 +191,8 @@ describe('Sfx audio engine', () => {
         'nodeSelect',
         'actionBlocked',
         'flee',
-        'fossilPickup'
+        'fossilPickup',
+        'bossPhase'
       ] as SfxCue[]).sort()
     );
   });

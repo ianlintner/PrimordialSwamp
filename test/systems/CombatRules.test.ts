@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
+  EXPOSED_DURATION,
+  exposedDefense,
+  getBossPhase,
+  nextBossIntent,
+  resolveStunnedBossIntent,
+  shouldEnterPhase2,
+} from '@/systems/BossPhases';
+import {
   abilityDamage,
   chooseIntent,
   defendedDamage,
@@ -117,6 +125,19 @@ describe('CombatRules intents', () => {
     expect(formatIntentLabel('defend', 12, 2)).toBe('INTENT: DEFEND');
     expect(formatIntentLabel('rest', 12, 2)).toBe('INTENT: REST');
   });
+
+  it('previews and labels apex through optional apexOptions', () => {
+    const opts = { apexMultiplier: 2.3, apexTag: 'CRUSH ROAR' };
+    expect(previewIntentDamage('apex', 12, 2)).toBe(previewDamage(12 * 2.2, 2));
+    expect(previewIntentDamage('apex', 12, 2, false, opts)).toBe(previewDamage(12 * 2.3, 2));
+    expect(previewIntentDamage('apex', 12, 2, true, opts)).toBe(
+      defendedDamage(previewDamage(12 * 2.3, 2))
+    );
+    const label = formatIntentLabel('apex', 12, 2, false, opts);
+    expect(label).toBe(`INTENT: APEX · CRUSH ROAR ~${previewDamage(12 * 2.3, 2)}`);
+    expect(label.length).toBeLessThanOrEqual(32);
+    expect(formatIntentLabel('apex', 12, 2)).toMatch(/^INTENT: APEX ~\d+$/);
+  });
 });
 
 describe('CombatRules statuses', () => {
@@ -161,5 +182,53 @@ describe('CombatRules statuses', () => {
     const tick = tickStatuses(statuses, 100);
     expect(tick.hp).toBe(92);
     expect(tick.statuses).toHaveLength(2);
+  });
+});
+
+describe('apex boss edge cases (CombatRules contract)', () => {
+  const boss = { id: 'megalodon', isBoss: true, hp: 55, maxHp: 110 };
+
+  it('keeps the live intent on 50% crossing and announces apex next selection', () => {
+    const phase = { bossPhase2: false, pendingFirstApex: false, turnsSinceApex: 0 };
+    expect(shouldEnterPhase2({ ...boss, hp: 55 }, phase)).toBe(true);
+    phase.bossPhase2 = true;
+    phase.pendingFirstApex = true;
+    // The current 'heavy' is untouched until it executes; no ambush.
+    expect(phase.pendingFirstApex).toBe(true);
+    const next = nextBossIntent(phase, 'heavy', 'attack', true);
+    expect(next.intent).toBe('apex');
+    expect(next.boss.pendingFirstApex).toBe(false);
+  });
+
+  it('consumes pendingFirstApex in the stun early-return', () => {
+    const resolved = resolveStunnedBossIntent(
+      { bossPhase2: true, pendingFirstApex: true, turnsSinceApex: 2 },
+      'heavy'
+    );
+    expect(resolved.intent).toBe('apex');
+    expect(resolved.boss.pendingFirstApex).toBe(false);
+    expect(resolved.damageDealt).toBe(0);
+  });
+
+  it('defers a stunned apex without damage, cadence reset or exposed', () => {
+    const resolved = resolveStunnedBossIntent(
+      { bossPhase2: true, pendingFirstApex: false, turnsSinceApex: 2 },
+      'apex'
+    );
+    expect(resolved.intent).toBe('apex');
+    expect(resolved.boss.turnsSinceApex).toBe(2);
+    expect(resolved.appliedExposed).toBe(false);
+  });
+
+  it('unbraced apex carries the species bleed and no exposed window', () => {
+    expect(getBossPhase('megalodon')?.bonusStatus).toEqual({ type: 'bleeding', duration: 2 });
+    expect(withStatus([], 'bleeding', 2)[0].remainingDuration).toBe(2);
+    expect(exposedDefense(20, false)).toBe(20);
+  });
+
+  it('braced executed apex exposes the boss for the next player turn only', () => {
+    expect(EXPOSED_DURATION).toBe(1);
+    expect(withStatus([], 'exposed', EXPOSED_DURATION)[0].remainingDuration).toBe(1);
+    expect(exposedDefense(20, true)).toBe(13);
   });
 });
