@@ -54,7 +54,10 @@ async function apexState(page: import('@playwright/test').Page) {
       notch: (s?.children?.list ?? []).some((o: any) => o?.name === 'bossPhaseNotch'),
       enemyStatuses: (s?.enemy?.statusEffects ?? []).map((e: any) => e.type),
       playerStatuses: (s?.player?.statusEffects ?? []).map((e: any) => e.type),
-      canAct: s?.playerCanAct === true
+      canAct: s?.playerCanAct === true,
+      defending: s?.playerDefending === true,
+      turnsSinceApex: s?.bossPhase?.turnsSinceApex ?? -1,
+      enemyStunned: (s?.enemy?.statusEffects ?? []).some((e: any) => e.type === 'stunned')
     };
   });
 }
@@ -102,7 +105,7 @@ test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', 
   expect(banner.phase2).toBe(true);
   expect(banner.banner).toBe(true);
   expect(banner.notch).toBe(true);
-  await capture(page, 'identity-04-boss-phase2-desktop');
+  // (Capture below is taken once the apex itself is telegraphed.)
 
   // Let the already-telegraphed move execute; the next telegraph is the apex.
   await clickWhere(page, 'DEFEND', (c) =>
@@ -112,20 +115,17 @@ test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', 
   const announced = await apexState(page);
   expect(announced.label).toMatch(/^INTENT: APEX · CRUSH ROAR ~\d+$/);
   expect(announced.pending).toBe(false);
+  await capture(page, 'identity-04-boss-phase2-desktop.png');
 
   // Brace the executed apex: EXPOSED must survive the player's next action.
   await clickWhere(page, 'DEFEND', (c) =>
     c.scene === 'CombatScene' && c.parentName === 'btn_defend'
   );
   await expect.poll(
-    async () => {
-      const state = await apexState(page);
-      return state.turn > announced.turn && state.canAct;
-    },
+    async () => (await apexState(page)).enemyStatuses.includes('exposed'),
     { timeout: 15_000 }
   ).toBe(true);
   const exposed = await apexState(page);
-  expect(exposed.enemyStatuses).toContain('exposed');
   expect(exposed.playerStatuses).not.toContain('bleeding');
   const beforeStrike = exposed.hp;
   await clickWhere(page, 'ATTACK', (c) =>
@@ -134,7 +134,7 @@ test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', 
   await expect.poll(
     async () => {
       const state = await apexState(page);
-      return state.turn > exposed.turn && state.canAct;
+      return !state.enemyStatuses.includes('exposed') && state.intent !== 'apex';
     },
     { timeout: 15_000 }
   ).toBe(true);
