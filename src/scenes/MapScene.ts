@@ -1256,15 +1256,13 @@ export class MapScene extends Phaser.Scene {
 
     // Saves written before the one-way rule may still carry lit stops behind
     // the committed node. One repair, from the same validated parsers as the
-    // entry gate, before any visual or input binding is built: unreadable
-    // sources fall back to the map itself instead of poisoning the frontier.
+    // entry gate, before any visual or input binding is built. Only the run's
+    // own position counts — node ids would push the frontier to the map's
+    // last column. Unreadable sources fall back to the in-memory value.
     const run = GameStateManager.getInstance().getCurrentRun();
     const depthColumn = isColumn(run?.depth) ? run.depth - 1 : undefined;
     const committed = nodeColumn(run?.currentNodeId);
-    const frontier = frontierColumn(
-      [depthColumn, committed, ...this.nodes.flat().map((node) => node.id)],
-      this.currentColumn
-    );
+    const frontier = frontierColumn([depthColumn, committed], this.currentColumn);
     retirePastColumns(this.nodes, frontier);
     this.currentColumn = frontier;
 
