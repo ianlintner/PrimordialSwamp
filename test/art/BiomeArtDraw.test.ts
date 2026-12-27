@@ -12,7 +12,7 @@ vi.mock('phaser', () => ({
  * teardown without booting a browser.
  */
 function makeGraphics(): any {
-  const g: any = { name: '', depth: 0, destroyed: false, commandBuffer: [] as string[] };
+  const g: any = { name: '', depth: 0, destroyed: false, commandBuffer: [] as string[], calls: [] as any[] };
   g.setName = vi.fn((name: string) => { g.name = name; return g; });
   g.setDepth = vi.fn((depth: number) => { g.depth = depth; return g; });
   g.destroy = vi.fn(() => { g.destroyed = true; });
@@ -22,7 +22,11 @@ function makeGraphics(): any {
     'strokeEllipse', 'fillCircle', 'fillTriangle', 'beginPath', 'moveTo',
     'lineTo', 'closePath', 'fillPath', 'strokePath'
   ]) {
-    g[method] = vi.fn(() => { g.commandBuffer.push(method); return g; });
+    g[method] = vi.fn((...args: any[]) => {
+    g.commandBuffer.push(method);
+    g.calls.push({ method, args });
+    return g;
+  });
   }
   return g;
 }
@@ -118,5 +122,38 @@ describe('BiomeArt procedural backdrops', () => {
     // Two stacked fills plus a ring stroke: a grounded contact patch.
     expect(g.commandBuffer.filter((c: string) => c === 'fillEllipse').length).toBe(2);
     expect(g.commandBuffer).toContain('strokeEllipse');
+  });
+
+  it('replaces Fern Prairies mesa blocks with layered fronds, cycads and Araucaria', async () => {
+    const { createCombatBackdrop } = await import('../../src/art/BiomeArt');
+    const { scene, graphics } = makeScene();
+    createCombatBackdrop(scene, { ...options, biome: BiomeType.FERN_PRAIRIES, reducedMotion: true });
+    const mid = graphics.find((g) => g.name === 'arena:midground');
+    expect(mid).toBeTruthy();
+    // No blocky brown mesa faces: midground never paints rectangles.
+    expect(mid.commandBuffer).not.toContain('fillRect');
+    // Layered foliage: frond/crown polygons, canopy arcs and hatched trunks.
+    expect(mid.commandBuffer.filter((c: string) => c === 'fillTriangle').length).toBeGreaterThan(20);
+    expect(mid.commandBuffer.filter((c: string) => c === 'lineBetween').length).toBeGreaterThan(10);
+    expect(mid.commandBuffer.filter((c: string) => c === 'fillEllipse').length).toBeGreaterThan(5);
+  });
+
+  it('boosts Coastal Wetlands water reflection with extra ripples and rim strokes', async () => {
+    const { createCombatBackdrop } = await import('../../src/art/BiomeArt');
+    const coastalScene = makeScene();
+    createCombatBackdrop(coastalScene.scene, {
+      ...options, biome: BiomeType.COASTAL_WETLANDS, reducedMotion: true
+    });
+    const floor = coastalScene.graphics.find((g) => g.name === 'arena:floor');
+    const mid = coastalScene.graphics.find((g) => g.name === 'arena:midground');
+    expect(floor.commandBuffer.filter((c: string) => c === 'strokeEllipse').length).toBeGreaterThanOrEqual(8);
+    expect(floor.commandBuffer.filter((c: string) => c === 'lineBetween').length).toBeGreaterThan(5);
+    // The coastal silhouettes gained ink edges and sunlit rims over the base
+    // canopy fills: both hues must be stroked, with real alpha.
+    const lineColors = mid.calls.filter((c: any) => c.method === 'lineStyle')
+      .map((c: any) => ({ color: c.args[1], alpha: c.args[2] }));
+    expect(lineColors.some((c: any) => c.color === 0x13251f && c.alpha > 0)).toBe(true);
+    expect(lineColors.some((c: any) => c.color === 0xbfe4cf && c.alpha > 0)).toBe(true);
+    expect(mid.commandBuffer.filter((c: string) => c === 'lineBetween').length).toBeGreaterThan(60);
   });
 });

@@ -150,6 +150,11 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
     await waitForScene(page, 'CombatScene');
     await page.waitForTimeout(1000);
     await shoot(page, testInfo, `ps-audit-4-combat-${biome}-1280x720.png`);
+    if (biome === BiomeType.FERN_PRAIRIES) {
+      await shoot(page, testInfo, 'identity-03-art-fern-prairies-desktop.png');
+    } else {
+      await shoot(page, testInfo, 'identity-02-combat-species-ability-desktop.png');
+    }
     const arena = await page.evaluate(() => {
       const scene = (window as any).__psGame.scene.getScene('CombatScene');
       const sprite = scene.children.getByName('playerSprite');
@@ -174,7 +179,148 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
     // Shadows are centred under the combatant and sit at the sprite's feet,
     // not floating below the nameplate / health HUD.
     expect(Math.abs(arena.shadowX - arena.spriteCenterX)).toBeLessThan(12);
-    expect(Math.abs(arena.shadowY - arena.spriteFeetY)).toBeLessThan(24);
+    expect(Math.abs(arena.shadowY - arena.spriteFeetY)).toBeLessThan(7);
     expect(arena.enemyShadowX).toBeGreaterThan(arena.shadowX + 500);
+  });
+
+}
+
+/**
+ * Start a Fern Prairies run and tap the first map node to enter combat,
+ * optionally persisting reducedMotion first (reload + CONTINUE RUN).
+ */
+async function openFernPrairiesCombat(page: Page, reducedMotion = false): Promise<void> {
+  await startRun(page, BiomeType.FERN_PRAIRIES);
+  if (reducedMotion) {
+    await page.evaluate(() => {
+      const key = 'primordial_swamp_save_v1';
+      const raw = localStorage.getItem(key);
+      if (!raw) throw new Error('no saved run to attach reducedMotion to');
+      const save = JSON.parse(raw);
+      if (!save.settings || typeof save.settings !== 'object') {
+        throw new Error('save.settings is missing — save schema changed?');
+      }
+      if (!save.settings.accessibility || typeof save.settings.accessibility !== 'object') {
+        throw new Error('save.settings.accessibility is missing — save schema changed?');
+      }
+      save.settings.accessibility.reducedMotion = true;
+      localStorage.setItem(key, JSON.stringify(save));
+    });
+    await page.reload();
+    await waitForScene(page, 'MenuScene');
+    await page.waitForTimeout(800);
+    await clickWhere(page, 'CONTINUE RUN', (c) => c.scene === 'MenuScene' && c.label === 'CONTINUE RUN');
+    await waitForScene(page, 'MapScene');
+    await page.waitForTimeout(700);
+  }
+  await clickWhere(page, 'first available map node', (c) =>
+    c.scene === 'MapScene' && /^0-/.test(c.parentName));
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(400);
+}
+
+for (const reduced of [false, true]) {
+  test(`ps-audit-4: 188px art clears log, intent and nameplate at peak pose${reduced ? ' (reducedMotion)' : ''}`, async ({ page }) => {
+    await openFernPrairiesCombat(page, reduced);
+    const g = await page.evaluate(async () => {
+      const scene = (window as any).__psGame.scene.getScene('CombatScene');
+      const get = (name: string) => scene.children.getByName(name);
+      const box = (o: any) => {
+        const b = o.getBounds();
+        return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
+      };
+      const player = get('playerSprite');
+      const enemy = get('enemySprite');
+      const pivot = enemy.getData('posturePivot');
+      const tweenCount = (o: any): number => {
+        const p = o?.getData?.('posturePivot');
+        return scene.tweens.getTweensOf(o).length + (p ? scene.tweens.getTweensOf(p).length : 0);
+      };
+      // Wait for the REAL breathing tween to reach near its 1.03 peak — sample
+      // the live Phaser transforms until each breathing sprite tops out,
+      // rather than asserting on a hardcoded scale. In reduced mode there is
+      // no tween, so the max stays at the frozen scale of 1.
+      const sample = async (ms: number) => {
+        let maxPlayer = 0;
+        let maxEnemy = 0;
+        for (let i = 0; i < ms / 20; i++) {
+          maxPlayer = Math.max(maxPlayer, player.scaleY);
+          maxEnemy = Math.max(maxEnemy, enemy.scaleY);
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return { maxPlayer, maxEnemy };
+      };
+      // One full breathing period is 1400 ms; sample 1600 ms so we see the peak.
+      const live = await sample(1600);
+      const livePlayerBox = box(player);
+      const liveEnemyBox = box(enemy);
+      // Capture the live mid-breath boxes before pinning the contract peak,
+      // pin 1.03 to prove the corridor at the locked peak, then restore.
+      const savedPlayer = player.scaleY;
+      const savedEnemy = enemy.scaleY;
+      player.setScale(Math.abs(player.scaleX), 1.03);
+      enemy.setScale(enemy.scaleX, 1.03);
+      const peakPlayer = box(player);
+      const peakEnemy = box(enemy);
+      player.setScale(Math.abs(player.scaleX), savedPlayer);
+      enemy.setScale(enemy.scaleX, savedEnemy);
+      return {
+        log: box(get('combatLogPanel')), intent: box(get('enemyIntentText')),
+        playerName: box(get('playerNameBg')), enemyName: box(get('enemyNameBg')),
+        peak: { player: peakPlayer, enemy: peakEnemy },
+        live: { player: livePlayerBox, enemy: liveEnemyBox },
+        observedMax: live,
+        shadowY: { player: get('playerShadow').getData('contactY'), enemy: get('enemyShadow').getData('contactY') },
+        shadowX: { player: get('playerShadow').getData('contactX'), enemy: get('enemyShadow').getData('contactX') },
+        facing: { player: player.scaleX, enemy: enemy.scaleX },
+        scaleY: { player: player.scaleY, enemy: enemy.scaleY },
+        enemyPivotX: pivot?.x ?? 0,
+        enemyTweens: tweenCount(enemy),
+        playerTweens: tweenCount(player),
+        reduced: scene.reducedMotion === true,
+      };
+    });
+    expect(g.reduced, 'accessibility mode matches this pass').toBe(reduced);
+    // Locked HUD geometry: the compacted log panel and raised intent line
+    // stay clear of the arena art's peak box.
+    expect(g.log.bottom).toBeLessThanOrEqual(208);
+    expect(g.intent.bottom).toBeLessThanOrEqual(208);
+    for (const who of ['player', 'enemy'] as const) {
+      const peak = g.peak[who];
+      const name = who === 'player' ? g.playerName : g.enemyName;
+      // Both sprites, at the contract peak, clear BOTH top HUD elements and
+      // their own nameplate.
+      expect(peak.top, `${who} clears log`).toBeGreaterThan(g.log.bottom);
+      expect(peak.top, `${who} clears intent`).toBeGreaterThan(g.intent.bottom);
+      expect(peak.bottom, `${who} clears nameplate`).toBeLessThan(name.top);
+      // And the live mid-breath box also stays inside the corridor.
+      expect(g.live[who].top, `${who} live top`).toBeGreaterThanOrEqual(208);
+      expect(g.live[who].bottom, `${who} live bottom`).toBeLessThanOrEqual(435);
+      // Shadow anchor: contact point within 7 px of the peak feet, centred
+      // horizontally under the sprite.
+      expect(Math.abs(g.shadowY[who] - peak.bottom), `${who} shadow feet`).toBeLessThanOrEqual(7);
+      expect(Math.abs(g.shadowX[who] - (peak.left + peak.right) / 2), `${who} shadow centred`).toBeLessThan(12);
+    }
+    expect(g.shadowX.enemy).toBeGreaterThan(g.shadowX.player + 500);
+    // Facing is preserved in both modes.
+    expect(g.facing.player, 'player faces right').toBeGreaterThan(0);
+    expect(g.facing.enemy, 'enemy faces the player').toBeLessThan(0);
+    if (reduced) {
+      // Reduced motion: frozen at scale 1, no posture pivot, no tweens.
+      expect(g.observedMax.maxPlayer, 'player never breathed').toBeCloseTo(1, 2);
+      expect(g.observedMax.maxEnemy, 'enemy never breathed').toBeCloseTo(1, 2);
+      expect(g.scaleY.player).toBe(1);
+      expect(g.scaleY.enemy).toBe(1);
+      expect(g.enemyPivotX).toBe(0);
+      expect(g.enemyTweens).toBe(0);
+      expect(g.playerTweens).toBe(0);
+    } else {
+      // Motion allowed: the live tween actually reached (near) the 1.03 peak
+      // for the player, and the enemy breathes on its intent posture.
+      expect(g.observedMax.maxPlayer, 'player breathing reached its peak').toBeGreaterThan(1.02);
+      expect(g.observedMax.maxEnemy, 'enemy breathing reached its peak').toBeGreaterThan(1.0);
+      expect(g.playerTweens, 'player idle breathing tween').toBeGreaterThan(0);
+      expect(g.enemyTweens, 'enemy posture tweens').toBeGreaterThan(0);
+    }
   });
 }

@@ -61,16 +61,43 @@ import {
 } from '../systems/TraitEffects';
 
 /** Combat log panel geometry (PS-LOOK 4/5): clear of the art, bars and buttons. */
-const LOG_PANEL = { x: 48, y: 96, width: 392, height: 128 } as const;
+const LOG_PANEL = { x: 48, y: 92, width: 392, height: 116 } as const;
 const LOG_TEXT_X = 60;
-const LOG_TEXT_Y = 128;
-/** Rendered log text may be at most this tall (bottom <= 216, inside the panel). */
-const LOG_MAX_TEXT_HEIGHT = 88;
+const LOG_TEXT_Y = 122;
+/** Rendered log text may be at most this tall (bottom <= 200, inside the panel). */
+const LOG_MAX_TEXT_HEIGHT = 78;
 /** Raw history kept in memory; what is shown is trimmed by measured height. */
 const LOG_HISTORY_LIMIT = 30;
 /** Species art box (px) and its centre y for both combatants. */
-const ART_SIZE = 160;
-const ART_Y = 310;
+const ART_SIZE = 188;
+const ART_Y = 324;
+
+/**
+ * Intent telegraph posture. Deterministic and pure so both the scene and the
+ * live Phaser e2e checks can verify the same geometry. All poses stay inside
+ * the locked y = 208..435 HUD corridor.
+ */
+export function intentPosture(
+  intent: EnemyIntent | 'apex',
+  reducedMotion: boolean,
+): { scaleY: number; leanX: number; sway: boolean } {
+  if (reducedMotion) return { scaleY: 1, leanX: 0, sway: false };
+  switch (intent) {
+    case 'heavy':
+    case 'apex':
+      // Forward charging lean (applied to the child pivot so it follows the
+      // mirrored, left-facing enemy toward the player).
+      return { scaleY: 0.94, leanX: 7, sway: false };
+    case 'defend':
+      // Hunkered crouch: no breathing until the posture clears.
+      return { scaleY: 0.94, leanX: 0, sway: false };
+    case 'rest':
+      return { scaleY: 0.94, leanX: 0, sway: true };
+    default:
+      // Attack and every unknown intent keep the normal breathing cycle.
+      return { scaleY: 0.94, leanX: 0, sway: false };
+  }
+}
 
 /**
  * Rejection messages are deduplicated per turn: repeating a cooldown / low
@@ -165,6 +192,8 @@ export class CombatScene extends Phaser.Scene {
   private enemyIntentText?: Phaser.GameObjects.Text;
   private playerSprite?: Phaser.GameObjects.Container;
   private enemySprite?: Phaser.GameObjects.Container;
+  private enemyPoseTween?: Phaser.Tweens.Tween;
+  private enemyBreathTween?: Phaser.Tweens.Tween;
   private backdrop?: Backdrop;
   /** Guards the one-time shutdown hook so repeated create() calls (Phaser
    * reuses scene instances) never stack duplicate once-listeners. */
@@ -438,7 +467,7 @@ export class CombatScene extends Phaser.Scene {
   private createEnemyIntentText(height: number): void {
     this.enemyIntentText = this.add.text(
       GAME_CONFIG.WIDTH - 250,
-      height / 2 - 152,
+      height / 2 - 168, // 192; bottom ~206, clear of sprite peak top 227
       'INTENT:',
       {
         fontSize: '19px',
@@ -464,6 +493,7 @@ export class CombatScene extends Phaser.Scene {
       rest: '#73d99a'
     };
     this.enemyIntentText.setColor(threatColors[this.intent]);
+    this.applyIntentPosture();
     refreshPortraitBinding();
   }
 
@@ -505,7 +535,7 @@ export class CombatScene extends Phaser.Scene {
     // Grounded contact shadows directly under each combatant's feet (the old
     // floating ellipse sat below the nameplate and read as a platform).
     const shadow = this.add.graphics().setName(isPlayer ? 'playerShadow' : 'enemyShadow');
-    const shadowY = ART_Y + ART_SIZE / 2 - 4;
+    const shadowY = ART_Y + ART_SIZE / 2 - 4; // 414; sprite feet at 418
     drawContactShadow(shadow, x, shadowY, ART_SIZE * 0.95, color);
     // Expose the drawn contact point so layout/e2e checks can verify the
     // shadow is grounded at the combatant's feet, not floating by its HUD.
@@ -514,11 +544,15 @@ export class CombatScene extends Phaser.Scene {
     // Shared procedural species art; the enemy is mirrored to face the player.
     const art = this.createSpeciesArt(x, isPlayer);
     if (isPlayer) this.playerSprite = art;
-    else this.enemySprite = art;
+    else {
+      this.enemySprite = art;
+      this.applyIntentPosture();
+    }
     
     // Name with background
     const nameBg = this.add.rectangle(x, y + 90, 180, 30, 0x1a1a1a, 0.8);
     nameBg.setStrokeStyle(1, color, 0.5);
+    nameBg.setName(isPlayer ? 'playerNameBg' : 'enemyNameBg');
     
     this.add.text(x, y + 90, combatant.name.toUpperCase(), {
       fontSize: '18px',
@@ -560,9 +594,19 @@ export class CombatScene extends Phaser.Scene {
     art.setAlpha(1);
     art.setName(isPlayer ? 'playerSprite' : 'enemySprite');
     art.setData('homeX', x);
+    // A child pivot carries posture lean/sway so it never fights the outer
+    // sprite's attack lunge and hit-recoil x tweens (which target art.x).
+    const sourceChildren = Array.isArray(art.list) ? art.list.slice() : [];
+    if (sourceChildren.length > 0) {
+      const pivot = this.add.container(0, 0).setName('posturePivot');
+      pivot.add(sourceChildren);
+      art.add(pivot);
+      art.setData('posturePivot', pivot);
+    }
+    art.setData('facing', isPlayer ? 1 : -1);
 
-    if (!this.reducedMotion) {
-      // Idle breathing; the enemy runs slightly out of phase with the player.
+    if (isPlayer && !this.reducedMotion) {
+      // Idle breathing; the enemy's breathing is driven by its intent posture.
       this.tweens.add({
         targets: art,
         scaleY: 1.03,
@@ -570,10 +614,61 @@ export class CombatScene extends Phaser.Scene {
         ease: 'Sine.easeInOut',
         yoyo: true,
         repeat: -1,
-        delay: isPlayer ? 0 : 450
+        delay: 0
       });
     }
     return art;
+  }
+
+  /**
+   * Telegraph the enemy's next move through posture, without changing the
+   * locked HUD geometry. Reduced motion disables every cue, including the
+   * breathing animation, so the sprite stays at its declared bounds.
+   */
+  private applyIntentPosture(): void {
+    const art = this.enemySprite;
+    if (!art || typeof art.setScale !== 'function' || typeof art.getData !== 'function') return;
+    if (this.enemyPoseTween) {
+      this.enemyPoseTween.stop();
+      this.enemyPoseTween = undefined;
+    }
+    if (this.enemyBreathTween) {
+      this.enemyBreathTween.stop();
+      this.enemyBreathTween = undefined;
+    }
+    // Never overwrite scaleX: drawSpecies mirrors the enemy with scaleX=-1.
+    // Scale only the vertical axis so the creature keeps facing the player.
+    const facing = typeof art.getData('facing') === 'number'
+      ? art.getData('facing') as number
+      : (art.scaleX < 0 ? -1 : 1);
+    if (Number.isFinite(facing)) art.setScale(facing < 0 ? -1 : 1, art.scaleY);
+    const pivot = art.getData('posturePivot');
+    const poseTarget: Phaser.GameObjects.Container =
+      pivot instanceof Phaser.GameObjects.Container ? pivot : art;
+    poseTarget.x = 0;
+    const pose = intentPosture(this.intent ?? 'attack', this.reducedMotion);
+    art.setScale(art.scaleX, pose.scaleY);
+    if (pose.sway) {
+      this.enemyPoseTween = this.tweens.add({
+        targets: poseTarget, x: 4, duration: 1300,
+        ease: 'Sine.easeInOut', yoyo: true, repeat: -1
+      });
+    } else if (pose.leanX > 0) {
+      // Forward charging lean: a small horizontal shift on the child pivot,
+      // never on the outer container that owns lunge/recoil tweens.
+      this.enemyPoseTween = this.tweens.add({
+        targets: poseTarget, x: pose.leanX, duration: 900,
+        ease: 'Sine.easeInOut', yoyo: true, repeat: -1
+      });
+    }
+    if (!this.reducedMotion && this.intent !== 'defend') {
+      // Breathing runs on every non-defend intent, including heavy/apex:
+      // a full 0.94 -> 1.03 yoyo cycle rather than a 1.03 -> 1.03 no-op.
+      this.enemyBreathTween = this.tweens.add({
+        targets: art, scaleY: 1.03, duration: 1400,
+        ease: 'Sine.easeInOut', yoyo: true, repeat: -1
+      });
+    }
   }
 
   private get reducedMotion(): boolean {
