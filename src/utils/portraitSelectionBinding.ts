@@ -1,6 +1,9 @@
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import { speciesPortraitContent, unlockBannerContent } from './portraitContent';
-import { biomeName } from '../systems/Biomes';
+import {
+  biomeName, biomeShortLabel, normalizeBiome, SHIPPED_BIOMES,
+} from '../systems/Biomes';
+import { BiomeType } from '../types/Encounter.types';
 
 interface SpeciesLike {
   id: string;
@@ -79,8 +82,13 @@ export function speciesSelectionBinding(
     const available = typeof sceneAvailable === 'function' ? sceneAvailable() : sceneAvailable;
     const id = selected();
     const dino = available.find((candidate) => candidate.id === id);
-    const biome = biomeName(scene.selectedBiome());
-    const isFern = biome === 'Fern Prairies';
+    const biomeId = normalizeBiome(scene.selectedBiome());
+    const biome = biomeName(biomeId);
+    // The portrait kit mirrors the canvas toggle: the accent and the short
+    // label both come from the same per-biome helpers as the desktop HUD.
+    const toggleLabel = biomeShortLabel(
+      SHIPPED_BIOMES.includes(biomeId) ? biomeId : BiomeType.COASTAL_WETLANDS
+    );
     const page = pager?.currentPage() ?? { page: 0, total: 1 };
     const pageText = `Page ${page.page + 1}/${page.total}`;
     const banner = pager?.unlockBanner?.() ?? '';
@@ -125,7 +133,7 @@ export function speciesSelectionBinding(
         }] : []),
         {
           id: 'biome_toggle',
-          label: isFern ? 'PRAIRIE ↔' : 'WETLANDS ↔',
+          label: toggleLabel,
           enabled: true,
           activate: () => { if (scene.isActive()) scene.toggleBiome(); }
         },

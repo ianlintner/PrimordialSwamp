@@ -168,6 +168,12 @@ const EXPECTED_TIERS: Record<string, Record<string, string[]>> = {
     elite: ['allosaurus', 'carnotaurus_enemy', 'acrocanthosaurus'],
     boss: ['giganotosaurus', 'therizinosaurus_enemy', 'tyrannosaurus_boss'],
   },
+  volcanic_highlands: {
+    basic: ['velociraptor', 'dilophosaurus', 'coelophysis', 'titanomyrma'],
+    advanced: ['iguanodon', 'pachyrhinosaurus', 'dimetrodon', 'pteranodon_enemy'],
+    elite: ['quetzalcoatlus', 'allosaurus', 'carnotaurus_enemy', 'acrocanthosaurus'],
+    boss: ['giganotosaurus', 'therizinosaurus_enemy', 'tyrannosaurus_boss'],
+  },
 };
 
 function eligibleIds(depth: number, nodeType: NodeType, biome: BiomeType): string[] {

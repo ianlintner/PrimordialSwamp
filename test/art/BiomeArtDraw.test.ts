@@ -103,7 +103,7 @@ describe('BiomeArt procedural backdrops', () => {
 
   it('draws a low-contrast map backdrop for each biome and disposes it', async () => {
     const { createMapBackdrop } = await import('../../src/art/BiomeArt');
-    for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
+    for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES, BiomeType.VOLCANIC_HIGHLANDS]) {
       const { scene, graphics } = makeScene();
       const backdrop = createMapBackdrop(scene, { ...options, biome, reducedMotion: false });
       expect(graphics).toHaveLength(1);

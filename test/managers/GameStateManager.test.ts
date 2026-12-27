@@ -87,7 +87,7 @@ describe('GameStateManager', () => {
       );
       expect(GameStateManager.getInstance().getCurrentRun()?.seed).toBe('biome-legacy-seed');
 
-      for (const bad of ['parked', BiomeType.VOLCANIC_HIGHLANDS, 5, null]) {
+      for (const bad of ['parked', BiomeType.TAR_PITS, 5, null]) {
         saved.currentRun.biome = bad;
         vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(saved));
         resetGameStateManager();
@@ -95,6 +95,19 @@ describe('GameStateManager', () => {
           BiomeType.COASTAL_WETLANDS
         );
       }
+    });
+
+    it('round-trips a Volcanic Highlands run', () => {
+      const manager = GameStateManager.getInstance();
+      manager.startNewRun(DinosaurType.TYRANNOSAURUS, 'biome-volcanic-round-trip', BiomeType.VOLCANIC_HIGHLANDS);
+      const calls = vi.mocked(localStorage.setItem).mock.calls;
+      const savedJson = calls[calls.length - 1][1];
+      expect(JSON.parse(savedJson).currentRun.biome).toBe(BiomeType.VOLCANIC_HIGHLANDS);
+      vi.mocked(localStorage.getItem).mockReturnValue(savedJson);
+      resetGameStateManager();
+      const reloaded = GameStateManager.getInstance();
+      expect(reloaded.getCurrentRun()?.biome).toBe(BiomeType.VOLCANIC_HIGHLANDS);
+      expect(reloaded.getCurrentRun()?.seed).toBe('biome-volcanic-round-trip');
     });
 
     it('tolerates a null currentRun on load', () => {

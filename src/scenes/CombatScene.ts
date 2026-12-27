@@ -25,7 +25,22 @@ import {
   type PortraitSceneBinding
 } from '../ui/portraitShell';
 import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
-import { normalizeBiome } from '../systems/Biomes';
+import { normalizeBiome, biomeAccentColor, biomeName, biomeShortLabel, SHIPPED_BIOMES } from '../systems/Biomes';
+import {
+  defendStaminaBonus as ecologyDefendStaminaBonus,
+  effectiveAttack as ecologyEffectiveAttack,
+  fossilPayout,
+  normalizeStatusTicks,
+  shouldStrikeSulfurAsh,
+  shouldWarnSulfurAsh,
+  sulfurAshDamage,
+  SULFUR_ASH_GUARD_LOG,
+  SULFUR_ASH_HIT_LOG,
+  SULFUR_ASH_HUD,
+  SULFUR_ASH_BIOME_BADGE,
+  SULFUR_ASH_OPENING_LOG,
+  SULFUR_ASH_WARNING,
+} from '../systems/BiomeEcology';
 import {
   abilityDamage,
   chooseIntent,
@@ -406,6 +421,9 @@ export class CombatScene extends Phaser.Scene {
     
     // Add initial log entry
     this.addLog(`Combat begins! ${this.player.name} vs ${this.enemy.name}`);
+    // Volcanic Highlands announces Sulfur Ash up front (desktop + portrait
+    // readout), not only on the turn-3 warning.
+    if (this.biome === BiomeType.VOLCANIC_HIGHLANDS) this.addLog(SULFUR_ASH_OPENING_LOG);
     this.syncPortraitHud();
   }
 
@@ -519,6 +537,10 @@ export class CombatScene extends Phaser.Scene {
       apex: '#ff2e63'
     };
     this.enemyIntentText.setColor(threatColors[this.intent]);
+    if (shouldWarnSulfurAsh({ biome: this.biome, turn: this.turn })) {
+      this.enemyIntentText.setText(`${this.enemyIntentText.text}\n${SULFUR_ASH_HUD}`);
+      this.enemyIntentText.setColor('#FF7A45');
+    }
     this.applyIntentPosture();
     refreshPortraitBinding();
   }
@@ -1484,11 +1506,16 @@ export class CombatScene extends Phaser.Scene {
   private processStatusEffects(combatant: Combatant): void {
     const before = combatant.statusEffects;
     // One shared tick engine with the headless sim (CombatRules.tickStatuses).
-    const tick = tickStatuses(before, combatant.hp);
+    // Coastal Wetlands adds +1 to every bleeding tick for BOTH recipients (the
+    // player's own ticks included). The boosted tick is derived from the
+    // canonical base for every tick, so it never compounds across turns or
+    // after the status is re-applied. Logged damage must match the HP removed.
+    const ticked = normalizeStatusTicks(before, this.biome, STATUS_TICK_DAMAGE);
+    const tick = tickStatuses(ticked, combatant.hp);
 
-    for (const effect of before) {
+    for (const effect of ticked) {
       if (effect.type === StatusEffectType.BLEEDING || effect.type === StatusEffectType.POISONED) {
-        const damage = effect.tickDamage || STATUS_TICK_DAMAGE[effect.type as CombatStatusType];
+        const damage = effect.tickDamage ?? 0;
         this.addLog(`${combatant.name} takes ${damage} ${effect.name} damage!`);
         this.spawnDamageNumber(combatant === this.player ? 'player' : 'enemy', damage);
       } else if (effect.type === StatusEffectType.STUNNED) {
@@ -1501,7 +1528,13 @@ export class CombatScene extends Phaser.Scene {
 
     combatant.hp = tick.hp;
     if (combatant === this.enemy) this.checkBossPhase2();
-    combatant.statusEffects = tick.statuses;
+    // Never persist the boosted tick: the surviving status keeps the runtime's
+    // canonical base so re-applying bleed (or the next biome-aware tick)
+    // starts from 5 again instead of compounding.
+    combatant.statusEffects = tick.statuses.map((status) => ({
+      ...status,
+      tickDamage: STATUS_TICK_DAMAGE[status.type as CombatStatusType] ?? status.tickDamage ?? 0
+    }));
     this.updateCombatUI();
   }
 
@@ -1637,7 +1670,10 @@ export class CombatScene extends Phaser.Scene {
     });
     for (const name of resolved.active) this.addLog(`${name} active!`);
 
-    const baseDamage = this.applyPassiveAttack(resolved.attack, 'attack');
+    const baseDamage = this.applyPassiveAttack(
+      ecologyEffectiveAttack(resolved.attack, { biome: this.biome, turn: this.turn }),
+      'attack'
+    );
     const damage = rollDamage(this.rng, baseDamage, defense);
     
     this.enemy.hp = Math.max(0, this.enemy.hp - damage);
@@ -1665,6 +1701,26 @@ export class CombatScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Volcanic Highlands Sulfur Ash: at the end of every enemy turn that is a
+   * multiple of four, while both combatants are alive, the player takes 0 when
+   * braced, 2 with DEF >= 8, else 4. Environmental damage: no resolveOnHit
+   * reflect, enemies are immune. Shared by the acted and stunned enemy turns.
+   */
+  private resolveSulfurAsh(): void {
+    const ashContext = { biome: this.biome, turn: this.turn };
+    if (!shouldStrikeSulfurAsh(ashContext) || this.player.hp <= 0 || this.enemy.hp <= 0) return;
+    const ashDamage = sulfurAshDamage(this.playerDefending, this.player.defense);
+    this.player.hp = Math.max(0, this.player.hp - ashDamage);
+    this.addLog(ashDamage > 0
+      ? SULFUR_ASH_HIT_LOG.replace('{damage}', String(ashDamage))
+      : SULFUR_ASH_GUARD_LOG);
+    if (ashDamage > 0) {
+      this.spawnDamageNumber('player', ashDamage);
+      Sfx.getInstance().play('playerHit');
+    }
+  }
+
   private playerDefend(): void {
     if (!this.playerCanAct) return;
     this.playerCanAct = false;
@@ -1675,13 +1731,21 @@ export class CombatScene extends Phaser.Scene {
     this.playDefendEffect('player');
     
     // Species passives that trigger when bracing.
-    const bonusSta = this.kit.passive?.defendStaminaBonus ?? 0;
+    const passiveSta = this.kit.passive?.defendStaminaBonus ?? 0;
+    const ecologySta = ecologyDefendStaminaBonus({
+      biome: this.biome,
+      turn: this.turn,
+      speciesId: this.playerDinosaur,
+      locomotion: dinosaursData.find((d) => d.id === this.playerDinosaur)?.locomotion,
+    });
+    const bonusSta = passiveSta + ecologySta;
     const heal = this.kit.passive?.defendHeal ?? 0;
     this.player.stamina = Math.min(
       this.player.maxStamina,
       this.player.stamina + DEFEND_STAMINA_RECOVERY + bonusSta
     );
-    if (bonusSta > 0) this.logPassive(this.kit.passive!.name, `+${bonusSta} STA`);
+    if (ecologySta > 0) this.addLog(`Tidal Footing: +${ecologySta} STA`);
+    if (passiveSta > 0) this.logPassive(this.kit.passive!.name, `+${passiveSta} STA`);
     if (heal > 0) {
       const restored = Math.min(heal, this.player.maxHp - this.player.hp);
       this.player.hp += restored;
@@ -1733,7 +1797,10 @@ export class CombatScene extends Phaser.Scene {
     this.playAttackAnimation('player');
 
     let damage = 0;
-    const passiveBoosted = this.applyPassiveAttack(resolved.attack, 'ability');
+    const passiveBoosted = this.applyPassiveAttack(
+      ecologyEffectiveAttack(resolved.attack, { biome: this.biome, turn: this.turn }),
+      'ability'
+    );
     const conditional = (this.intent === 'defend' || this.intent === 'rest') &&
       this.kit.ability.conditionalMultiplier !== undefined;
     const strikeAttack = this.kit.ability.flatDefenseBonus !== undefined
@@ -1836,6 +1903,9 @@ export class CombatScene extends Phaser.Scene {
     // The lock stays on until this method confirms the player may act again.
     this.playerCanAct = false;
     this.processStatusEffects(this.player);
+    if (shouldWarnSulfurAsh({ biome: this.biome, turn: this.turn })) {
+      this.addLog(SULFUR_ASH_WARNING);
+    }
     
     // Decrement cooldowns
     if (this.player.abilityCooldown > 0) {
@@ -1896,12 +1966,14 @@ export class CombatScene extends Phaser.Scene {
         }
         // A skipped boss turn still consumes the player's brace: unlike a
         // real attack there is nothing to mitigate, and carrying the flag
-        // would fake counterplay on the next executed apex. Clear it BEFORE
-        // redrawing the telegraph: `updateIntentText` passes the live flag to
-        // `formatIntentLabel`, which halves the shown damage, so the canvas
-        // would otherwise advertise a brace that no longer exists.
+        // would fake counterplay on the next executed apex. Sulfur Ash still
+        // resolves while the brace is live (same ordering as an acted turn),
+        // and the telegraph is redrawn after the brace is cleared so
+        // `updateIntentText` shows the unbraced number and the fresh ash
+        // warning instead of a stale one.
+        this.resolveSulfurAsh();
         this.playerDefending = false;
-        if (this.bossProfile()) this.updateIntentText();
+        this.updateIntentText();
         this.startPlayerTurn();
         return;
       }
@@ -1986,6 +2058,11 @@ export class CombatScene extends Phaser.Scene {
         }
       }
       
+      // Sulfur Ash resolves at the end of the enemy's turn, after its action
+      // but BEFORE the player's brace flag is reset. Environmental damage is
+      // not an enemy hit: no resolveOnHit reflect, enemies take none.
+      this.resolveSulfurAsh();
+
       // Braced apex: the boss is braced/open for the player's entire next turn.
       if (executedIntent === 'apex') {
         if (this.playerDefending) {
@@ -2065,6 +2142,12 @@ export class CombatScene extends Phaser.Scene {
       const intentValue = intent.replace(/^INTENT:\s*/i, '');
       const cooldown = this.player.abilityCooldown;
       const isBoss = this.nodeType === NodeType.BOSS;
+      const ashWarning = shouldWarnSulfurAsh({ biome: this.biome, turn: this.turn });
+      // Volcanic battles always carry an ash badge so the hazard is explained
+      // from turn 1; the warning turn switches it to the danger tone.
+      const ashBadge = this.biome === BiomeType.VOLCANIC_HIGHLANDS
+        ? [{ text: ashWarning ? SULFUR_ASH_HUD : SULFUR_ASH_BIOME_BADGE, tone: ashWarning ? 'danger' as const : 'info' as const }]
+        : [];
       return {
         scene: SCENE_KEYS.COMBAT,
         title: 'COMBAT',
@@ -2074,11 +2157,15 @@ export class CombatScene extends Phaser.Scene {
         decision:
           `T${this.turn} · ${intent} · ` +
           `You ${this.player.hp}/${this.player.maxHp} HP ${this.player.stamina}/${this.player.maxStamina} STA · ` +
-          `Enemy ${this.enemy.hp}/${this.enemy.maxHp} HP`,
+          `Enemy ${this.enemy.hp}/${this.enemy.maxHp} HP · ${biomeName(this.biome)} (${biomeAccentColor(this.biome)})`,
         readout: {
           badges: [
             { text: `TURN ${this.turn}`, tone: 'neutral' },
-            { text: `ENEMY INTENT: ${intentValue}`, tone: intentTone }
+            { text: `ENEMY INTENT: ${intentValue}`, tone: intentTone },
+            ...(SHIPPED_BIOMES.includes(this.biome)
+              ? [{ text: `BIOME: ${biomeShortLabel(this.biome).replace(' ↔', '')}`, tone: 'info' as const }]
+              : []),
+            ...ashBadge
           ],
           vitals: [
             {
@@ -2234,7 +2321,7 @@ export class CombatScene extends Phaser.Scene {
     }
 
     // Calculate rewards: deterministic payout from the chosen enemy's own data.
-    const fossilsEarned = this.enemyFossilReward;
+    const fossilsEarned = fossilPayout(this.biome, this.enemyFossilReward);
     const experienceGained = 10 + (this.nodeType === 'elite' ? 15 : 0) + (this.nodeType === 'boss' ? 30 : 0);
     
     // Add fossils to run
