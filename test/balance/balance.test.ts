@@ -21,12 +21,7 @@ import {
 } from './sim';
 
 const RUNS = 400;
-// PS-IDENTITY §4 asks for 100 to 320 aware wins and an intent advantage of at
-// least 40 in all 36 cells (12 species x 3 biomes). 85 is the floor `main` has
-// had since the two-phase boss: Coastal Troodon wins 85 of 400 there too. This
-// ticket must not make any cell worse; the follow-up balance card raises the
-// floor to 100.
-const MIN_AWARE_WINS = 85;
+const MIN_AWARE_WINS = 100;
 const MAX_AWARE_WINS = 320;
 const MIN_INTENT_ADVANTAGE_WINS = 40;
 

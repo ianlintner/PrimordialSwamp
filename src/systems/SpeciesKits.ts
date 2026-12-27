@@ -107,7 +107,7 @@ export const SPECIES_KITS: Partial<Record<DinosaurType, SpeciesKit>> = {
     passive: { name: 'Herd Endurance', cardBlurb: 'Brace: +5 extra stamina.', defendStaminaBonus: 5 },
   },
   [DinosaurType.TROODON]: {
-    ability: { name: 'Precision Strike', shortLabel: 'PRECISION', cardBlurb: 'A strike that punishes passive foes.', staminaCost: 20, cooldown: 2, multiplier: 1.35, ignoreRatio: 0.5, conditionalMultiplier: 2.0, conditionalIgnoreRatio: 0.75 },
+    ability: { name: 'Precision Strike', shortLabel: 'PRECISION', cardBlurb: 'A strike that punishes passive foes.', staminaCost: 20, cooldown: 2, multiplier: 1.9, ignoreRatio: 0.5, conditionalMultiplier: 2.5, conditionalIgnoreRatio: 0.75 },
     passive: { name: 'Tactical Genius', cardBlurb: 'Hit 20% harder vs idle or afflicted foes.', resolveAttack: (atk, ctx) => ctx.intent === 'defend' || ctx.intent === 'rest' || (ctx.enemyStatuses?.length ?? 0) > 0 ? Math.floor(atk * 1.20) : atk },
   },  [DinosaurType.BARYONYX]: {
     ability: { name: 'Heavy Claw Swipe', shortLabel: 'SWIPE', cardBlurb: 'A swipe that can open wounds.', staminaCost: 25, cooldown: 2, multiplier: 1.45, ignoreRatio: 0.5, bleedChance: 0.5 },
