@@ -1,9 +1,29 @@
 import type { PortraitContentSection } from '../ui/portraitPanel';
-import { formatFurtherReading, getCitationsForSpecies } from '../systems/Citations';
+import { formatCitationShort, formatFurtherReading, getCitationsForBiome, getCitationsForSpecies } from '../systems/Citations';
 
 /** One-shot award feedback, rendered as the first portrait content section. */
 export function unlockBannerContent(message: string): PortraitContentSection {
   return { heading: 'UNLOCKED', text: message };
+}
+
+/** Short habitat line for the always-visible decision strip. */
+export function habitatReadingLine(biome: unknown): string {
+  const ids = getCitationsForBiome(biome);
+  return ids.length
+    ? `Habitat reading: ${formatCitationShort(ids[0])}`
+    : 'Habitat reading: Curated field-guide record';
+}
+
+/**
+ * Scientific reading for the live shipped biome. Habitat context is displayed
+ * separately from the species READING block, and neither one is a source for
+ * the game's balance numbers.
+ */
+export function biomeCitationContent(biome: unknown): PortraitContentSection {
+  return {
+    heading: 'HABITAT READING',
+    text: formatFurtherReading(getCitationsForBiome(biome))
+  };
 }
 
 /** Upright, readable species copy built from the same JSON the canvas cards use. */

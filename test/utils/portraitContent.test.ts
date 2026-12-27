@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { speciesPortraitContent, howToPortraitContent, unlockBannerContent } from '../../src/utils/portraitContent';
+import { BiomeType } from '../../src/types/Encounter.types';
+import { speciesPortraitContent, biomeCitationContent, habitatReadingLine, howToPortraitContent, unlockBannerContent } from '../../src/utils/portraitContent';
 
 const dino = {
   id: 'deinonychus',
@@ -24,6 +25,18 @@ describe('portrait reading content', () => {
       heading: 'READING',
       text: 'Further reading: Fowler (2011) · Prum (2002)'
     });
+  });
+
+  it('renders the live shipped biome’s peer-reviewed reading', () => {
+    expect(biomeCitationContent(BiomeType.VOLCANIC_HIGHLANDS)).toEqual({
+      heading: 'HABITAT READING',
+      text: 'Further reading: Schoene (2015) · Vajda (2001)'
+    });
+    expect(biomeCitationContent(BiomeType.COASTAL_WETLANDS).text).toContain('Ibrahim (2020)');
+    expect(biomeCitationContent(BiomeType.FERN_PRAIRIES).text).toContain('Sampson (2010)');
+    // Unknown input normalises to the default biome; no crash, no fake paper.
+    expect(biomeCitationContent(undefined).text).toContain('Ibrahim (2020)');
+    expect(habitatReadingLine(BiomeType.VOLCANIC_HIGHLANDS)).toBe('Habitat reading: Schoene (2015)');
   });
 
   it('falls back to a truthful reading line for a species with no linked paper', () => {

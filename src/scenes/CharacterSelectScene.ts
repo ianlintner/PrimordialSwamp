@@ -10,6 +10,7 @@ import {
 } from '../input/menuNavigation';
 import { refreshPortraitBinding } from '../ui/portraitShell';
 import { speciesSelectionBinding } from '../utils/portraitSelectionBinding';
+import { biomeCitationContent, habitatReadingLine } from '../utils/portraitContent';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import { biomeName, biomeAccentColor, SHIPPED_BIOMES } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
@@ -123,7 +124,7 @@ export class CharacterSelectScene extends Phaser.Scene {
    * counterpart; no second store.
    */
   getPortraitBinding(): () => PortraitSceneBinding {
-    return speciesSelectionBinding(
+    const bind = speciesSelectionBinding(
       {
         isActive: () => this.scene.isActive(),
         selectDinosaur: (id) => this.selectDinosaur(id as DinosaurType),
@@ -145,6 +146,16 @@ export class CharacterSelectScene extends Phaser.Scene {
         unlockBanner: () => this.unlockBanner
       }
     );
+    // The habitat paper is read from the live scene biome on every refresh,
+    // exactly like the canvas toggle label; no second biome state is stored.
+    return () => {
+      const binding = bind();
+      return {
+        ...binding,
+        decision: `${binding.decision} ${habitatReadingLine(this.selectedBiome)}`,
+        content: [...(binding.content ?? []), biomeCitationContent(this.selectedBiome)]
+      };
+    };
   }
 
   /** Cycle through the shipped expedition biomes without clearing the species. */

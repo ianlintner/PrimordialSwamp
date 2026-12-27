@@ -200,6 +200,17 @@ test('identity chapter [phone]: kit reading and volcanic portrait', async ({ pag
   }
   expect((await gameSnapshot(page)).clickables.some((c) =>
     c.scene === 'CharacterSelectScene' && c.label.startsWith('BIOME: Volcanic Highlands ↔'))).toBe(true);
+  // The habitat section is sourced from the live biome, not the species kit.
+  await expect.poll(async () => page.evaluate(() =>
+    document.querySelector('[data-testid="ps-portrait-panel"]')?.textContent ?? ''
+  )).toContain('Schoene (2015) · Vajda (2001)');
+  expect(await page.evaluate(() =>
+    document.querySelector('[data-testid="ps-portrait-panel"]')?.textContent ?? ''
+  )).toContain('HABITAT READING');
+  // The always-visible decision strip carries the habitat link without scroll.
+  await expect.poll(async () => page.evaluate(() =>
+    document.querySelector('[data-role="decision"]')?.textContent ?? ''
+  )).toContain('Habitat reading: Schoene (2015)');
   await shoot(page, 'identity-06-biome-citations-phone.png');
 
   await tapWhere(page, 'deinonychus card', (c) =>
@@ -220,5 +231,7 @@ test('identity chapter: every citation id referenced by the UI resolves', async 
     'vajda2001fern_spike', 'lindgren2010mosasaur_swimming', 'benson2013pliosaur_skull'
   ];
   for (const id of newPapers) expect(known.has(id), `${id} in citations.json`).toBe(true);
-  expect(citations.every((c) => !('doi' in c) || c.id !== 'schoene2015deccan')).toBe(true);
+  const fresh = citations.filter((c) => newPapers.includes(c.id));
+  expect(fresh).toHaveLength(newPapers.length);
+  expect(fresh.every((c: any) => !('doi' in c))).toBe(true);
 });
