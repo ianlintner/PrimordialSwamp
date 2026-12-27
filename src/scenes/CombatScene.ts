@@ -1528,7 +1528,13 @@ export class CombatScene extends Phaser.Scene {
 
     combatant.hp = tick.hp;
     if (combatant === this.enemy) this.checkBossPhase2();
-    combatant.statusEffects = tick.statuses;
+    // Never persist the boosted tick: the surviving status keeps the runtime's
+    // canonical base so re-applying bleed (or the next biome-aware tick)
+    // starts from 5 again instead of compounding.
+    combatant.statusEffects = tick.statuses.map((status) => ({
+      ...status,
+      tickDamage: STATUS_TICK_DAMAGE[status.type as CombatStatusType] ?? status.tickDamage ?? 0
+    }));
     this.updateCombatUI();
   }
 

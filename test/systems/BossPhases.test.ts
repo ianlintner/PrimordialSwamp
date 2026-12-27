@@ -14,6 +14,7 @@ import {
   exposedDefense,
   type BossPhaseState,
 } from '@/systems/BossPhases';
+import { bleedTickDamage } from '@/systems/BiomeEcology';
 import {
   previewDamage,
   previewIntentDamage,
@@ -576,7 +577,9 @@ describe('CombatScene apex boss: stunned turn ordering', () => {
     const hpBefore = s.player.hp;
     s['enemyTurn']();
     h.flushDelayed();
-    const dealt = hpBefore - s.player.hp;
+    // An unbraced apex also starts a bleed whose first tick lands in the same turn. It is not part of the hit.
+    const bleeding = s.player.statusEffects.some((e: any) => e.type === StatusEffectType.BLEEDING);
+    const dealt = hpBefore - s.player.hp - (bleeding ? bleedTickDamage(s.biome) : 0);
     expect(dealt).toBeGreaterThanOrEqual(Math.floor(shown * 0.9) - 1);
     expect(dealt).toBeLessThanOrEqual(Math.ceil(shown * 1.1) + 2);
     expect(s.enemy.statusEffects.some((e: any) => e.type === StatusEffectType.EXPOSED)).toBe(false);
