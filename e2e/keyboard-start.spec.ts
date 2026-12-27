@@ -125,6 +125,77 @@ function artifactDir(testInfo: TestInfo): string {
   return resolveArtifactDir(testInfo.outputDir);
 }
 
+/**
+ * The card's measured focus list was ankylosaurus, pteranodon, next, biome,
+ * start: a second Enter on the chosen card did nothing and a premature Enter
+ * silently flipped the biome. A pick must park focus on START RUN so the very
+ * next confirm starts the expedition with the biome the player chose.
+ */
+test('a species pick parks focus on START RUN; the next Enter starts the run without changing biome', async ({ page }) => {
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(1000);
+
+  // First Enter picks the focused species card.
+  await page.keyboard.press('Enter');
+  await expect.poll(() => focusedId(page)).toBe('species-start');
+  const biomeBefore = (await gameSnapshot(page)).clickables
+    .filter((c) => c.scene === 'CharacterSelectScene' && /^BIOME:/.test(c.label))
+    .map((c) => c.label);
+  expect(biomeBefore).toContain('BIOME: Coastal Wetlands ↔');
+
+  // The next Enter commits START RUN, with no intervening biome step.
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes)
+    .toContain('HowToScene');
+  const run = await page.evaluate((key) => {
+    const save = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return save?.currentRun ?? null;
+  }, 'primordial_swamp_save_v1');
+  expect(run?.biome ?? run?.selectedBiome).toBe('coastal_wetlands');
+});
+
+/**
+ * Auto-repeat is a distinct keydown with `repeat: true`. Holding a confirm key
+ * after a pick must not start the run: only a second, fresh press may commit.
+ */
+test('held Enter or Space after a pick does not start the run', async ({ page }) => {
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(1000);
+
+  await page.keyboard.press('Enter');
+  await expect.poll(() => focusedId(page)).toBe('species-start');
+  // Phaser forwards native keydowns to `keydown-ENTER`/`keydown-SPACE`, so
+  // synthetic repeats with the proper keyCode exercise the same path.
+  const sendRepeat = async (key: string, keyCode: number): Promise<void> => {
+    await page.evaluate(
+      ({ key, keyCode }) => {
+        window.dispatchEvent(new KeyboardEvent('keydown', {
+          key, code: key, keyCode, which: keyCode, repeat: true, bubbles: true
+        }));
+      },
+      { key, keyCode }
+    );
+  };
+  await sendRepeat('Enter', 13);
+  await sendRepeat(' ', 32);
+  await expect.poll(() => focusedId(page)).toBe('species-start');
+  const scenes = (await gameSnapshot(page)).scenes;
+  expect(scenes, 'a held confirm key must not start the run').not.toContain('HowToScene');
+
+  // A fresh keyup/keydown pair still commits.
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await gameSnapshot(page)).scenes).toContain('HowToScene');
+});
+
 test('keyboard only: title -> species -> map -> first combat turn', async ({ page }, testInfo) => {
   await reachCombat(page, artifactDir(testInfo));
   const scenes = (await gameSnapshot(page)).scenes;

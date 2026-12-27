@@ -134,6 +134,49 @@ describe('menuNavigation resolver', () => {
     nav.setItems(items.filter((item) => item.id !== 'species-b'));
     expect(nav.focusedId).not.toBe('species-b');
   });
+
+  it('setItems never leaves focus on a disabled item without a custom resolver', () => {
+    let startLive = true;
+    const items: MenuNavItem[] = ['card', 'species-start', 'species-next'].map((id) => ({
+      id, x: 0, y: 0, width: 10, height: 10,
+      enabled: () => (id === 'species-start' ? startLive : true)
+    }));
+    const nav = install(items);
+    nav.focus(1);
+    startLive = false;
+    // A page change clears the selection: default resolution must move focus
+    // off the now-disabled START, not leave Enter doing nothing.
+    nav.setItems([...items]);
+    expect(nav.focusedId, 'focus on a live item').not.toBe('species-start');
+  });
+
+  it('keeps directional key repeat but ignores repeated confirm/back keydowns', () => {
+    const scene = makeScene();
+    let activations = 0;
+    let backs = 0;
+    const items: MenuNavItem[] = ['a', 'b', 'c'].map((id) => ({
+      id, x: 0, y: 0, width: 10, height: 10, activate: () => { activations++; }
+    }));
+    const nav = enableMenuNavigation(scene as never, {
+      items, initialIndex: 0, back: () => { backs++; }
+    });
+    scene.input.keyboard.emit('keydown-RIGHT', { repeat: true });
+    expect(nav.focusedId, 'held arrows still repeat').toBe('b');
+    scene.input.keyboard.emit('keydown-ENTER', { repeat: false });
+    expect(activations).toBe(1);
+    scene.input.keyboard.emit('keydown-ENTER', { repeat: true });
+    scene.input.keyboard.emit('keydown-SPACE', { repeat: true });
+    expect(activations, 'held confirm must not activate twice').toBe(1);
+    scene.input.keyboard.emit('keydown-ESC', { repeat: true });
+    scene.input.keyboard.emit('keydown-BACKSPACE', { repeat: true });
+    expect(backs, 'held back must not fire twice').toBe(0);
+    // A fresh, non-repeated keydown still works on every confirm key.
+    scene.input.keyboard.emit('keydown-SPACE', { repeat: false });
+    expect(activations).toBe(2);
+    scene.input.keyboard.emit('keydown-ESC', { repeat: false });
+    expect(backs).toBe(1);
+    nav.destroy();
+  });
 });
 
 describe('menuNavigation keys', () => {

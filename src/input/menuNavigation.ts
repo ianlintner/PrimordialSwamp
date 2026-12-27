@@ -287,10 +287,13 @@ export function enableMenuNavigation(
       unbindPointer();
       items = nextItems;
       bindPointer();
-      // Keep the current index; only a resolver moves it, and only when the
-      // stored item is gone or disabled (a caller that re-lists items such as
-      // species paging keeps its focus while it still exists).
-      if (options.resolveIndex && (!items[index] || !enabled(items[index]))) {
+      // Keep the current index when the item still exists and is live (a
+      // caller that re-lists items such as species paging keeps its focus).
+      // If it is gone or disabled, always pick a live item: leaving the ring
+      // on disabled START means Enter silently does nothing, and index
+      // retention can even park it on BACK so Enter exits the screen. The
+      // default resolver searches outward; a scene resolver narrows it.
+      if (!items[index] || !enabled(items[index])) {
         index = resolve(clampIndex(index));
       }
       index = clampIndex(index);
@@ -316,9 +319,14 @@ export function enableMenuNavigation(
   // A paused overlay (e.g. the first-run guide) still receives global keyboard
   // events from Phaser. Guard every handler so the scene behind the overlay
   // cannot activate a focus item or navigate back while it is paused.
-  const onKey = (event: string, fn: () => void): void => {
-    const guarded = (): void => {
+  const onKey = (event: string, fn: () => void, discrete = false): void => {
+    const guarded = (source?: unknown): void => {
       if (blocked()) return;
+      // Phaser's key events pass the native KeyboardEvent through. Holding a
+      // confirm key would otherwise fire repeated keydowns and, after a pick
+      // parks focus on START, start the run without a second press. Directional
+      // repeats still move the focus at the OS repeat rate.
+      if (discrete && (source as { repeat?: boolean } | undefined)?.repeat) return;
       fn();
     };
     keyboard.set(event, guarded);
@@ -332,10 +340,10 @@ export function enableMenuNavigation(
   onKey('keydown-RIGHT', () => api.move(1));
   // S is only a "down" key in menu contexts; combat keeps its own S=ability.
   onKey('keydown-S', () => api.move(1));
-  onKey('keydown-ENTER', () => api.activate());
-  onKey('keydown-SPACE', () => api.activate());
-  onKey('keydown-ESC', () => options.back?.());
-  onKey('keydown-BACKSPACE', () => options.back?.());
+  onKey('keydown-ENTER', () => api.activate(), true);
+  onKey('keydown-SPACE', () => api.activate(), true);
+  onKey('keydown-ESC', () => options.back?.(), true);
+  onKey('keydown-BACKSPACE', () => options.back?.(), true);
 
   const pressed = (pad: Phaser.Input.Gamepad.Gamepad, button: number): boolean =>
     Boolean(pad.buttons[button]?.pressed || pad.buttons[button]?.value > DEADZONE);
