@@ -56,6 +56,18 @@ async function takeStop(page: Page, id: string): Promise<void> {
   await waitForScene(page, 'MapScene');
 }
 
+/**
+ * One-based depth shown on the HUD and in the save, derived the same way
+ * MapScene does (`liveFrontierColumn() + 1`). `currentColumn` is the 0-based
+ * column index of the frontier; a taken column 1 leaves it at 1 (depth 2/5).
+ */
+async function hudDepth(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MapScene');
+    return scene.liveFrontierColumn() + 1;
+  });
+}
+
 async function backToMenu(page: Page): Promise<void> {
   await clickWhere(page, 'BACK TO MENU', (candidate) =>
     candidate.scene === 'MapScene' && candidate.label.includes('BACK TO MENU')
@@ -64,7 +76,7 @@ async function backToMenu(page: Page): Promise<void> {
   await page.waitForTimeout(700);
 }
 
-test('a taken column goes dark for good and depth never decreases', async ({ page }) => {
+test('a taken column goes dark for good and depth never decreases [phone]', async ({ page }) => {
   await reachMap(page, SEED);
 
   // Column 0 always holds the first stop; make it a fossil so the visit is a
@@ -95,12 +107,12 @@ test('a taken column goes dark for good and depth never decreases', async ({ pag
     const nodes = scene.nodes as any[][];
     const save = JSON.parse(localStorage.getItem('primordial_swamp_save_v1') ?? 'null');
     return {
-      depth: scene.currentColumn,
+      depth: scene.liveFrontierColumn() + 1,
       savedDepth: save?.currentRun?.depth,
       columnOne: (nodes[1] ?? []).map((n: any) => ({ id: n.id as string, available: n.available, visited: n.visited }))
     };
   });
-  expect(state.depth).toBe(2);
+  expect(state.depth, 'depth is 2 after taking a column-1 stop').toBe(2);
   expect(state.savedDepth, 'the committed depth is persisted').toBe(2);
   for (const stop of state.columnOne) {
     if (stop.id !== offered[0]) {
@@ -112,38 +124,42 @@ test('a taken column goes dark for good and depth never decreases', async ({ pag
   // sibling is refused by the shared gate, and depth does not move.
   const refused = await page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('MapScene');
-    const before = scene.currentColumn;
+    const before = scene.liveFrontierColumn();
     for (const stop of ((scene.nodes as any[][])[1] ?? [])) {
       if (stop.available || stop.visited) continue;
       scene.selectNode(stop);
     }
-    return { before, after: scene.currentColumn };
+    return { before, after: scene.liveFrontierColumn() };
   });
-  expect(refused.after).toBe(refused.before);
+  expect(refused.after, 'a passed stop does not move depth').toBe(refused.before);
 
   // Reload: the closed column stays closed and depth never steps back.
   await page.reload();
   await waitForScene(page, 'MenuScene');
   await page.waitForTimeout(600);
-  await page.locator('[data-action="continue"]').tap();
+  // The portrait panel's menu binding offers START only; the saved run is
+  // resumed through the canvas CONTINUE RUN button, which a real tap reaches.
+  await clickWhere(page, 'CONTINUE RUN', (candidate) =>
+    candidate.scene === 'MenuScene' && candidate.label.includes('CONTINUE RUN')
+  );
   await waitForScene(page, 'MapScene', 20_000);
   await page.waitForTimeout(600);
   const resumed = await page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('MapScene');
     const nodes = scene.nodes as any[][];
     return {
-      depth: scene.currentColumn,
+      depth: scene.liveFrontierColumn() + 1,
       savedDepth: JSON.parse(localStorage.getItem('primordial_swamp_save_v1') ?? 'null')?.currentRun?.depth,
       alreadyVisited: (nodes[1] ?? []).filter((n: any) => n.visited).map((n: any) => n.id as string),
       litBehind: [] as string[]
     };
   });
-  expect(resumed.depth).toBe(2);
+  expect(resumed.depth, 'depth never steps back after a reload').toBe(2);
   expect(resumed.savedDepth).toBe(2);
   expect(resumed.alreadyVisited).toEqual([offered[0]]);
 });
 
-test('the unchosen stops leave the portrait list after a pick', async ({ page }) => {
+test('the unchosen stops leave the portrait list after a pick [phone]', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await reachMap(page, `${SEED}-portrait`);
 
@@ -165,14 +181,10 @@ test('the unchosen stops leave the portrait list after a pick', async ({ page })
   for (const id of offered) {
     expect(labels, `${id} left the portrait list once column 1 was taken`).not.toContain(`node_${id}`);
   }
-  const depth = await page.evaluate(() => {
-    const scene = (window as any).__psGame.scene.getScene('MapScene');
-    return scene.currentColumn;
-  });
-  expect(depth).toBe(2);
+  expect(await hudDepth(page), 'taking a column-1 stop reaches depth 2').toBe(2);
 });
 
-test('a second run in the same page can enter its first stop', async ({ page }) => {
+test('a second run in the same page can enter its first stop [phone]', async ({ page }) => {
   await reachMap(page, `${SEED}-second`);
 
   // Push the reused scene to depth 2 the way a real run would: a fossil first
@@ -199,7 +211,7 @@ test('a second run in the same page can enter its first stop', async ({ page }) 
   const fresh = await page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('MapScene');
     return {
-      depth: scene.currentColumn,
+      depth: scene.liveFrontierColumn(),
       lit: ((scene.nodes as any[][])[0] ?? [])
         .filter((n: any) => n.available && !n.visited)
         .map((n: any) => n.id as string)
@@ -213,7 +225,7 @@ test('a second run in the same page can enter its first stop', async ({ page }) 
   await expect
     .poll(async () => page.evaluate(() => {
       const scene = (window as any).__psGame.scene.getScene('MapScene');
-      return { visited: scene.nodes?.[0]?.[0]?.visited === true, depth: scene.currentColumn };
+      return { visited: scene.nodes?.[0]?.[0]?.visited === true, depth: scene.liveFrontierColumn() };
     }), { timeout: 15_000, message: 'the second run can take its first stop' })
     .toEqual({ visited: true, depth: 1 });
 });
