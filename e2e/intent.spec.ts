@@ -111,23 +111,81 @@ test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', 
   await clickWhere(page, 'DEFEND', (c) =>
     c.scene === 'CombatScene' && c.parentName === 'btn_defend'
   );
-  await expect.poll(async () => (await apexState(page)).intent === 'apex', { timeout: 15_000 }).toBe(true);
-  const announced = await apexState(page);
-  expect(announced.label).toMatch(/^INTENT: APEX · CRUSH ROAR ~\d+$/);
-  expect(announced.pending).toBe(false);
-  // The enemy turn's delayedCall(500) fires the apex execution. Freeze the
-  // game loop deterministically before the screenshot: `game.pause()` sets
-  // `Game.isPaused`, and `Game.step` returns before `scene.update` (and its
-  // Clock) while paused — so the pending delayedCall cannot fire and the
-  // capture records the APEX telegraph frame, not the frame after the apex
-  // already landed. (`loop.sleep()` would NOT do this: an already-queued rAF
-  // still runs `TimeStep.step` → `Game.step`.) While paused, assert the state
-  // the screenshot is supposed to show, then resume.
-  await page.evaluate(() => (window as any).__psGame.pause());
+  // Wait for the apex telegraph and freeze the loop IN THE SAME PAGE TASK.
+  //
+  // A Node-side poll on `intent === 'apex'` (or on the label) is racy: the
+  // poll interval plus the `page.evaluate(pause)` roundtrip can straddle the
+  // enemy turn's `delayedCall(500)`. That call then fires and the apex has
+  // already executed, so the paused scene holds the *next* telegraph
+  // (`heavy`/`attack`) instead of the APEX frame — and, if the pause landed
+  // between `this.intent = 'apex'` and `updateIntentText()`, the canvas label
+  // is stale. Resolving inside the page on the *rendered* label and pausing
+  // there closes both windows: nothing can tick between the observation and
+  // the freeze. `game.pause()` makes `Game.step` return before `scene.update`
+  // (and its Clock), so the pending delayedCall cannot fire; `loop.sleep()`
+  // would NOT do this because an already-queued rAF still runs Game.step.
+  const frozen = await page.evaluate(
+    () =>
+      new Promise<{
+        matched: boolean;
+        intent: string;
+        label: string;
+        pending: boolean;
+        banner: boolean;
+        notch: boolean;
+        enemyStatuses: string[];
+        playerStatuses: string[];
+      }>((resolve) => {
+        const game = (window as any).__psGame;
+        const s = game.scene.getScene('CombatScene') as any;
+        const labelOf = (): string =>
+          (s?.children?.list ?? []).find((o: any) => o?.name === 'enemyIntentText')?.text ?? '';
+        const deadline = performance.now() + 15_000;
+        const tick = () => {
+          const label = labelOf();
+          if (/^INTENT: APEX · CRUSH ROAR ~\d+$/.test(label) && s.intent === 'apex') {
+            game.pause();
+            resolve({
+              matched: true,
+              intent: s.intent,
+              label,
+              pending: s.bossPhase?.pendingFirstApex === true,
+              banner: (s.children?.list ?? []).some((o: any) => o?.name === 'bossPhaseBanner'),
+              notch: (s.children?.list ?? []).some((o: any) => o?.name === 'bossPhaseNotch'),
+              enemyStatuses: (s.enemy?.statusEffects ?? []).map((e: any) => e.type),
+              playerStatuses: (s.player?.statusEffects ?? []).map((e: any) => e.type)
+            });
+            return;
+          }
+          if (performance.now() > deadline) {
+            resolve({
+              matched: false,
+              intent: s?.intent ?? '',
+              label,
+              pending: s?.bossPhase?.pendingFirstApex === true,
+              banner: false,
+              notch: false,
+              enemyStatuses: [],
+              playerStatuses: []
+            });
+            return;
+          }
+          // Sample once per animation frame. Phaser's own rAF loop was
+          // registered before this one, so by the time this runs the scene has
+          // already executed its update and drawn the frame we are reading:
+          // the label we match is the label the screenshot will show.
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      })
+  );
+  expect(frozen.matched, 'apex telegraph should be announced and frozen before it fires').toBe(true);
   try {
-    const frozen = await apexState(page);
     expect(frozen.intent).toBe('apex');
     expect(frozen.label).toMatch(/^INTENT: APEX · CRUSH ROAR ~\d+$/);
+    expect(frozen.pending).toBe(false);
+    expect(frozen.banner).toBe(true);
+    expect(frozen.notch).toBe(true);
     expect(frozen.enemyStatuses).not.toContain('exposed');
     expect(frozen.playerStatuses).not.toContain('bleeding');
     await capture(page, 'identity-04-boss-phase2-desktop.png');
