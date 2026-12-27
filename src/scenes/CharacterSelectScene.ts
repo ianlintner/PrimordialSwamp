@@ -432,10 +432,31 @@ export class CharacterSelectScene extends Phaser.Scene {
     return true;
   }
 
-  /** Focus the first enabled card on a page, never a disabled/locked card. */
+  /**
+   * Focus the first enabled card on a page, never a disabled/locked card.
+   * When the whole page is locked, fall back to a live pager button by id:
+   * index retention can otherwise leave the ring on disabled START (Enter
+   * does nothing) or on BACK (Enter exits to the title). BACK is never used
+   * as a fallback for a paging action.
+   */
   private focusFirstEnabledCard(): void {
     const first = this.pageSpecies().find((dino) => this.isSelectable(dino));
-    if (first) this.focusNavItem(`species-${first.id}`);
+    if (first && this.focusNavItem(`species-${first.id}`)) return;
+    // Choose an enabled pager by id, never by retained index and never BACK.
+    const pagerIds = this.currentPage < this.pageCount - 1
+      ? ['species-next', 'species-prev']
+      : ['species-prev', 'species-next'];
+    for (const id of pagerIds) {
+      if (this.focusNavItem(id)) return;
+    }
+  }
+
+  /** A page change clears the selection, so canvas START must go dark too. */
+  private resetStartButton(): void {
+    const startButton = this.children.getByName('startButton') as Phaser.GameObjects.Container | null;
+    if (!startButton) return;
+    startButton.setData('enabled', false);
+    startButton.setAlpha(0.5);
   }
 
   /** Non-wrapping page change: clears the stale selection but keeps the biome. */
@@ -446,6 +467,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     if (target < 0 || target >= this.pageCount) return;
     this.currentPage = target;
     this.selectedDinosaur = null;
+    this.resetStartButton();
     this.rebuildCards();
     this.installNavigation();
     // START is now disabled (no selection on the new page); an unattended
