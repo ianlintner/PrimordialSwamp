@@ -20,7 +20,7 @@ import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portrai
 import { portraitMapBinding } from '../utils/portraitMapBinding';
 import { medicinalPlantsOutcome, nestOutcome, stormOutcome } from '../utils/mapEventOutcome';
 import { biomeName, normalizeBiome } from '../systems/Biomes';
-import { canEnterNode, nodeColumn, retirePastColumns } from '../utils/mapProgress';
+import { canEnterNode, frontierColumn, isColumn, nodeColumn, retirePastColumns } from '../utils/mapProgress';
 
 /** Long enough to read a one-line result such as "A sudden storm! Lose 2 HP." */
 const OUTCOME_HOLD_MS = 3500;
@@ -86,12 +86,25 @@ export class MapScene extends Phaser.Scene {
     return biomeName(normalizeBiome(run?.biome));
   }
 
+  /**
+   * Furthest column the live run has reached, read straight from the run so
+   * every route (canvas, keyboard, portrait, HUD) shares one number while the
+   * map animates ahead. It never decreases: the in-memory value is a floor.
+   * Phaser reuses this scene instance, so a new run must reset that floor in
+   * init() or its first column would be refused as "behind" the last run.
+   */
+  private liveFrontierColumn(): number {
+    const run = GameStateManager.getInstance().getCurrentRun();
+    const depthColumn = isColumn(run?.depth) ? run.depth - 1 : undefined;
+    return frontierColumn([this.currentColumn, depthColumn, run?.currentNodeId]);
+  }
+
   /** Portrait panel reads the live map state and routes through selectNode. */
   getPortraitBinding(): () => PortraitSceneBinding {
     return portraitMapBinding(
       () => ({
         sceneActive: this.scene.isActive() && !this.transitioning,
-        depth: this.currentColumn + 1,
+        depth: this.liveFrontierColumn() + 1,
         biome: this.liveBiomeName(),
         health: this.playerHealth,
         maxHealth: this.playerMaxHealth,
@@ -103,12 +116,17 @@ export class MapScene extends Phaser.Scene {
           id: node.id,
           type: node.type,
           available: node.available && !node.visited,
-          column: Number(node.id.split('-')[0])
+          // Same validated parser as the entry gate: a malformed id never
+          // renders as "COLUMN NaN" and never passes as enterable.
+          column: nodeColumn(node.id) ?? 0
         }))
       }),
       (id) => {
         const node = this.nodes.flat().find((candidate) => candidate.id === id);
-        if (node?.available && !node.visited) this.selectNode(node);
+        if (!node) return;
+        // The panel's list is rebuilt from `available`, but a stale button a
+        // caller kept across a refresh must still pass the shared gate.
+        if (canEnterNode(node, node.id, this.liveFrontierColumn())) this.selectNode(node);
       },
       () => this.leaveMap(SCENE_KEYS.MENU),
       normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome) === BiomeType.FERN_PRAIRIES
@@ -121,6 +139,11 @@ export class MapScene extends Phaser.Scene {
     // If passed from char select, we might use it, but prefer GameState
     const manager = GameStateManager.getInstance();
     const run = manager.getCurrentRun();
+    // Phaser reuses this scene instance across runs, so the frontier floor is
+    // re-derived from the run being entered. Carrying the previous run's
+    // column forward would refuse the new run's first stop (0-0) as "behind".
+    const depthSource = typeof run?.depth === 'number' ? run.depth - 1 : undefined;
+    this.currentColumn = frontierColumn([run?.currentNodeId, depthSource]);
     if (run) {
       this.selectedDinosaur = run.dinosaur;
       this.playerHealth = run.health;
@@ -254,8 +277,9 @@ export class MapScene extends Phaser.Scene {
       height: 56,
       // Scene activity is guarded by the shared navigation helper; checking it
       // here would disable every node during create() (the scene is not active
-      // yet) and move the initial focus to BACK.
-      enabled: () => node.available && !node.visited,
+      // yet) and move the initial focus to BACK. Availability is read live so
+      // a stop closed after create() cannot be activated by a stale index.
+      enabled: () => canEnterNode(node, node.id, this.liveFrontierColumn()),
       activate: () => { if (this.scene.isActive()) this.selectNode(node); }
     }));
     items.push({
@@ -382,7 +406,7 @@ export class MapScene extends Phaser.Scene {
     }).setName('depthTitleText').setData('panel', 'statusPanel');
 
     const depthBarWidth = 140;
-    const depthProgress = (this.currentColumn + 1) / 5;
+    const depthProgress = (this.liveFrontierColumn() + 1) / 5;
     this.add.rectangle(x, depthY + 20, depthBarWidth, 8, 0x2a2a2a)
       .setStrokeStyle(1, 0x4a9d5f)
       .setData('panel', 'statusPanel');
@@ -394,7 +418,7 @@ export class MapScene extends Phaser.Scene {
       0x4a9d5f
     ).setName('depthFill').setData('panel', 'statusPanel');
 
-    this.add.text(x, depthY + 35, `Depth ${this.currentColumn + 1}/5`, {
+    this.add.text(x, depthY + 35, `Depth ${this.liveFrontierColumn() + 1}/5`, {
       fontSize: '13px',
       color: '#ffffff',
       fontFamily: 'Courier New, monospace'
@@ -563,6 +587,12 @@ export class MapScene extends Phaser.Scene {
     const layout = generateMapLayout(seed);
     const COLUMNS = layout.length;
 
+    // A fresh map for a fresh run starts at its first column. The scene
+    // instance is reused between runs, so any frontier from a previous run is
+    // dropped here: only the first column's stops are lit, and nothing behind
+    // them exists to refuse.
+    this.currentColumn = 0;
+
     // Generate node visuals from the deterministic layout.
     this.nodes = layout.map((column) =>
       column.map((layoutNode) => {
@@ -695,6 +725,13 @@ export class MapScene extends Phaser.Scene {
       });
     }
 
+    // An edge lights up only when its target is a stop the player can really
+    // enter right now (same gate as selectNode). A route into a retired stop,
+    // or into a future stop that is merely unvisited, stays on the base layer
+    // so the drawing never promises a move the game will refuse.
+    const frontier = this.liveFrontierColumn();
+    const enterable = (node: MapNodeUI) => canEnterNode(node, node.id, frontier);
+
     for (const column of this.nodes) {
       for (const node of column) {
         for (const connectionId of node.connections) {
@@ -704,7 +741,11 @@ export class MapScene extends Phaser.Scene {
           if (node.visited && target.visited) {
             base.lineStyle(3, 0x7fe0a0, 0.95);
             base.lineBetween(node.x, node.y, target.x, target.y);
-          } else if (node.id === currentNodeId && reachable.has(target.id)) {
+          } else if (
+            (node.id === currentNodeId || (!currentNode && node.available)) &&
+            reachable.has(target.id) &&
+            enterable(target)
+          ) {
             lit.lineStyle(4, 0xb6ffca, 1);
             lit.lineBetween(node.x, node.y, target.x, target.y);
           } else {
@@ -869,109 +910,121 @@ export class MapScene extends Phaser.Scene {
     if (this.transitioning) return;
     // Every entry path (mouse, touch, keyboard, portrait panel) reaches this
     // method; a stale route from an earlier column must never move the run.
-    if (!canEnterNode(node, node.id, this.currentColumn)) return;
+    // The frontier is read live, so a stop passed while the map was open is
+    // refused even if its own handler has not been rebuilt yet.
+    if (!canEnterNode(node, node.id, this.liveFrontierColumn())) return;
     console.log('🎯 Selected node:', node.id, node.type);
     Sfx.getInstance().play('nodeSelect');
 
     // Persist the player's vitals before any scene change or reload.
     GameStateManager.getInstance().updatePlayerStats(this.playerHealth, this.playerStamina);
 
-    // Combat and rest nodes stay UNVISITED until the encounter is actually
-    // committed (fight won / rest choice made). The old order marked a node
-    // visited, unlocked the next column and saved the map BEFORE the scene
-    // change, so reloading mid-fight skipped the encounter entirely — and on
-    // the boss node CONTINUE RUN handed out a free victory. Leaving these
-    // nodes available means a reload sends the player back to the encounter.
+    // Combat, elite, boss and rest nodes stay UNVISITED until the encounter is
+    // actually committed (fight won / rest choice made). The old order marked
+    // a node visited, unlocked the next column and saved the map BEFORE the
+    // scene change, so reloading mid-fight skipped the encounter entirely —
+    // and on the boss node CONTINUE RUN handed out a free victory. Leaving
+    // these nodes available means a reload sends the player back to the
+    // encounter, and the save written here keeps that one stop lit.
     const isDeferred =
       node.type === NodeType.COMBAT ||
       node.type === NodeType.ELITE ||
       node.type === NodeType.BOSS ||
       node.type === NodeType.REST;
     const takenColumn = nodeColumn(node.id);
-    if (takenColumn !== undefined) {
-      // Keep an uncommitted encounter's own stop lit so a mid-fight reload
-      // still returns to it; every other stop behind us goes dark at once.
-      this.closePastStops(takenColumn, isDeferred ? node.id : undefined);
-      if (isDeferred) this.saveMapState();
+    // Close the unchosen stops in this column and every earlier column for
+    // mouse, touch, keyboard and portrait routes: all four read the shared
+    // `available` flag, and only the taken stop stays lit.
+    const retired: MapNodeUI[] = [];
+    if (takenColumn !== undefined && retirePastColumns(this.nodes, takenColumn, node.id)) {
+      for (let col = 0; col <= takenColumn && col < this.nodes.length; col++) {
+        for (const stop of this.nodes[col] ?? []) {
+          if (!stop.available && !stop.visited) retired.push(stop);
+        }
+      }
     }
     if (!isDeferred) {
       // Mark as visited
       node.visited = true;
       node.available = false;
 
-      // Disable interaction on the current node
-      const currentCircle = node.visual.getAt(0) as Phaser.GameObjects.Arc;
-      currentCircle.disableInteractive();
-      currentCircle.setFillStyle(0x1a1a1a); // Darken visited node
-
-      GameStateManager.getInstance().visitNode(node.id);
-
-      // Update current column
-      const [col] = node.id.split('-').map(Number);
-      this.currentColumn = col;
-
       // Make next column available
-      if (col + 1 < this.nodes.length) {
+      if (takenColumn !== undefined && takenColumn + 1 < this.nodes.length) {
         // Only make connected nodes available
         for (const connectionId of node.connections) {
-          const [nextCol, nextRow] = connectionId.split('-').map(Number);
-          const nextNode = this.nodes[nextCol][nextRow];
+          const nextNode = this.findNode(connectionId);
+          if (!nextNode || nextNode.available || nextNode.visited) continue;
           nextNode.available = true;
-          nextNode.visual.setAlpha(1);
-          this.addAvailableRing(nextNode.visual, nextNode);
-
-          // Make interactive
-          const circle = nextNode.visual.getAt(0) as Phaser.GameObjects.Arc;
-          circle.setInteractive({ useHandCursor: true });
-
-          circle.on('pointerover', () => {
-            circle.setFillStyle(0x3a3a3a);
-            circle.setScale(1.1);
-            this.showNodeTooltip(nextNode);
-          });
-
-          circle.on('pointerout', () => {
-            circle.setFillStyle(0x2a2a2a);
-            circle.setScale(1.0);
-            this.hideNodeTooltip();
-          });
-
-          circle.on('pointerdown', () => {
-            this.selectNode(nextNode);
-          });
+          this.lightStop(nextNode);
         }
       }
 
-      // Persist the map before any scene change or reload.
+      // The taken stop itself is dark: drop its ring and input before saving.
+      this.forgetStop(node);
+
+      // Visit, depth, successor unlock and save happen as ONE mutation: an
+      // interrupted save between "column closed" and "successor lit" left a
+      // non-victory run with no playable route at all.
+      GameStateManager.getInstance().completeNode(node.id);
+    } else {
+      // Keep the uncommitted stop lit in the save so a reload mid-fight or
+      // mid-rest returns to it; every other stop behind us is already dark.
       this.saveMapState();
-      // Re-light the edges reachable from the node just visited.
-      this.drawConnections();
-      refreshPortraitBinding();
     }
+
+    // The frontier floor is now the run's own depth: it never moves backwards.
+    this.currentColumn = this.liveFrontierColumn();
+    // Only the unchosen stops that were passed are darkened, so a stop that is
+    // merely ahead of the run keeps its future-node look.
+    this.syncStopVisuals(retired);
+    // Redraw edges (only into still-enterable stops light up) and refresh the
+    // portrait list from the new state.
+    this.drawConnections();
+    this.updateStatsPanel();
+    refreshPortraitBinding();
 
     // Handle node type
     this.handleNodeEncounter(node);
   }
-  
+
   /**
-   * Close a taken column and every earlier one for mouse, touch, keyboard and
-   * portrait routes: all four read the same `available` flag. Saves written
-   * before this rule are sanitised on load through the same helper.
+   * Drive the live visuals of retired stops to match `available`: a passed
+   * stop dims to 0.6 and refuses pointer input. Stops that are only ahead of
+   * the run are never touched here, so their future-node alpha (0.82) stays.
    */
-  private closePastStops(takenColumn: number, keepId?: string): void {
-    if (!retirePastColumns(this.nodes, takenColumn, keepId)) return;
-    for (const column of this.nodes) {
-      for (const node of column) {
-        if (node.available || node.visited || (keepId && node.id === keepId)) continue;
-        const ring = node.visual.getByName(`ring:${node.id}`);
-        ring?.destroy();
-        const circle = node.visual.getAt(0) as Phaser.GameObjects.Arc | undefined;
-        circle?.disableInteractive();
-        node.visual.setAlpha(0.6);
-      }
+  private syncStopVisuals(retired: MapNodeUI[]): void {
+    for (const node of retired) {
+      this.forgetStop(node);
+      node.visual.setAlpha(0.6);
     }
-    this.drawConnections();
-    refreshPortraitBinding();
+  }
+
+  /** Drop the glow ring and pointer input of a stop that can no longer be entered. */
+  private forgetStop(node: MapNodeUI): void {
+    const ring = node.visual.getByName(`ring:${node.id}`);
+    ring?.destroy();
+    const circle = node.visual.getAt(0) as Phaser.GameObjects.Arc | undefined;
+    circle?.disableInteractive();
+  }
+
+  private lightStop(node: MapNodeUI): void {
+    node.visual.setAlpha(1);
+    this.addAvailableRing(node.visual, node);
+    const circle = node.visual.getAt(0) as Phaser.GameObjects.Arc;
+    circle.setInteractive({ useHandCursor: true });
+    circle.on('pointerover', () => {
+      circle.setFillStyle(0x3a3a3a);
+      circle.setScale(1.1);
+      this.showNodeTooltip(node);
+    });
+    circle.on('pointerout', () => {
+      circle.setFillStyle(0x2a2a2a);
+      circle.setScale(1.0);
+      this.hideNodeTooltip();
+    });
+    circle.on('pointerdown', () => {
+      this.selectNode(node);
+    });
   }
 
   private saveMapState(): void {
@@ -1141,11 +1194,11 @@ export class MapScene extends Phaser.Scene {
     const depthFill = this.children.getByName('depthFill') as Phaser.GameObjects.Rectangle;
     const depthText = this.children.getByName('depthText') as Phaser.GameObjects.Text;
     if (depthFill && depthText) {
-      const depthPercent = (this.currentColumn + 1) / 5;
+      const depthPercent = (this.liveFrontierColumn() + 1) / 5;
       const newWidth = depthPercent * barWidth;
       depthFill.setSize(newWidth, 6);
       depthFill.x = x - barWidth/2 + newWidth/2;
-      depthText.setText(`Depth ${this.currentColumn + 1}/5`);
+      depthText.setText(`Depth ${this.liveFrontierColumn() + 1}/5`);
     }
     
     // Update fossils
@@ -1186,37 +1239,43 @@ export class MapScene extends Phaser.Scene {
     
     for (let col = 0; col < savedNodes.length; col++) {
       this.nodes[col] = [];
-      for (let row = 0; row < savedNodes[col].length; row++) {
+      for (let row = 0; row < (savedNodes[col]?.length ?? 0); row++) {
         const savedNode = savedNodes[col][row];
+        if (!savedNode) continue;
         
         const node: MapNodeUI = {
           ...savedNode,
+          // Older saves may omit ids; the grid position is the same column.
+          id: typeof savedNode.id === 'string' ? savedNode.id : `${col}-${row}`,
           visual: this.add.container(0, 0) // Recreate container
         };
         
         this.nodes[col].push(node);
       }
     }
-    
+
+    // Saves written before the one-way rule may still carry lit stops behind
+    // the committed node. One repair, from the same validated parsers as the
+    // entry gate, before any visual or input binding is built: unreadable
+    // sources fall back to the map itself instead of poisoning the frontier.
+    const run = GameStateManager.getInstance().getCurrentRun();
+    const depthColumn = isColumn(run?.depth) ? run.depth - 1 : undefined;
+    const committed = nodeColumn(run?.currentNodeId);
+    const frontier = frontierColumn(
+      [depthColumn, committed, ...this.nodes.flat().map((node) => node.id)],
+      this.currentColumn
+    );
+    retirePastColumns(this.nodes, frontier);
+    this.currentColumn = frontier;
+
     // Now create visuals with proper interactivity
     for (const column of this.nodes) {
       for (const node of column) {
         this.createNodeVisualWithState(node);
       }
     }
-    
+
     this.drawConnections();
-    
-    // Restore current column based on visited nodes
-    const run = GameStateManager.getInstance().getCurrentRun();
-    if (run && run.currentNodeId) {
-        const [col] = run.currentNodeId.split('-').map(Number);
-        // Saves from before the one-way rule may still carry lit stops behind
-        // the committed node; close them before the input bindings are built.
-        const furthest = Math.max(col, run.depth - 1, this.currentColumn);
-        this.closePastStops(furthest, run.currentNodeId);
-        this.currentColumn = Math.max(this.currentColumn, furthest);
-    }
   }
   
   private createNodeVisualWithState(node: MapNodeUI): void {

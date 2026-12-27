@@ -47,7 +47,14 @@ export function portraitMapBinding(
 ): () => PortraitSceneBinding {
   return () => {
     const state = readState();
-    const available = state.nodes.filter((node) => node.available);
+    // Only a stop that can still be entered belongs in the list: the same
+    // lit/unvisited/not-behind-the-run rule the canvas gate applies, so a
+    // passed stop leaves the portrait list instead of offering a dead route.
+    // An unreadable depth is treated as the first column, failing closed.
+    const frontier = Number.isFinite(state.depth) ? Math.max(0, state.depth - 1) : state.depth;
+    const available = state.nodes.filter(
+      (node) => node.available && Number.isFinite(node.column) && node.column >= frontier
+    );
     return {
       scene: 'MapScene',
       title: 'EXPEDITION MAP',

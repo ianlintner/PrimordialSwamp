@@ -109,4 +109,6 @@ export interface CurrentRunState {
   fossilsSpent?: number;
   /** Rest site left open until the player commits one choice; safe for old saves. */
   pendingRestNodeId?: string;
+  /** Map progress rule the run's map was last written under (see mapProgress). */
+  mapRule?: string;
 }

@@ -32,12 +32,24 @@ vi.mock('../../src/systems/Biomes', () => ({
   biomeName: (b: string) => b, normalizeBiome: (b?: string) => b ?? 'coastal-wetlands'
 }));
 vi.mock('../../src/ui/portraitShell', () => ({ refreshPortraitBinding: vi.fn() }));
-vi.mock('../../src/utils/portraitMapBinding', () => ({
-  portraitMapBinding: (readState: any, select: any) => () => ({
-    actions: readState().nodes.filter((node: any) => node.available && !node.visited)
-      .map((node: any) => ({ id: `node_${node.id}`, activate: () => select(node.id) }))
-  })
-}));
+// The real binding runs under the scene test, with only the action list
+// flattened to the fake nodes the stub scene exposes.
+vi.mock('../../src/utils/portraitMapBinding', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/utils/portraitMapBinding')>();
+  return {
+    portraitMapBinding: (readState: any, select: any) => {
+      const real = actual.portraitMapBinding(readState, select);
+      return () => ({
+        ...real(),
+        actions: [
+          ...readState().nodes.filter((n: any) => n.available)
+            .map((n: any) => ({ id: `node_${n.id}`, activate: () => select(n.id) })),
+          { id: 'back', activate: () => undefined }
+        ]
+      });
+    }
+  };
+});
 
 import { MapScene } from '../../src/scenes/MapScene';
 import { GameStateManager } from '../../src/managers/GameStateManager';
@@ -107,7 +119,7 @@ describe('MapScene one-way stops', () => {
     const chosen = scene.nodes[1][0];
     const other = scene.nodes[1][1];
     const portrait = scene.getPortraitBinding()();
-    expect(portrait.actions.map((a: any) => a.id)).toEqual(['node_1-0', 'node_1-1']);
+    expect(portrait.actions.map((a: any) => a.id)).toEqual(['node_1-0', 'node_1-1', 'back']);
 
     scene.selectNode(chosen);
 
@@ -143,5 +155,62 @@ describe('MapScene one-way stops', () => {
     const saved = GameStateManager.getInstance().getMapNodes();
     expect(saved[1][0].available).toBe(true);
     expect(saved[1][1].available).toBe(false);
+  });
+
+  it('a reused scene starts the next run at its first column, not the last run depth', () => {
+    const scene = makeScene();
+    // The scene instance came back from a run that reached depth 3.
+    scene.currentColumn = 2;
+    (GameStateManager as any).instance = undefined;
+    const manager = GameStateManager.getInstance();
+    manager.startNewRun(DinosaurType.DEINONYCHUS, 'second-run-seed', BiomeType.COASTAL_WETLANDS);
+    manager.setMapNodes([
+      [{ id: '0-0', available: true, visited: false, connections: ['1-0'], type: NodeType.COMBAT }],
+      [{ id: '1-0', available: false, visited: false, connections: [], type: NodeType.RESOURCE }]
+    ]);
+
+    // init() re-derives the frontier from the run being entered.
+    scene.init({ dinosaur: DinosaurType.DEINONYCHUS });
+    expect(scene.currentColumn).toBe(0);
+
+    const first = scene.nodes[0][0];
+    first.available = true;
+    first.type = NodeType.RESOURCE;
+    scene.selectNode(first);
+    expect(first.visited).toBe(true);
+    expect(GameStateManager.getInstance().getCurrentRun()?.depth).toBe(1);
+  });
+
+  it('refuses a passed stop even when its own handler is stale and the frontier is read live', () => {
+    const scene = makeScene();
+    const chosen = scene.nodes[1][0];
+    const other = scene.nodes[1][1];
+    scene.selectNode(chosen);
+    const depth = GameStateManager.getInstance().getCurrentRun()?.depth;
+    // The sibling is dark. Even if a stale piece of UI still routes into it
+    // (an old keyboard index or a retained portrait button), the scene gate
+    // refuses it: the frontier is read from the run, not from the button.
+    scene.selectNode(other);
+    expect(other.visited).toBe(false);
+    expect(GameStateManager.getInstance().getCurrentRun()?.depth).toBe(depth);
+    expect(scene.currentColumn).toBe(1);
+    // A stop ahead of the frontier is still enterable, so the refusal is not
+    // "nothing ever works".
+    const ahead = uiNode('2-0', NodeType.RESOURCE, true, []);
+    scene.nodes.push([ahead]);
+    scene.selectNode(ahead);
+    expect(ahead.visited).toBe(true);
+    expect(GameStateManager.getInstance().getCurrentRun()?.depth).toBe(3);
+  });
+
+  it('does not darken stops that are only ahead of the run', () => {
+    const scene = makeScene();
+    const future = uiNode('2-0', NodeType.COMBAT, false, []);
+    scene.nodes.push([future]);
+    // A stop in a later column that is still unvisited stays at future alpha
+    // when a column behind it is taken.
+    scene.selectNode(scene.nodes[1][0]);
+    expect(future.visual.setAlpha).not.toHaveBeenCalledWith(0.6);
+    expect(future.hit.disableInteractive).not.toHaveBeenCalled();
   });
 });

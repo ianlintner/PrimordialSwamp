@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { GameStateManager } from '@/managers/GameStateManager';
 import { DinosaurType } from '@/types/Dinosaur.types';
-import { canEnterNode, nodeColumn, retirePastColumns } from '@/utils/mapProgress';
+import { canEnterNode, frontierColumn, nodeColumn, retirePastColumns } from '@/utils/mapProgress';
 
 function resetManager(): void {
   (GameStateManager as any).instance = undefined;
@@ -73,26 +73,115 @@ describe('one-way map progress', () => {
     expect(reloaded.getCurrentRun()?.depth).toBe(2);
   });
 
-  it('loads an old save with a stale lit stop without losing the run', () => {
+  it('loads an old save with a stale lit stop and closes it on load', () => {
     const manager = GameStateManager.getInstance();
     manager.startNewRun(DinosaurType.DEINONYCHUS, 'legacy-one-way-seed');
     manager.setMapNodes(twoStopMap());
     manager.visitNode('1-0');
     const calls = vi.mocked(localStorage.setItem).mock.calls;
     const legacy = JSON.parse(calls[calls.length - 1][1]);
-    // A save from before this rule still has the sibling lit.
+    // A save from before this rule carries no rule stamp, and it still has lit
+    // stops behind the committed node: the sibling in the taken column and
+    // one in column 0.
+    delete legacy.currentRun.mapRule;
     legacy.currentRun.mapNodes[1][1].available = true;
+    legacy.currentRun.mapNodes[1][0].available = true;
+    legacy.currentRun.mapNodes[0][0].available = true;
     legacy.currentRun.currentNodeId = '1-0';
     vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(legacy));
     resetManager();
 
     const reloaded = GameStateManager.getInstance();
+    const nodes = reloaded.getMapNodes();
     expect(reloaded.getCurrentRun()?.seed).toBe('legacy-one-way-seed');
-    expect(reloaded.getMapNodes()[1][1].available).toBe(true);
-    // The scene sanitises legacy availability on load via retirePastColumns.
-    retirePastColumns(reloaded.getMapNodes(), 1);
-    expect(reloaded.getMapNodes()[1][1].available).toBe(false);
+    // The repair runs at load, so the persisted gate (`available`) and the
+    // scene agree without waiting for a scene visit: every lit stop in a
+    // column the run already took is dark.
+    expect(nodes[1][1].available).toBe(false);
+    expect(nodes[1][0].available).toBe(false);
+    expect(nodes[0][0].available).toBe(false);
     expect(reloaded.getCurrentRun()?.depth).toBe(2);
+  });
+
+  it('repairs depth from the furthest lit stop when the saved depth is missing', () => {
+    const manager = GameStateManager.getInstance();
+    manager.startNewRun(DinosaurType.DEINONYCHUS, 'legacy-depth-seed');
+    manager.setMapNodes(twoStopMap());
+    manager.visitNode('0-0');
+    const calls = vi.mocked(localStorage.setItem).mock.calls;
+    const legacy = JSON.parse(calls[calls.length - 1][1]);
+    delete legacy.currentRun.mapRule;
+    legacy.currentRun.depth = undefined;
+    legacy.currentRun.mapNodes[2][0].available = true;
+    vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify(legacy));
+    resetManager();
+
+    const reloaded = GameStateManager.getInstance();
+    const run = reloaded.getCurrentRun();
+    expect(Number.isFinite(run?.depth)).toBe(true);
+    expect(run?.depth).toBeGreaterThanOrEqual(1);
+  });
+
+  it('commits a fossil/event stop with its successor unlock in one save', () => {
+    const manager = GameStateManager.getInstance();
+    manager.startNewRun(DinosaurType.DEINONYCHUS, 'fossil-commit-seed');
+    manager.setMapNodes(twoStopMap());
+    manager.getMapNodes()[1][0].available = true;
+    manager.getMapNodes()[1][1].available = true;
+    manager.getMapNodes()[0][0].available = false;
+    manager.getMapNodes()[0][0].visited = true;
+    const before = vi.mocked(localStorage.setItem).mock.calls.length;
+
+    manager.completeNode('1-0');
+
+    // Exactly one save at the commit: no intermediate snapshot with the
+    // column closed and no successor lit.
+    const calls = vi.mocked(localStorage.setItem).mock.calls;
+    expect(calls.length).toBe(before + 1);
+    const snap = JSON.parse(calls[calls.length - 1][1]);
+    expect(snap.currentRun.nodesVisited).toContain('1-0');
+    expect(snap.currentRun.depth).toBe(2);
+    expect(snap.currentRun.currentNodeId).toBe('1-0');
+    expect(snap.currentRun.mapNodes[1][0].visited).toBe(true);
+    expect(snap.currentRun.mapNodes[1][0].available).toBe(false);
+    expect(snap.currentRun.mapNodes[1][1].available).toBe(false);
+    expect(snap.currentRun.mapNodes[2][0].available).toBe(true);
+
+    // The same snapshot survives a reload with a route still playable.
+    vi.mocked(localStorage.getItem).mockReturnValue(calls[calls.length - 1][1]);
+    resetManager();
+    const reloaded = GameStateManager.getInstance();
+    const playable = reloaded.getMapNodes().flat().filter((node) => node.available && !node.visited);
+    expect(playable.map((node) => node.id)).toEqual(['2-0']);
+    expect(reloaded.getCurrentRun()?.depth).toBe(2);
+  });
+
+  it('does not treat a run written under the rule as a pre-rule save', () => {
+    const manager = GameStateManager.getInstance();
+    manager.startNewRun(DinosaurType.DEINONYCHUS, 'stamped-run-seed');
+    manager.setMapNodes(twoStopMap());
+    // A mid-encounter save: the run holds its own open stop and nothing else.
+    manager.getMapNodes()[1][0].available = true;
+    manager.setMapNodes(manager.getMapNodes());
+    const calls = vi.mocked(localStorage.setItem).mock.calls;
+    vi.mocked(localStorage.getItem).mockReturnValue(calls[calls.length - 1][1]);
+    resetManager();
+
+    const reloaded = GameStateManager.getInstance();
+    expect(reloaded.getCurrentRun()?.mapRule).toBeTruthy();
+    expect(reloaded.getMapNodes()[1][0].available).toBe(true);
+    expect(reloaded.getCurrentRun()?.depth).toBeGreaterThanOrEqual(0);
+  });
+
+  it('reports a non-finite node id and keeps a finite frontier from a malformed save', () => {
+    expect(nodeColumn('not-an-id')).toBeUndefined();
+    expect(nodeColumn('1x-0')).toBeUndefined();
+    expect(nodeColumn('1-')).toBeUndefined();
+    expect(nodeColumn(undefined)).toBeUndefined();
+    expect(nodeColumn(' 2-0 ')).toBeUndefined();
+    expect(nodeColumn('2-0')).toBe(2);
+    expect(frontierColumn([NaN, undefined, '3-1', 1])).toBe(3);
+    expect(frontierColumn([NaN], 4)).toBe(4);
   });
 });
 

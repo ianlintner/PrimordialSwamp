@@ -6,29 +6,60 @@
  * Pure and Phaser-free so both GameStateManager (persisted availability) and
  * MapScene (live visuals / keyboard and portrait routes) can share one rule.
  */
-export function retirePastColumns<T extends { available: boolean; id?: string }>(
+
+/** Node ids are "<column>-<row>", both non-negative integers. */
+const NODE_ID = /^(\d+)-(\d+)$/;
+
+interface ProgressNode {
+  available: boolean;
+  visited?: boolean;
+  id?: string;
+}
+
+/** Column component of a map node id, or undefined for a malformed id. */
+export function nodeColumn(nodeId: unknown): number | undefined {
+  if (typeof nodeId !== 'string') return undefined;
+  const match = NODE_ID.exec(nodeId);
+  return match ? Number.parseInt(match[1], 10) : undefined;
+}
+
+/** True when `value` is a usable column index. */
+export function isColumn(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * Column an entry of a saved map belongs to: the node's own id first, its
+ * position in the saved columns as a fallback (older saves may omit ids).
+ */
+export function nodeGridColumn(grid: ProgressNode[][] | undefined, col: number, row: number): number {
+  const id = grid?.[col]?.[row]?.id;
+  return nodeColumn(id) ?? col;
+}
+
+/**
+ * Close `takenColumn` and every earlier column, leaving only `keepId` (the
+ * uncommitted stop a mid-encounter reload must still be able to return to)
+ * lit. An open stop in a later column is left alone: the player may be mid-
+ * encounter there, so the save being repaired says where the run really is.
+ */
+export function retirePastColumns<T extends ProgressNode>(
   nodes: T[][],
   takenColumn: number,
   keepId?: string
 ): boolean {
+  if (!isColumn(takenColumn)) return false;
   let changed = false;
-  if (!Number.isInteger(takenColumn)) return changed;
   for (let col = 0; col < nodes.length && col <= takenColumn; col++) {
-    for (const node of nodes[col]) {
+    for (let row = 0; row < (nodes[col]?.length ?? 0); row++) {
+      const node = nodes[col][row];
+      if (!node || node.available !== true) continue;
       if (keepId && node.id === keepId) continue;
-      if (node.available) {
-        node.available = false;
-        changed = true;
-      }
+      node.available = false;
+      changed = true;
     }
   }
   return changed;
-}
-
-/** Column index encoded in a map node id ("<column>-<row>"), or undefined. */
-export function nodeColumn(nodeId: string): number | undefined {
-  const col = Number.parseInt(String(nodeId).split('-')[0], 10);
-  return Number.isInteger(col) && col >= 0 ? col : undefined;
 }
 
 /**
@@ -41,6 +72,25 @@ export function canEnterNode<T extends { available: boolean; visited: boolean }>
   nodeId: string,
   furthestColumn: number
 ): boolean {
+  if (!node || node.available !== true || node.visited === true) return false;
   const col = nodeColumn(nodeId);
-  return !!node.available && !node.visited && col !== undefined && col >= furthestColumn;
+  if (col === undefined) return false;
+  // A non-finite frontier can only come from an unreadable save: fail closed.
+  return isColumn(furthestColumn) && col >= furthestColumn;
+}
+
+/**
+ * The furthest column the run has reached: the live frontier that gates entry
+ * and the depth shown on the HUD. It never decreases — every source is clamped
+ * against the previous value, and unreadable sources are ignored instead of
+ * poisoning it with NaN. `sources` may be numeric columns, or node ids whose
+ * column is parsed by the one validated parser.
+ */
+export function frontierColumn(sources: unknown[], previous: unknown = -1): number {
+  let frontier = isColumn(previous) ? previous : -1;
+  for (const source of sources) {
+    const col = typeof source === 'string' ? nodeColumn(source) : source;
+    if (isColumn(col)) frontier = Math.max(frontier, col);
+  }
+  return Math.max(0, frontier);
 }

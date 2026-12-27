@@ -6,9 +6,17 @@ import { normalizeBiome, DEFAULT_BIOME } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
 import { getUnlockTracker } from '../systems/UnlockTracker';
 import dinosaursData from '../data/dinosaurs.json';
-import { nodeColumn, retirePastColumns } from '../utils/mapProgress';
+import {
+  frontierColumn,
+  isColumn,
+  nodeColumn,
+  retirePastColumns
+} from '../utils/mapProgress';
 
 const STORAGE_KEY = 'primordial_swamp_save_v1';
+
+/** Marks a run whose map has been written under the one-way stop rule. */
+const MAP_RULE_PROGRESS = 'one-way-1';
 
 function freshDefaults<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -154,6 +162,11 @@ export class GameStateManager {
         };
         if (state.currentRun) {
           state.currentRun.biome = normalizeBiome(state.currentRun.biome);
+          // A save written before the one-way rule may carry lit stops behind
+          // the committed node. Reading `available` raw would let them be
+          // entered without the scene; the gate is `available`, so repair it
+          // once here. Depth is clamped to a real column and can only rise.
+          this.repairMapProgress(state.currentRun);
         }
         this.state = state;
         // Reconcile committed progress on load, silently and at most once.
@@ -177,6 +190,36 @@ export class GameStateManager {
     } catch (e) {
       console.error('Failed to save game data', e);
     }
+  }
+
+  /**
+   * Repair a saved run's map for the one-way rule at load.
+   *
+   * Runs written before the rule have no `mapRule` stamp and can carry lit
+   * stops behind the run's position (the scene's own load path closes those
+   * too, from the same helper). The pre-rule scene lit a column only when its
+   * predecessor was committed, so nothing ahead of the furthest lit column
+   * is lost by retiring at or behind it.
+   *
+   * Saves written under the rule are already within the invariant, so the
+   * data is left alone; only the derived `depth` is repaired — it is clamped
+   * to a real column and never decreases, so a damaged or missing saved
+   * depth can neither poison the frontier with NaN nor send it backward.
+   */
+  private repairMapProgress(run: CurrentRunState): void {
+    const grid = Array.isArray(run.mapNodes) ? run.mapNodes : undefined;
+    if (grid && run.mapRule !== MAP_RULE_PROGRESS) {
+      const litColumns = grid.flat()
+        .filter((node) => node && node.available === true && node.visited !== true)
+        .map((node) => nodeColumn(node.id))
+        .filter((col): col is number => col !== undefined);
+      if (litColumns.length) {
+        retirePastColumns(grid as { available: boolean; id?: string }[][], Math.max(...litColumns));
+      }
+    }
+    const depthColumn = isColumn(run.depth) ? run.depth - 1 : undefined;
+    const committed = nodeColumn(run.currentNodeId);
+    run.depth = frontierColumn([depthColumn, committed], depthColumn) + 1;
   }
 
   // --- Run Management ---
@@ -204,7 +247,8 @@ export class GameStateManager {
       startTime: Date.now(),
       maxHpBonus: 0,
       maxStaminaBonus: 0,
-      fossilsSpent: 0
+      fossilsSpent: 0,
+      mapRule: MAP_RULE_PROGRESS
     };
     
     this.state.metaProgress.totalRuns++;
@@ -366,6 +410,10 @@ export class GameStateManager {
   public setMapNodes(nodes: any[][]): void {
     if (this.state.currentRun) {
       this.state.currentRun.mapNodes = nodes;
+      // Every map write is under the one-way rule (saveMapState and the
+      // scene's generateMap); stamp the run so its next load is not treated
+      // as a pre-rule save.
+      this.state.currentRun.mapRule = MAP_RULE_PROGRESS;
       this.saveState();
     }
   }
@@ -408,15 +456,47 @@ export class GameStateManager {
     this.reconcileSpecies(true);
   }
 
+  /**
+   * Commit a fossil or event stop and its successor unlock in one save, the
+   * same way combat and rest are committed. Calling visitNode() first would
+   * persist a map with the taken column retired but no successor unlocked yet:
+   * a reload at that moment had no playable route at all.
+   */
+  public completeNode(nodeId: string): void {
+    if (!this.state.currentRun) return;
+    this.commitNode(nodeId);
+    this.saveState();
+  }
+
   private commitNode(nodeId: string): void {
     const run = this.state.currentRun;
     if (!run) return;
 
-    this.applyVisit(nodeId);
+    const column = nodeColumn(nodeId);
+    if (column === undefined) return;
+    // A taken stop closes its own column and everything before it: no
+    // walking back for another route, so depth can only move forward.
+    retirePastColumns(this.getMapNodes(), column);
+
+    if (!run.nodesVisited.includes(nodeId)) {
+      run.nodesVisited.push(nodeId);
+    }
+    run.currentNodeId = nodeId;
+
+    // Depth is written in the same mutation as the map. Calling applyVisit()
+    // here would retire the column a second time (with nothing to keep lit)
+    // and cut the successor unlock added below.
+    const depth = column + 1;
+    run.depth = Math.max(Number.isFinite(run.depth) ? run.depth : 0, depth);
+    this.state.metaProgress.statistics.deepestDepth = Math.max(
+      this.state.metaProgress.statistics.deepestDepth ?? 0,
+      run.depth
+    );
+    this.reconcileSpecies(true);
 
     const nodes = this.getMapNodes();
-    for (const column of nodes) {
-      const node = column.find(candidate => candidate.id === nodeId);
+    for (const columnNodes of nodes) {
+      const node = columnNodes.find(candidate => candidate.id === nodeId);
       if (!node) continue;
 
       node.visited = true;
