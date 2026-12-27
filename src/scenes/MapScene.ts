@@ -140,7 +140,10 @@ export class MapScene extends Phaser.Scene {
     // Phaser reuses this scene instance across runs, so the frontier floor is
     // re-derived from the run being entered. Carrying the previous run's
     // column forward would refuse the new run's first stop (0-0) as "behind".
-    const depthSource = typeof run?.depth === 'number' ? run.depth - 1 : undefined;
+    // `isColumn` is the same validated check the entry gate uses: a damaged
+    // saved depth (NaN, Infinity, a float) is ignored rather than poisoning
+    // the frontier for the whole run.
+    const depthSource = isColumn(run?.depth) ? run.depth - 1 : undefined;
     this.currentColumn = frontierColumn([run?.currentNodeId, depthSource]);
     if (run) {
       this.selectedDinosaur = run.dinosaur;

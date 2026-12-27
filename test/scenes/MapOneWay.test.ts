@@ -183,6 +183,30 @@ describe('MapScene one-way stops', () => {
     expect(GameStateManager.getInstance().getCurrentRun()?.depth).toBe(1);
   });
 
+  it('a reused scene ignores a damaged saved depth instead of poisoning the frontier', () => {
+    const scene = makeScene();
+    scene.currentColumn = 2;
+    (GameStateManager as any).instance = undefined;
+    const manager = GameStateManager.getInstance();
+    manager.startNewRun(DinosaurType.DEINONYCHUS, 'damaged-depth-seed', BiomeType.COASTAL_WETLANDS);
+    manager.setMapNodes([
+      [{ id: '0-0', available: true, visited: false, connections: ['1-0'], type: NodeType.COMBAT }],
+      [{ id: '1-0', available: false, visited: false, connections: [], type: NodeType.RESOURCE }]
+    ]);
+    // A damaged save: NaN (or Infinity, a float) is not a column.
+    (manager.getCurrentRun() as any).depth = Number.NaN;
+
+    scene.init({ dinosaur: DinosaurType.DEINONYCHUS });
+    expect(scene.currentColumn).toBe(0);
+    expect(Number.isFinite(scene.liveFrontierColumn())).toBe(true);
+
+    const first = scene.nodes[0][0];
+    first.available = true;
+    first.type = NodeType.RESOURCE;
+    scene.selectNode(first);
+    expect(first.visited).toBe(true);
+  });
+
   it('refuses a passed stop even when its own handler is stale and the frontier is read live', () => {
     const scene = makeScene();
     const chosen = scene.nodes[1][0];
