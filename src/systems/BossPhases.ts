@@ -112,7 +112,12 @@ export function nextBossIntent(
     return { intent: chosenIntent, boss: { ...state } };
   }
   if (state.pendingFirstApex) {
-    return { intent: 'apex', boss: { ...state, pendingFirstApex: false } };
+    // The announced apex is the cadence anchor: its upcoming execution resets
+    // the count, so the carried value has no meaning and must not drift.
+    return {
+      intent: 'apex',
+      boss: { ...state, pendingFirstApex: false, turnsSinceApex: 0 },
+    };
   }
   const turns = executedIntent === 'apex' ? 0 : state.turnsSinceApex + 1;
   if (turns >= APEX_CADENCE) {
@@ -140,7 +145,7 @@ export function resolveStunnedBossIntent(
   if (state.pendingFirstApex) {
     return {
       intent: 'apex',
-      boss: { ...state, pendingFirstApex: false },
+      boss: { ...state, pendingFirstApex: false, turnsSinceApex: 0 },
       appliedExposed: false,
       damageDealt: 0,
     };

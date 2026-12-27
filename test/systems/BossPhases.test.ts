@@ -91,7 +91,7 @@ describe('BossPhases state machine', () => {
     const announced = nextBossIntent(crossing, 'heavy', 'attack', true);
     expect(announced.intent).toBe('apex'); // following telegraph, one turn of warning
     expect(announced.boss.pendingFirstApex).toBe(false);
-    expect(announced.boss.turnsSinceApex).toBe(2);
+    expect(announced.boss.turnsSinceApex).toBe(0);
   });
 
   it('queues apex after three executed non-apex turns despite low HP', () => {
@@ -116,7 +116,7 @@ describe('BossPhases stun survival', () => {
     const resolved = resolveStunnedBossIntent(current, 'heavy');
     expect(resolved.intent).toBe('apex');
     expect(resolved.boss.pendingFirstApex).toBe(false);
-    expect(resolved.boss.turnsSinceApex).toBe(2);
+    expect(resolved.boss.turnsSinceApex).toBe(0);
   });
 
   it('keeps a stunned apex queued without damage, cadence reset or exposed', () => {
@@ -225,6 +225,6 @@ describe('full two-phase boss loop', () => {
     );
     expect(fresh.intent).toBe('apex');
     expect(fresh.boss.pendingFirstApex).toBe(false);
-    expect(fresh.boss.turnsSinceApex).toBe(2);
+    expect(fresh.boss.turnsSinceApex).toBe(0);
   });
 });
