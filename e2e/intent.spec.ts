@@ -115,7 +115,21 @@ test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', 
   const announced = await apexState(page);
   expect(announced.label).toMatch(/^INTENT: APEX · CRUSH ROAR ~\d+$/);
   expect(announced.pending).toBe(false);
-  await capture(page, 'identity-04-boss-phase2-desktop.png');
+  // The enemy turn's delayedCall(500) fires the apex execution. Freeze the
+  // game loop before the screenshot so Playwright's capture (which can take
+  // longer than that timer) records the APEX telegraph frame, not the frame
+  // after the apex already landed. Resume immediately afterwards.
+  await page.evaluate(() => {
+    const game = (window as any).__psGame;
+    game.loop.sleep();
+  });
+  try {
+    await capture(page, 'identity-04-boss-phase2-desktop.png');
+  } finally {
+    await page.evaluate(() => {
+      (window as any).__psGame.loop.wake();
+    });
+  }
 
   // Brace the executed apex: EXPOSED must survive the player's next action.
   await clickWhere(page, 'DEFEND', (c) =>
