@@ -21,12 +21,31 @@ async function reachMap(page: Page, seed: string): Promise<void> {
   await page.waitForTimeout(700);
   await page.locator('[data-action="start"]').tap();
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(500);
-  await page.locator('[data-action^="species_"]').first().tap();
-  await page.locator('[data-action="start"]').tap();
+  await pickSpeciesAndStart(page);
   await dismissHowTo(page);
   await waitForScene(page, 'MapScene', 20_000);
   await page.waitForTimeout(600);
+}
+
+/**
+ * Tap a species and wait until START RUN is actually enabled before tapping
+ * it: a tap that lands mid-panel-rebuild is dropped and leaves START disabled.
+ */
+async function pickSpeciesAndStart(page: Page): Promise<void> {
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  const start = panel.locator('[data-action="start"]');
+  const species = panel.locator('[data-action^="species_"]');
+  await expect
+    .poll(async () => species.count(), { timeout: 10_000, message: 'species buttons are listed' })
+    .toBeGreaterThan(0);
+  // A tap that lands while the panel is being rebuilt is dropped, so keep
+  // tapping until the species is really selected (START RUN unlocks).
+  for (let attempt = 0; attempt < 4 && !(await start.isEnabled()); attempt++) {
+    await species.first().tap();
+    await page.waitForTimeout(400);
+  }
+  await expect(start, 'START RUN unlocks after a species pick').toBeEnabled({ timeout: 10_000 });
+  await start.tap();
 }
 
 /** Make the given map stops fossils so a tap commits synchronously. */
@@ -201,9 +220,7 @@ test('a second run in the same page can enter its first stop [phone]', async ({ 
   await backToMenu(page);
   await page.locator('[data-action="start"]').tap();
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(500);
-  await page.locator('[data-action^="species_"]').first().tap();
-  await page.locator('[data-action="start"]').tap();
+  await pickSpeciesAndStart(page);
   await dismissHowTo(page);
   await waitForScene(page, 'MapScene', 20_000);
   await page.waitForTimeout(600);
@@ -225,7 +242,12 @@ test('a second run in the same page can enter its first stop [phone]', async ({ 
   await expect
     .poll(async () => page.evaluate(() => {
       const scene = (window as any).__psGame.scene.getScene('MapScene');
-      return { visited: scene.nodes?.[0]?.[0]?.visited === true, depth: scene.liveFrontierColumn() };
+      return {
+        visited: scene.nodes?.[0]?.[0]?.visited === true,
+        // The HUD's one-based depth: taking the run's first (column 0) stop
+        // leaves the frontier at column 0, shown as Depth 1/5.
+        depth: scene.liveFrontierColumn() + 1
+      };
     }), { timeout: 15_000, message: 'the second run can take its first stop' })
     .toEqual({ visited: true, depth: 1 });
 });
