@@ -16,10 +16,12 @@ import {
   Painter,
   eye,
   foot,
+  jointAt,
   leg,
   makeTones,
   pt,
   scutes,
+  type JointName,
   type Point,
   type ToneName,
 } from "./DinoArtPrimitives";
@@ -869,9 +871,18 @@ export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
     p.highlight([pt(2, -38), pt(15, -23)], 1.3, 0.85);
     p.poly([pt(20, -23), pt(48, -18), pt(22, -12)], "belly", 1.7);
     p.line(24, -17, 46, -17, "ink", 1.3);
+    // Articulated wing shoulder/elbow/wrist joints (all four clade renderers).
+    for (const [jx, jy, name] of [
+      [-4, -6, "shoulder"],      [-47, -34, "wrist"], [-30, 10, "elbow"],
+      [6, -6, "shoulder"], [37, -36, "wrist"], [27, 12, "elbow"],
+    ] as Array<[number, number, JointName]>) {
+      p.articul(jx, jy, jointAt(name) * 0.8);
+    }
     // Trailing legs and toes.
     p.line(-4, 17, -12, 30, "body", 3);
     p.line(4, 17, 12, 30, "body", 3);
+    p.articul(-12, 30, jointAt('ankle'));
+    p.articul(12, 30, jointAt('ankle'));
     foot(p, -12, 30, "body");
     foot(p, 12, 30, "body");
     eye(p, 17, -19, 2.3);
@@ -911,6 +922,11 @@ export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
     p.poly([pt(-8, 10), pt(-25, 30), pt(1, 19)], "accent", 1.6);
     p.poly([pt(8, 10), pt(28, 28), pt(2, 20)], "accentShadow", 1.6);
     p.highlight([pt(-8, 11), pt(-23, 28)], 1.3, 0.8);
+    // Flipper pivot joints and a lit dorsal ridge/contour band.
+    p.articul(-8, 10, jointAt('shoulder'));
+    p.articul(8, 10, jointAt('shoulder'));
+    p.rim([pt(-24, -4), pt(20, -12), pt(24, 8)], 0.9);
+    p.contour([pt(-24, -4), pt(20, -12), pt(24, 8)], 'shadow', 0.35);
     // Long crocodilian jaws.
     p.poly([pt(21, -10), pt(43, -13), pt(49, -4), pt(23, 6)], "body", 1.8);
     p.flatEll(35, -8, 18, 5, "highlight", 0.5);
@@ -937,6 +953,11 @@ export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
     p.highlight([pt(6, -34), pt(14, -11)], 1.2, 0.8);
     p.poly([pt(2, 8), pt(-12, 26), pt(18, 13)], "accentShadow", 1.6);
     p.poly([pt(14, 3), pt(28, -13), pt(28, 7)], "accent", 1.5);
+    // Pectoral articulation and dorsal contour shading.
+    p.articul(2, 8, jointAt('shoulder'));
+    p.articul(14, 3, jointAt('shoulder'));
+    p.rim([pt(-24, -2), pt(20, -12), pt(25, 6)], 0.9);
+    p.contour([pt(-24, -2), pt(20, -12), pt(25, 6)], 'shadow', 0.35);
     // Pointed snout and gill slits.
     p.poly([pt(23, -9), pt(48, -4), pt(45, 6), pt(24, 8)], "body", 1.8);
     p.flatEll(36, -3, 18, 5, "highlight", 0.5);
@@ -1038,6 +1059,11 @@ export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
         1.1,
         0.7,
       );
+      // Segment shells have no poly() upper edge: register an explicit lit
+      // rim plus a real (nonzero-area) contour band directly.
+      const upper = [pt(x - w * 0.42, y - h * 0.18), pt(x, y - h * 0.46), pt(x + w * 0.42, y - h * 0.18)];
+      p.rim(upper, 0.9);
+      p.contour(upper, 'shadow', 0.4);
     });
     // Head with compound eye and antennae.
     p.circ(29, 0, 11, "body", 1.7);
@@ -1051,6 +1077,8 @@ export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
         const fx = x - 6 + n * 7;
         p.line(x, 11, fx, 22, "shadow", 2);
         p.line(fx, 22, fx + (n % 2 ? 5 : -5), GROUND, "body", 1.8);
+        p.articul(fx, 22, jointAt('knee') * 0.75);
+        p.articul(x, 11, jointAt('hip') * 0.7);
         foot(p, fx + (n % 2 ? 5 : -5), GROUND, "body");
       }
     }
@@ -1062,6 +1090,8 @@ export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
     // Flippers behind the shell.
     p.poly([pt(-12, 14), pt(-30, 32), pt(-4, 21)], "accentShadow", 1.7);
     p.poly([pt(10, 14), pt(28, 31), pt(2, 21)], "accent", 1.7);
+    p.articul(-12, 14, jointAt('shoulder') * 0.9);
+    p.articul(10, 14, jointAt('shoulder') * 0.9);
     // Carapace with scute pattern: dark rim, mid tone, lit plates.
     p.ell(-3, 1, 56, 40, "body", 2);
     p.ell(-3, 1, 44, 30, "accent", 1.6);
@@ -1103,6 +1133,10 @@ export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
     p.flatEll(-4, -4, 14, 20, "highlight", 0.3);
     // Reduced wings.
     p.poly([pt(-9, -6), pt(-26, 6), pt(-6, 11)], "accentShadow", 1.5);
+    // Articulated wing shoulder and a lit chest contour band.
+    p.articul(-9, -6, jointAt('shoulder') * 0.85);
+    p.rim([pt(-14, -1), pt(-26, 6), pt(-6, 11)], 0.9);
+    p.contour([pt(-14, -1), pt(-26, 6), pt(-6, 11)], 'shadow', 0.35);
     // Long neck and hooked beak.
     p.line(12, -10, 20, -27, "body", 9);
     p.circ(21, -27, 11, "body", 1.8);
@@ -1138,6 +1172,8 @@ export const CLADE_RENDERERS: Record<SpeciesClade, (i: Ink) => void> = {
       [8, 10, -1],
     ] as Array<[number, number, number]>) {
       p.line(ox, oy, ox + 16, oy + 12, flip > 0 ? "body" : "shadow", 4);
+      p.articul(ox, oy, jointAt('shoulder') * 0.85);
+      p.articul(ox + 16, oy + 12, jointAt('wrist') * 0.9);
       p.poly(
         [
           pt(ox + 15, oy + 9),

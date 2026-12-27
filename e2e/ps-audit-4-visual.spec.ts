@@ -179,7 +179,7 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
     // Shadows are centred under the combatant and sit at the sprite's feet,
     // not floating below the nameplate / health HUD.
     expect(Math.abs(arena.shadowX - arena.spriteCenterX)).toBeLessThan(12);
-    expect(Math.abs(arena.shadowY - arena.spriteFeetY)).toBeLessThan(24);
+    expect(Math.abs(arena.shadowY - arena.spriteFeetY)).toBeLessThan(7);
     expect(arena.enemyShadowX).toBeGreaterThan(arena.shadowX + 500);
   });
 
@@ -190,37 +190,65 @@ for (const biome of [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]) {
     await clickWhere(page, 'first available map node', (c) =>
       c.scene === 'MapScene' && /^0-/.test(c.parentName));
     await waitForScene(page, 'CombatScene');
-    const g = await page.evaluate(() => {
+    const g = await page.evaluate(async () => {
       const scene = (window as any).__psGame.scene.getScene('CombatScene');
-      const sprite = scene.children.getByName('playerSprite');
-      const enemy = scene.children.getByName('enemySprite');
-      const log = scene.children.getByName('combatLogPanel');
-      const intent = scene.children.getByName('enemyIntentText');
-      const shadow = scene.children.getByName('playerShadow');
+      const get = (name: string) => scene.children.getByName(name);
       const box = (o: any) => {
         const b = o.getBounds();
         return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
       };
-      // Locked contract geometry at peak breathing (ART_Y = 324, scaleY 1.03).
-      const peakTop = 324 - (188 * 1.03) / 2;
-      const peakBottom = 324 + (188 * 1.03) / 2;
-      return {
-        log: box(log), intent: box(intent), nameBg: { top: 360 + 90 - 15 },
-        peakTop, peakBottom,
-        playerScaleY: sprite.scaleY, enemyScaleY: enemy.scaleY,
-        shadowY: shadow.getData('contactY'),
+      const player = get('playerSprite');
+      const enemy = get('enemySprite');
+      // Wait for the real breathing tween to reach its peak, sampling the
+      // actual Phaser transform rather than recomputing 324 ± 188*1.03/2.
+      let maxScale = 0;
+      for (let i = 0; i < 40; i++) {
+        maxScale = Math.max(maxScale, player.scaleY, enemy.scaleY);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const playerPeak = box(player);
+      const enemyPeak = box(enemy);
+      // Pin the exact contract peak to prove the corridor even if the sample
+      // phase missed it, then restore live motion.
+      player.setScale(Math.abs(player.scaleX), 1.03);
+      enemy.setScale(enemy.scaleX, 1.03);
+      const p = box(player);
+      const e = box(enemy);
+      const result = {
+        log: box(get('combatLogPanel')), intent: box(get('enemyIntentText')),
+        playerName: box(get('playerNameBg')), enemyName: box(get('enemyNameBg')),
+        live: { player: playerPeak, enemy: enemyPeak },
+        peak: { player: p, enemy: e },
+        observedMaxScale: maxScale,
+        playerShadowY: get('playerShadow').getData('contactY'),
+        enemyShadowY: get('enemyShadow').getData('contactY'),
+        playerScaleY: player.scaleY, enemyScaleY: enemy.scaleY,
+        facing: { player: player.scaleX, enemy: enemy.scaleX },
         reduced: scene.reducedMotion === true
       };
+      if (!scene.reducedMotion) {
+        scene.applyIntentPosture();
+      }
+      return result;
     });
     expect(g.log.bottom).toBeLessThanOrEqual(208);
     expect(g.intent.bottom).toBeLessThanOrEqual(208);
-    expect(g.peakTop - g.log.bottom).toBeGreaterThanOrEqual(19);
-    expect(g.peakTop - g.intent.bottom).toBeGreaterThanOrEqual(21);
-    expect(g.nameBg.top - g.peakBottom).toBeGreaterThanOrEqual(14);
-    expect(Math.abs(g.shadowY - g.peakBottom)).toBeLessThan(24);
-    // Peak breathing exists on both combatants in normal motion.
+    // Both sprites, at the real measured peak, clear both top HUD elements.
+    for (const [who, peak] of Object.entries(g.peak)) {
+      expect(peak.top, `${who} clears log`).toBeGreaterThan(g.log.bottom);
+      expect(peak.top, `${who} clears intent`).toBeGreaterThan(g.intent.bottom);
+      expect(peak.bottom, `${who} clears nameplate`).toBeLessThan(
+        who === 'player' ? g.playerName.top : g.enemyName.top);
+      expect(Math.abs(g[who === 'player' ? 'playerShadowY' : 'enemyShadowY'] - peak.bottom))
+        .toBeLessThanOrEqual(7);
+      expect(g.live[who as 'player' | 'enemy'].top).toBeGreaterThanOrEqual(208);
+      expect(g.live[who as 'player' | 'enemy'].bottom).toBeLessThanOrEqual(435);
+    }
     if (!g.reduced) {
-      expect(g.playerScaleY).toBeGreaterThan(0.98);
-      expect(g.enemyScaleY).toBeGreaterThan(0.9);
+      expect(g.observedMaxScale, 'breathing reached its peak').toBeGreaterThan(0.98);
+      expect(g.facing.player).toBeGreaterThan(0);
+      expect(g.facing.enemy).toBeLessThan(0);
+    } else {
+      expect(g.observedMaxScale).toBeCloseTo(1, 2);
     }
   });

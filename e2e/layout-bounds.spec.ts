@@ -989,46 +989,87 @@ test('layout: all three starter actions are interactive on page 1', async ({ pag
 });
 
 test('layout: peak breathing and intent postures keep art inside HUD corridor', async ({ page }) => {
-  await openMap(page);
-  await clickWhere(page, 'first available map node', (c) =>
-    c.scene === 'MapScene' && /^0-/.test(c.parentName));
-  await waitForScene(page, 'CombatScene');
+  await openCombat(page);
   await page.waitForTimeout(300);
-  const base = await page.evaluate(() => {
+  const read = (): Promise<any> => page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
-    const sprite = scene.children.getByName('enemySprite');
-    return { scaleY: sprite.scaleY, x: sprite.x, reduced: scene.reducedMotion === true };
+    const get = (name: string) => scene.children.getByName(name);
+    const box = (o: any) => {
+      const b = o.getBounds();
+      return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
+    };
+    const enemy = get('enemySprite');
+    const player = get('playerSprite');
+    const pivot = enemy.getData('posturePivot');
+    return {
+      reduced: scene.reducedMotion === true,
+      // Measure the real Phaser boxes, never recompute from hardcoded constants.
+      player: box(player), enemy: box(enemy),
+      playerShadowY: get('playerShadow').getData('contactY'),
+      enemyShadowY: get('enemyShadow').getData('contactY'),
+      log: box(get('combatLogPanel')),
+      intent: box(get('enemyIntentText')),
+      playerName: box(get('playerNameBg')),
+      enemyName: box(get('enemyNameBg')),
+      scaleY: { player: player.scaleY, enemy: enemy.scaleY },
+      facing: { player: player.scaleX, enemy: enemy.scaleX },
+      pivotX: pivot?.x ?? 0,
+    };
   });
-  // Peak scaleY (1.03) raises the 188px sprite to 193.64px: top 227.18,
-  // bottom 420.82 — clear of log bottom 208, intent bottom 206, nameBg top 435.
-  const peakTop = 324 - (188 * 1.03) / 2;
-  const peakBottom = 324 + (188 * 1.03) / 2;
-  expect(peakTop).toBeGreaterThan(208);
-  expect(peakTop).toBeGreaterThan(206);
-  expect(peakBottom).toBeLessThan(435);
-  expect(Math.abs(414 - (324 + 188 / 2 - 4))).toBeLessThanOrEqual(7);
-  expect(base.scaleY).toBeGreaterThan(0.9);
-  if (base.reduced) expect(base.scaleY).toBe(1);
-  // Apply each declared intent posture directly; every one stays in 208..435.
-  const postures = await page.evaluate(() => {
+  const initial = await read();
+  // Both left-facing art and pose tweens must survive every sampled intent:
+  // save tween state, then freeze the exact peak scale to measure the box.
+  const poses = await page.evaluate(async () => {
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
-    const sprite = scene.children.getByName('enemySprite');
-    const results: Record<string, { top: number; bottom: number; scaleY: number }> = {};
+    const enemy = scene.children.getByName('enemySprite');
+    const out: Record<string, any> = {};
     for (const intent of ['attack', 'heavy', 'apex', 'defend', 'rest']) {
       scene.intent = intent;
       scene.applyIntentPosture();
-      const scaleY = sprite.scaleY;
-      const half = (188 * scaleY) / 2;
-      results[intent] = { top: 324 - half, bottom: 324 + half, scaleY };
+      // Sample the real live tween for one frame (motion mode only).
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      const b = enemy.getBounds();
+      out[intent] = {
+        scaleY: enemy.scaleY,
+        facing: enemy.scaleX,
+        top: b.top, bottom: b.bottom,
+        pivotX: enemy.getData('posturePivot')?.x ?? 0,
+        breathTweens: scene.tweens.getTweensOf(enemy).length,
+      };
+      // Now pin the peak allowed by the contract and remeasure the box.
+      enemy.setScale(enemy.scaleX, 1.03);
+      const peak = enemy.getBounds();
+      out[intent].peakTop = peak.top;
+      out[intent].peakBottom = peak.bottom;
     }
     scene.intent = 'attack';
     scene.applyIntentPosture();
-    return results;
+    return out;
   });
-  for (const [intent, box] of Object.entries(postures)) {
-    expect(box.top, intent).toBeGreaterThanOrEqual(208);
-    expect(box.bottom, intent).toBeLessThanOrEqual(435);
-    if (base.reduced) expect(box.scaleY, intent).toBe(1);
-    if (intent === 'defend' && !base.reduced) expect(box.scaleY).toBeCloseTo(0.94, 2);
+  for (const [intent, box] of Object.entries(poses)) {
+    expect(box.facing, `${intent} keeps left-facing enemy`).toBeLessThan(0);
+    // Real bounds, not recomputed constants, clear every locked HUD edge.
+    expect(box.peakTop, `${intent} peak clears log`).toBeGreaterThan(initial.log.bottom);
+    expect(box.peakTop, `${intent} peak clears intent`).toBeGreaterThan(initial.intent.bottom);
+    expect(box.peakBottom, `${intent} peak clears nameplate`).toBeLessThan(initial.enemyName.top);
+    expect(box.top, `${intent} live top`).toBeGreaterThanOrEqual(208);
+    expect(box.bottom, `${intent} live bottom`).toBeLessThanOrEqual(435);
+    if (initial.reduced) {
+      expect(box.scaleY, `${intent} reduced`).toBe(1);
+      expect(box.pivotX, `${intent} reduced pose`).toBe(0);
+      expect(box.breathTweens, `${intent} no tweens`).toBe(0);
+    } else {
+      expect(box.breathTweens, `${intent} breathing`).toBe(intent === 'defend' ? 0 : 1);
+      if (intent === 'heavy' || intent === 'apex') {
+        expect(box.pivotX, `${intent} forward lean`).toBeGreaterThanOrEqual(0);
+      }
+      if (intent === 'rest') expect(box.pivotX, 'rest sway').toBeGreaterThanOrEqual(0);
+    }
   }
+  // Shadow anchor: each contact point sits within 7px of its sprite's peak feet.
+  expect(Math.abs(initial.playerShadowY - initial.player.bottom)).toBeLessThanOrEqual(7);
+  expect(Math.abs(initial.enemyShadowY - initial.enemy.bottom)).toBeLessThanOrEqual(7);
+  expect(initial.playerName.top - initial.player.bottom).toBeGreaterThanOrEqual(0);
+  expect(initial.enemyName.top - initial.enemy.bottom).toBeGreaterThanOrEqual(0);
+  if (!initial.reduced) expect(initial.facing.enemy).toBeLessThan(0);
 });

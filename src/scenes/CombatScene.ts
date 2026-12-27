@@ -85,13 +85,17 @@ export function intentPosture(
   switch (intent) {
     case 'heavy':
     case 'apex':
-      return { scaleY: 1.03, leanX: 7, sway: false };
+      // Forward charging lean (applied to the child pivot so it follows the
+      // mirrored, left-facing enemy toward the player).
+      return { scaleY: 0.94, leanX: 7, sway: false };
     case 'defend':
+      // Hunkered crouch: no breathing until the posture clears.
       return { scaleY: 0.94, leanX: 0, sway: false };
     case 'rest':
-      return { scaleY: 1, leanX: 0, sway: true };
+      return { scaleY: 0.94, leanX: 0, sway: true };
     default:
-      return { scaleY: 1.03, leanX: 0, sway: false };
+      // Attack and every unknown intent keep the normal breathing cycle.
+      return { scaleY: 0.94, leanX: 0, sway: false };
   }
 }
 
@@ -548,6 +552,7 @@ export class CombatScene extends Phaser.Scene {
     // Name with background
     const nameBg = this.add.rectangle(x, y + 90, 180, 30, 0x1a1a1a, 0.8);
     nameBg.setStrokeStyle(1, color, 0.5);
+    nameBg.setName(isPlayer ? 'playerNameBg' : 'enemyNameBg');
     
     this.add.text(x, y + 90, combatant.name.toUpperCase(), {
       fontSize: '18px',
@@ -589,6 +594,16 @@ export class CombatScene extends Phaser.Scene {
     art.setAlpha(1);
     art.setName(isPlayer ? 'playerSprite' : 'enemySprite');
     art.setData('homeX', x);
+    // A child pivot carries posture lean/sway so it never fights the outer
+    // sprite's attack lunge and hit-recoil x tweens (which target art.x).
+    const sourceChildren = Array.isArray(art.list) ? art.list.slice() : [];
+    if (sourceChildren.length > 0) {
+      const pivot = this.add.container(0, 0).setName('posturePivot');
+      pivot.add(sourceChildren);
+      art.add(pivot);
+      art.setData('posturePivot', pivot);
+    }
+    art.setData('facing', isPlayer ? 1 : -1);
 
     if (isPlayer && !this.reducedMotion) {
       // Idle breathing; the enemy's breathing is driven by its intent posture.
@@ -621,28 +636,36 @@ export class CombatScene extends Phaser.Scene {
       this.enemyBreathTween.stop();
       this.enemyBreathTween = undefined;
     }
-    art.setScale(1, 1);
-    const homeX = art.getData('homeX');
-    if (typeof homeX === 'number' && Number.isFinite(homeX)) art.x = homeX;
-    else if (typeof homeX === 'string' && Number.isFinite(Number(homeX))) art.x = Number(homeX);
+    // Never overwrite scaleX: drawSpecies mirrors the enemy with scaleX=-1.
+    // Scale only the vertical axis so the creature keeps facing the player.
+    const facing = typeof art.getData('facing') === 'number'
+      ? art.getData('facing') as number
+      : (art.scaleX < 0 ? -1 : 1);
+    if (Number.isFinite(facing)) art.setScale(facing < 0 ? -1 : 1, art.scaleY);
+    const pivot = art.getData('posturePivot');
+    const poseTarget: Phaser.GameObjects.Container =
+      pivot instanceof Phaser.GameObjects.Container ? pivot : art;
+    poseTarget.x = 0;
     const pose = intentPosture(this.intent ?? 'attack', this.reducedMotion);
-    art.setScale(1, pose.scaleY);
+    art.setScale(art.scaleX, pose.scaleY);
     if (pose.sway) {
       this.enemyPoseTween = this.tweens.add({
-        targets: art, x: art.x + 4, duration: 1300,
+        targets: poseTarget, x: 4, duration: 1300,
         ease: 'Sine.easeInOut', yoyo: true, repeat: -1
       });
     } else if (pose.leanX > 0) {
-      // Forward charging lean: a small horizontal shift only (never y).
+      // Forward charging lean: a small horizontal shift on the child pivot,
+      // never on the outer container that owns lunge/recoil tweens.
       this.enemyPoseTween = this.tweens.add({
-        targets: art, x: art.x + pose.leanX, duration: 900,
+        targets: poseTarget, x: pose.leanX, duration: 900,
         ease: 'Sine.easeInOut', yoyo: true, repeat: -1
       });
     }
     if (!this.reducedMotion && this.intent !== 'defend') {
-      // Breathing continues on top of the lean/sway, peaking at scaleY 1.03.
+      // Breathing runs on every non-defend intent, including heavy/apex:
+      // a full 0.94 -> 1.03 yoyo cycle rather than a 1.03 -> 1.03 no-op.
       this.enemyBreathTween = this.tweens.add({
-        targets: art, scaleY: 1.03, duration: 1400, delay: 450,
+        targets: art, scaleY: 1.03, duration: 1400,
         ease: 'Sine.easeInOut', yoyo: true, repeat: -1
       });
     }

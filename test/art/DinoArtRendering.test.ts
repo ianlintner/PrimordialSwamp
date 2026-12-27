@@ -13,13 +13,14 @@ import {
   isGroundedClade,
   type SpeciesClade,
 } from "@/art/DinoArt";
-import { deriveInk, makeTones, Painter, shade } from "@/art/DinoArtPrimitives";
+import { deriveInk, contourBand, makeTones, Painter, polygonArea, shade } from "@/art/DinoArtPrimitives";
 
 /** Minimal Phaser-like scene/graphics recorder: captures every drawn point. */
 class RecordingGraphics {
   points: Array<{ x: number; y: number }> = [];
   styles: number[] = [];
   strokeWidths: number[] = [];
+  filledPolygons: Array<Array<{ x: number; y: number }>> = [];
   scale = 1;
   scene: RecordingScene;
   constructor(scene: RecordingScene) {
@@ -47,6 +48,7 @@ class RecordingGraphics {
   }
   fillPoints(pts: Array<{ x: number; y: number }>) {
     this.capture(pts);
+    if (pts.length >= 3) this.filledPolygons.push(pts.map((p) => ({ ...p })));
     return this;
   }
   strokePoints(pts: Array<{ x: number; y: number }>) {
@@ -278,6 +280,20 @@ describe("DinoArt rendering", () => {
       expect(shadowPaints, `${clade} contour shading`).toBeGreaterThanOrEqual(1);
       // Thin rim strokes (< 3px) sit alongside body-fill outlines (>= 3px).
       expect(g.strokeWidths.some((w) => w > 0 && w < 3), `${clade} rim width`).toBe(true);
+      // Articulated joints are present in every clade renderer, including
+      // pterosaur, marine reptile, shark, arthropod and turtle.
+      expect(p.jointCount, `${clade} articulated joints`).toBeGreaterThanOrEqual(1);
+      // Every collected upper edge must produce a real, nonzero-area band:
+      // sorting vertices or insetting two-point edges to their midpoint would
+      // silently collapse the shading to a line.
+      for (const edge of p.upperEdges) {
+        expect(polygonArea(contourBand(edge, 2.4)), `${clade} contour area`).toBeGreaterThan(1);
+      }
+      const realContours = g.filledPolygons.filter(
+        (poly) => p.upperEdges.some((edge) => poly.length === edge.length * 2),
+      );
+      expect(realContours.length, `${clade} painted contour bands`).toBeGreaterThanOrEqual(1);
+      expect(realContours.some((poly) => polygonArea(poly) > 1), `${clade} nonzero contour`).toBe(true);
     }
   });
 

@@ -106,22 +106,54 @@ export function jointAt(name: JointName): number {
 }
 
 /**
- * Return a narrow band that hugs the upper edge of a contour polyline: the
- * original points followed by inset copies (toward the polygon centroid).
+ * Return a narrow, non-self-intersecting band that hugs the upper edge of a
+ * contour polyline. The boundary order is preserved (never re-sorted): moving
+ * points between edges reverses the winding and collapses the band to zero
+ * area on two-vertex contours. Each vertex is inset along the average of its
+ * adjacent edge normals, pointing toward the polygon's interior.
  * Used for secondary dorsal/belly contour shading without changing silhouette.
  */
 export function contourBand(points: Point[], thickness = 2): Point[] {
-  if (!points.length) return [];
+  if (points.length < 2) return [];
   const cx = points.reduce((n, p) => n + p.x, 0) / points.length;
   const cy = points.reduce((n, p) => n + p.y, 0) / points.length;
-  const upper = [...points].sort((a, b) => a.y - b.y).slice(0, Math.max(2, Math.ceil(points.length / 2)));
-  const inset = upper.map((p) => {
-    const dx = cx - p.x;
-    const dy = cy - p.y;
-    const len = Math.hypot(dx, dy) || 1;
-    return pt(p.x + (dx / len) * thickness, p.y + (dy / len) * thickness);
+  const inset = points.map((p, index) => {
+    const prev = points[Math.max(0, index - 1)];
+    const next = points[Math.min(points.length - 1, index + 1)];
+    // Perpendicular to the local edge, biased toward the centroid: keeps the
+    // band on the inside even for near-horizontal or degenerate edges.
+    const ex = next.x - prev.x;
+    const ey = next.y - prev.y;
+    const edge = Math.hypot(ex, ey) || 1;
+    let nx = -ey / edge;
+    let ny = ex / edge;
+    if (nx * (cx - p.x) + ny * (cy - p.y) < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    // Fall back to the centroid direction for collapsed (two-point) edges.
+    const toCx = cx - p.x;
+    const toCy = cy - p.y;
+    const len = Math.hypot(toCx, toCy) || 1;
+    if (Math.hypot(ex, ey) < 0.001) {
+      nx = toCx / len;
+      ny = toCy / len;
+    }
+    return pt(p.x + nx * thickness, p.y + ny * thickness);
   });
-  return [...upper, ...inset.reverse()];
+  return [...points, ...inset.reverse()];
+}
+
+/** Signed area of a polygon; used by tests to prove shading bands are real. */
+export function polygonArea(points: Point[]): number {
+  if (points.length < 3) return 0;
+  let twice = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    twice += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(twice) / 2;
 }
 
 /** Painter wraps a Phaser Graphics with palette-aware fill/ink primitives. */
@@ -150,8 +182,21 @@ export class Painter {
     outlineColor: ToneName = "ink",
   ): void {
     if (points.length >= 3 && (color === "body" || color === "accent" || color === "belly" || color === "shadow")) {
-      const sorted = [...points].sort((a, b) => a.y - b.y);
-      this.upperEdges.push(sorted.slice(0, Math.max(2, Math.ceil(sorted.length / 2))));
+      // Walk the polygon boundary in order and collect the lit upper chain:
+      // every vertex at or above the vertical midpoint, plus its neighbours.
+      // Never sort — sorting scrambles winding and gives zero-area bands.
+      const ys = points.map((p) => p.y);
+      const midY = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const upper: Point[] = [];
+      for (let i = 0; i < points.length; i++) {
+        const prev = points[(i - 1 + points.length) % points.length];
+        const cur = points[i];
+        const next = points[(i + 1) % points.length];
+        if (cur.y <= midY || prev.y <= midY || next.y <= midY) {
+          if (upper[upper.length - 1] !== cur) upper.push(cur);
+        }
+      }
+      if (upper.length >= 2) this.upperEdges.push(upper);
     }
     if (outline > 0) {
       this.stroke(outlineColor, outline * 2);
@@ -236,12 +281,14 @@ export class Painter {
 
   /** Secondary contour shading band tucked under the lit upper edge. */
   contour(points: Point[], color: ToneName = "shadow", alpha = 0.55): void {
+    if (points.length >= 2 && !this.upperEdges.includes(points)) this.upperEdges.push(points);
     const band = contourBand(points, 2.4);
     if (band.length >= 3) this.flat(band, color, alpha);
   }
 
   /** Small articulated disc at a limb pivot, half shadow / half lit. */
   articul(x: number, y: number, radius: number): void {
+    this.jointCount++;
     this.flatEll(x, y + radius * 0.28, radius * 2, radius * 1.5, "shadow", 0.7);
     this.circ(x, y, radius, "body", 0.9);
     this.flatEll(x - radius * 0.2, y - radius * 0.35, radius, radius * 0.7, "highlight", 0.85);
@@ -249,6 +296,8 @@ export class Painter {
 
   /** Collected upper contours, used for the final rim-light pass. */
   readonly upperEdges: Point[][] = [];
+  /** Number of articulated pivot discs painted by this renderer. */
+  jointCount = 0;
 
   /**
    * Final pass: lay a thin bright rim on each upper contour and a soft
@@ -311,7 +360,9 @@ export function limb(
   p.rim([pt(from.x - width * 0.32, from.y - 0.6), pt(to.x - width * 0.32, to.y - 0.6)], 0.8);
 }
 
-/** Three-toed foot planted at the ground baseline. */
+/**
+ * Three-toed foot planted at the ground baseline.
+ */
 export function foot(
   p: Painter,
   x: number,

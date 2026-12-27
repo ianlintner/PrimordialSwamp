@@ -108,11 +108,22 @@ function swampTrees(
     const centreDamp = 0.55 + (Math.abs(x - w / 2) / (w / 2)) * 0.45;
     g.fillStyle(trunk, 0.75 * centreDamp);
     g.fillTriangle(x - width, groundY, x + width, groundY, x + (random() - 0.5) * 8, groundY - height);
+    // Silhouette edge contrast: a dark ink edge and a sunlit rim on the
+    // water-facing side of each trunk lift the canopy off the misty backdrop.
+    g.lineStyle(1.8, 0x13251f, 0.7 * centreDamp);
+    g.lineBetween(x - width, groundY, x, groundY - height);
+    g.lineStyle(1.2, 0xbfe4cf, 0.55 * centreDamp);
+    g.lineBetween(x + width * 0.7, groundY, x + 1, groundY - height);
     for (let layer = 0; layer < 3; layer++) {
       const cy = groundY - height + layer * (height * 0.16);
       const spread = width * (2.6 - layer * 0.45);
       g.fillStyle(canopy, (0.4 + layer * 0.12) * centreDamp);
       g.fillEllipse(x, cy, spread * 2, 20 + layer * 6);
+      // Crisp canopy crown rim and dark underside edge.
+      g.lineStyle(1.6, 0x13251f, 0.6 * centreDamp);
+      g.lineBetween(x - spread, cy + 8, x + spread, cy + 8);
+      g.lineStyle(1.3, 0xbfe4cf, (0.35 + layer * 0.11) * centreDamp);
+      g.lineBetween(x - spread * 0.8, cy - 7, x + spread * 0.8, cy - 7);
     }
     // Knees / roots at the waterline.
     for (let k = -1; k <= 1; k++) {
@@ -411,7 +422,14 @@ export function createCombatBackdrop(
   } else {
     // Lush Mesozoic prairie: layered fern fronds, cycad crowns and Araucaria
     // canopy silhouettes against a warm sunlit horizon (no brown mesa blocks).
-    mesozoicFoliage(midG, w, 460, 0x35432a, 0x537a3c, 0x9fc06a, random);
+    // A warm halo behind the foliage makes the fronds read as backlit, not as
+    // flat dark triangles on a brown sky.
+    for (let i = 0; i < 9; i++) {
+      const x = (i + 0.5) * (w / 9) + (random() - 0.5) * 90;
+      midG.fillStyle(0xe8bd7c, 0.12);
+      midG.fillEllipse(x, 420, 260, 180);
+    }
+    mesozoicFoliage(midG, w, 460, 0x35432a, 0x537a3c, 0xbfe08a, random);
   }
 
   const floorY = Math.round(h / 2) + 60;
@@ -453,8 +471,20 @@ export function createCombatBackdrop(
   }
 
   const detailG = make('arena:detail');
-  const fernColor = options.biome === BiomeType.FERN_PRAIRIES ? 0x6f9c50 : palette.fern;
+  const fernColor = options.biome === BiomeType.FERN_PRAIRIES ? 0x9ad46a : palette.fern;
   fernThicket(detailG, w, h, floorY + 6, fernColor, random);
+  if (options.biome === BiomeType.FERN_PRAIRIES) {
+    // A few larger, backlit fern fans at the prairie edges make the layered
+    // frond silhouette unmistakable without encroaching on the fighters.
+    for (let i = 0; i < 16; i++) {
+      const x = i < 8 ? 20 + random() * 190 : w - 20 - random() * 190;
+      const size = 70 + random() * 90;
+      detailG.fillStyle(0xe8bd7c, 0.1);
+      detailG.fillEllipse(x, h - 30, size * 1.3, size * 0.4);
+      fern(detailG, x, h - 28, size, 0x9ad46a, random() > 0.5);
+      fern(detailG, x, h - 28, size * 0.78, 0x537a3c, random() > 0.5);
+    }
+  }
   if (options.biome === BiomeType.COASTAL_WETLANDS) {
     // Foreground reeds at the edges, clear of the centre combatants.
     for (let i = 0; i < 22; i++) {
