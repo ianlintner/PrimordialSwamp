@@ -173,35 +173,6 @@ test('the unchosen stops leave the portrait list after a pick', async ({ page })
 });
 
 test('a second run in the same page can enter its first stop', async ({ page }) => {
-  await page.goto(`/?seed=${SEED}-second`);
-  await waitForScene(page, 'MenuScene');
-  await page.waitForTimeout(800);
-  await clickWhere(page, 'START NEW RUN', (candidate) =>
-    candidate.scene === 'MenuScene' && candidate.label.includes('START NEW RUN')
-  );
-  await pickSpeciesAndStart(page);
-
-  // Push the reused scene to depth 2+ the way a real second column would:
-  // take the first fossil stop, then a column-1 stop.
-  await page.evaluate(() => {
-    const scene = (window as any).__psGame.scene.getScene('MapScene');
-    const node = (scene.nodes as any[][])[0]?.[0];
-    if (node) node.type = 'resource';
-  });
-  await clickWhere(page, 'first stop', (c) => c.scene === 'MapScene' && c.parentName === '0-0');
-  await page.waitForTimeout(700);
-  await page.evaluate(() => {
-    const scene = (window as any).__psGame.scene.getScene('MapScene');
-    const lit = ((scene.nodes as any[][])[1] ?? []).filter((n: any) => n.available && !n.visited);
-    lit.forEach((n: any) => { n.type = 'resource'; });
-  });
-  const nextId = await page.evaluate(() => {
-    const scene = (window as any).__psGame.scene.getScene('MapScene');
-    return ((scene.nodes as any[][])[1] ?? []).find((n: any) => n.available && !n.visited)?.id ?? null;
-  });
-  expect(nextId, 'column 1 has a lit stop').toBeTruthy();
-  await clickWhere(page, 'column 1 stop', (c) =>
-    c.scene === 'MapScene' && c.parentName test('a second run in the same page can enter its first stop', async ({ page }) => {
   await reachMap(page, `${SEED}-second`);
 
   // Push the reused scene to depth 2 the way a real run would: a fossil first
