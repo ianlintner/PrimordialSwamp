@@ -75,15 +75,11 @@ async function takeStop(page: Page, id: string): Promise<void> {
   await waitForScene(page, 'MapScene');
 }
 
-/**
- * One-based depth shown on the HUD and in the save, derived the same way
- * MapScene does (`liveFrontierColumn() + 1`). `currentColumn` is the 0-based
- * column index of the frontier; a taken column 1 leaves it at 1 (depth 2/5).
- */
+/** The depth the HUD shows. `currentColumn` counts from 0. */
 async function hudDepth(page: Page): Promise<number> {
   return page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('MapScene');
-    return scene.liveFrontierColumn() + 1;
+    return scene.currentColumn + 1;
   });
 }
 
@@ -126,7 +122,7 @@ test('a taken column goes dark for good and depth never decreases [phone]', asyn
     const nodes = scene.nodes as any[][];
     const save = JSON.parse(localStorage.getItem('primordial_swamp_save_v1') ?? 'null');
     return {
-      depth: scene.liveFrontierColumn() + 1,
+      depth: scene.currentColumn + 1,
       savedDepth: save?.currentRun?.depth,
       columnOne: (nodes[1] ?? []).map((n: any) => ({ id: n.id as string, available: n.available, visited: n.visited }))
     };
@@ -143,12 +139,12 @@ test('a taken column goes dark for good and depth never decreases [phone]', asyn
   // sibling is refused by the shared gate, and depth does not move.
   const refused = await page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('MapScene');
-    const before = scene.liveFrontierColumn();
+    const before = scene.currentColumn;
     for (const stop of ((scene.nodes as any[][])[1] ?? [])) {
       if (stop.available || stop.visited) continue;
       scene.selectNode(stop);
     }
-    return { before, after: scene.liveFrontierColumn() };
+    return { before, after: scene.currentColumn };
   });
   expect(refused.after, 'a passed stop does not move depth').toBe(refused.before);
 
@@ -167,7 +163,7 @@ test('a taken column goes dark for good and depth never decreases [phone]', asyn
     const scene = (window as any).__psGame.scene.getScene('MapScene');
     const nodes = scene.nodes as any[][];
     return {
-      depth: scene.liveFrontierColumn() + 1,
+      depth: scene.currentColumn + 1,
       savedDepth: JSON.parse(localStorage.getItem('primordial_swamp_save_v1') ?? 'null')?.currentRun?.depth,
       alreadyVisited: (nodes[1] ?? []).filter((n: any) => n.visited).map((n: any) => n.id as string),
       litBehind: [] as string[]
@@ -228,7 +224,7 @@ test('a second run in the same page can enter its first stop [phone]', async ({ 
   const fresh = await page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('MapScene');
     return {
-      depth: scene.liveFrontierColumn(),
+      depth: scene.currentColumn,
       lit: ((scene.nodes as any[][])[0] ?? [])
         .filter((n: any) => n.available && !n.visited)
         .map((n: any) => n.id as string)
@@ -246,7 +242,7 @@ test('a second run in the same page can enter its first stop [phone]', async ({ 
         visited: scene.nodes?.[0]?.[0]?.visited === true,
         // The HUD's one-based depth: taking the run's first (column 0) stop
         // leaves the frontier at column 0, shown as Depth 1/5.
-        depth: scene.liveFrontierColumn() + 1
+        depth: scene.currentColumn + 1
       };
     }), { timeout: 15_000, message: 'the second run can take its first stop' })
     .toEqual({ visited: true, depth: 1 });
