@@ -194,7 +194,15 @@ async function openFernPrairiesCombat(page: Page, reducedMotion = false): Promis
   if (reducedMotion) {
     await page.evaluate(() => {
       const key = 'primordial_swamp_save_v1';
-      const save = JSON.parse(localStorage.getItem(key) ?? '{}');
+      const raw = localStorage.getItem(key);
+      if (!raw) throw new Error('no saved run to attach reducedMotion to');
+      const save = JSON.parse(raw);
+      if (!save.settings || typeof save.settings !== 'object') {
+        throw new Error('save.settings is missing — save schema changed?');
+      }
+      if (!save.settings.accessibility || typeof save.settings.accessibility !== 'object') {
+        throw new Error('save.settings.accessibility is missing — save schema changed?');
+      }
       save.settings.accessibility.reducedMotion = true;
       localStorage.setItem(key, JSON.stringify(save));
     });

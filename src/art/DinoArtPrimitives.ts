@@ -123,21 +123,51 @@ export function contourBand(points: Point[], thickness = 2): Point[] {
   return [...points, ...shifted.reverse()];
 }
 
-/** Do two segments properly cross? */
+/** Common value of the orientation test: >0, <0 or 0 = collinear. */
+function orient(p: Point, q: Point, r: Point): number {
+  return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+}
+
+/** Is `r` inside the axis-aligned bounding box of segment pq (tolerance eps)? */
+function within(p: Point, q: Point, r: Point, eps = 1e-9): boolean {
+  return r.x >= Math.min(p.x, q.x) - eps && r.x <= Math.max(p.x, q.x) + eps
+    && r.y >= Math.min(p.y, q.y) - eps && r.y <= Math.max(p.y, q.y) + eps;
+}
+
+/**
+ * Do two segments intersect at all? This counts PROPER crossings, collinear
+ * overlap (two segments lying on top of each other) and endpoint/touching
+ * intersections — not just strict sign flips. The old strict `d1>0 && d2<0`
+ * predicate returned false for a collinear overlap or a T-touch, which let
+ * degenerate axis-aligned contour bands slip past the fold guard.
+ */
 export function segmentsCross(
   a: Point, b: Point, c: Point, d: Point,
 ): boolean {
-  const cross = (p: Point, q: Point, r: Point): number =>
-    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-  const d1 = cross(a, b, c);
-  const d2 = cross(a, b, d);
-  const d3 = cross(c, d, a);
-  const d4 = cross(c, d, b);
-  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
-    && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+  const d1 = orient(a, b, c);
+  const d2 = orient(a, b, d);
+  const d3 = orient(c, d, a);
+  const d4 = orient(c, d, b);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+    && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  // Collinear / touching cases: an endpoint of one segment lies on the other.
+  const eps = 1e-9;
+  if (Math.abs(d1) <= eps && within(a, b, c)) return true;
+  if (Math.abs(d2) <= eps && within(a, b, d)) return true;
+  if (Math.abs(d3) <= eps && within(c, d, a)) return true;
+  if (Math.abs(d4) <= eps && within(c, d, b)) return true;
+  return false;
 }
 
-/** True when any two non-adjacent edges of the closed polygon cross. */
+/**
+ * True when the closed polygon is not simple: any two non-adjacent edges
+ * touch, cross, or overlap collinearly.
+ *
+ * Adjacent edges legitimately share a vertex, so they are excluded; the
+ * first and last edge are adjacent too. For a contour band, this catches a
+ * folded band, a zero-width strip and a band whose reversed copy lies on
+ * top of its own top edge (collinear overlap) — not just strict crossings.
+ */
 export function polygonSelfIntersects(points: Point[]): boolean {
   const n = points.length;
   if (n < 4) return false;
@@ -153,34 +183,56 @@ export function polygonSelfIntersects(points: Point[]): boolean {
 }
 
 /**
- * The lit top edge of a polygon: ONE contiguous run of boundary vertices
- * around the polygon's highest point (most negative y = "up" in screen
- * space). The run extends from the top while each successive vertex stays
- * within ~a third of the polygon's vertical span below the top, so a tall
- * dome keeps a long lit ridge and a flat box keeps only its top edge — and
- * the belly/underside is never included. The run is trimmed to the longest
- * prefix whose contour band is a simple polygon. Returns an empty array
- * when no run has two distinct vertices.
+ * The lit top edge of a polygon: ONE contiguous boundary run that LEADS WITH
+ * the polygon's highest point (most negative y = "up" in screen space).
+ *
+ * The first vertex is always the apex (the highest vertex). The run grows
+ * from the apex along the boundary while vertices stay within ~a third of the
+ * polygon's vertical span below it, so a tall dome keeps a long lit ridge, a
+ * flat box lights only its top edge, and the belly/underside is never
+ * included. If the apex's neighbours are both below that band (a pointed fin
+ * or back ridge), the top edge is the apex plus its HIGHER neighbour. The
+ * run is trimmed to the longest prefix whose contour band is a simple polygon
+ * (no crossing, no collinear overlap). Returns an empty array when no band is
+ * available.
+ *
+ * Idempotent: an apex-first chain whose vertices are all lit and whose band
+ * is simple is returned unchanged, so `finishRim` may re-pass a chain through
+ * `contour` without shrinking it.
  */
 export function topChain(points: Point[]): Point[] {
   const n = points.length;
-  if (n < 3) return [];
+  if (n < 2) return [];
+  if (n === 2) {
+    // A single edge is a top chain iff it is the apex and its neighbour,
+    // already ordered apex-first, and its band is simple.
+    const apexIsFirst = points[0].y <= points[1].y;
+    const ordered = apexIsFirst ? points : [points[1], points[0]];
+    return polygonSelfIntersects(contourBand(ordered, 2.4)) ? [] : ordered;
+  }
   const ys = points.map((p) => p.y);
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
   const span = maxY - minY;
   if (span <= 0) return [];
-  // Allow the chain to reach one quarter of the way down the shape (with a
+  // Allow the chain to reach one third of the way down the shape (with a
   // minimum of 1.5 design units so a flat-topped shape still gets a legible
   // lit edge, and an epsilon so exact ties at the top join the run).
   const limit = minY + Math.max(1.5, span * 0.35) + 1e-6;
   const lit = points.map((p) => p.y <= limit);
+  // The apex is the lowest-index argmin of y (deterministic).
   let top = 0;
   for (let i = 1; i < n; i++) if (points[i].y < points[top].y) top = i;
-  if (!lit[top]) return [];
-  // Grow the lit run around `top` in both circular directions. The run spans
-  // the forward stretch plus the backward stretch, sharing the apex vertex;
-  // clamp to n - 1 so a fully-lit polygon never repeats its own first point.
+  // Idempotence: a chain that ALREADY starts at the apex with every vertex
+  // lit (e.g. the output of a previous topChain, as finishRim re-passes it
+  // through contour) is returned unchanged when its band is simple.
+  if (top === 0 && lit.every(Boolean)
+    && !polygonSelfIntersects(contourBand(points, 2.4))) {
+    return points.slice();
+  }
+  // Count the lit vertices reachable from the apex along the boundary in each
+  // direction. The apex itself is always lit (y === minY <= limit), so no
+  // separate dead guard is needed.
   const stretch = (step: number): number => {
     let c = 0;
     let i = (top + step + n) % n;
@@ -192,27 +244,36 @@ export function topChain(points: Point[]): Point[] {
   };
   const forward = stretch(1);
   const backward = stretch(-1);
-  const runLen = Math.min(n - 1, 1 + forward + backward);
-  if (runLen >= 2) {
-    // Start at the far end of the backward stretch, walk forward to the top,
-    // then keep going through the forward stretch.
-    const out: Point[] = [];
-    for (let k = backward; k >= 0; k--) out.push(points[(top - k + n) % n]);
-    for (let k = 1; k <= forward; k++) out.push(points[(top + k) % n]);
-    const run = out.slice(0, runLen);
-    // A chain whose band would fold over itself (a non-monotone dog-leg) is
-    // trimmed to the longest prefix that still yields a simple band.
-    for (let len = run.length; len >= 2; len--) {
-      const candidate = run.slice(0, len);
-      if (!polygonSelfIntersects(contourBand(candidate, 2.4))) return candidate;
-    }
-    return [];
+  // Candidate runs all LEAD WITH the apex: if both sides are lit we take the
+  // longer of the two (a tie keeps the forward side, deterministic), never a
+  // two-sided run whose first element would not be the apex.
+  const build = (step: number, count: number): Point[] => {
+    const out: Point[] = [points[top]];
+    for (let k = 1; k <= count; k++) out.push(points[(top + k * step + n) % n]);
+    return out;
+  };
+  const candidates: Point[][] = [];
+  if (forward >= 1) candidates.push(build(1, forward));
+  if (backward >= 1) candidates.push(build(-1, backward));
+  if (candidates.length === 0) {
+    // A pointed apex whose immediate neighbours are both below the lit band
+    // (e.g. a triangular fin/back ridge): the top edge is the apex plus its
+    // HIGHER neighbour. This is the shape's top surface, never the belly —
+    // the neighbour is included only because it is the nearer of the two to
+    // the apex, and the band must still be simple.
+    const prev = points[(top - 1 + n) % n];
+    const next = points[(top + 1) % n];
+    candidates.push(prev.y <= next.y ? [points[top], prev] : [points[top], next]);
   }
-  // A pointed apex (single lit vertex): light the sharper of its two edges,
-  // i.e. include the higher neighbour, so the rim spans one real edge.
-  const prev = points[(top - 1 + n) % n];
-  const next = points[(top + 1) % n];
-  return prev.y <= next.y ? [prev, points[top]] : [points[top], next];
+  // Prefer the longer candidate, then the longest prefix whose band is simple.
+  candidates.sort((a, b) => b.length - a.length);
+  for (const candidate of candidates) {
+    for (let len = candidate.length; len >= 2; len--) {
+      const run = candidate.slice(0, len);
+      if (!polygonSelfIntersects(contourBand(run, 2.4))) return run;
+    }
+  }
+  return [];
 }
 
 /** Signed polygon area (shoelace). Used by tests to prove bands are real. */
@@ -260,7 +321,10 @@ export class Painter {
       // the old "at or above the midpoint" rule caught every vertex and lit
       // the belly too.
       const chain = topChain(points);
-      if (chain.length >= 2) this.upperEdges.push(chain);
+      if (chain.length >= 2) {
+        this.upperEdges.push(chain);
+        this.upperSources.push(points.map((q) => ({ ...q })));
+      }
     }
     if (outline > 0) {
       this.stroke(outlineColor, outline * 2);
@@ -343,11 +407,19 @@ export class Painter {
     this.g.strokePoints(points, false, false);
   }
 
-  /** Secondary contour shading band tucked under the lit upper edge. */
+  /**
+   * Secondary contour shading band tucked under the lit upper edge.
+   *
+   * The points are reduced through `topChain` first, so BOTH collected upper
+   * edges and direct call sites (marine reptile dorsal ridge, shark back,
+   * terror-bird wing, arthropod segment shells) only ever paint the top run
+   * starting at the polygon apex — never a diagonal or belly strip. Bands
+   * that would cross, touch or overlap collinearly are dropped.
+   */
   contour(points: Point[], color: ToneName = "shadow", alpha = 0.55): void {
-    const band = contourBand(points, 2.4);
-    // A chain that doubles back on itself would stroke a folded band; drop
-    // it rather than paint a self-intersecting polygon.
+    const chain = topChain(points);
+    if (chain.length < 2) return;
+    const band = contourBand(chain, 2.4);
     if (band.length >= 3 && !polygonSelfIntersects(band)) {
       this.paintedContours.push(band);
       this.flat(band, color, alpha);
@@ -364,6 +436,8 @@ export class Painter {
 
   /** Collected upper contours, used for the final rim-light pass. */
   readonly upperEdges: Point[][] = [];
+  /** Source polygon per upper edge, so tests can compare against its apex. */
+  readonly upperSources: Point[][] = [];
   /** Every valid contour band actually painted by `contour()`. */
   readonly paintedContours: Point[][] = [];
   /** Number of articulated pivot discs painted by this renderer. */

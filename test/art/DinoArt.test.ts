@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import dinosaursData from '@/data/dinosaurs.json';
 import enemiesData from '@/data/enemies.json';
 import { CLADE_FEATURES, CODEX_PANEL_BG, SILHOUETTE_PALETTE, contrastRatio, getSpeciesArtSpec } from '@/art/DinoArt';
-import { JOINTS, RIM_WIDTH, contourBand, jointAt, polygonSelfIntersects, topChain } from '@/art/DinoArtPrimitives';
+import { JOINTS, RIM_WIDTH, contourBand, jointAt, polygonArea, polygonSelfIntersects, segmentsCross, topChain } from '@/art/DinoArtPrimitives';
 
 describe('DinoArt species specs', () => {
   it('has an explicit spec for every playable dinosaur', () => {
@@ -99,5 +99,99 @@ describe('DinoArt species specs', () => {
     expect(boxChain.every((q) => q.y === 0)).toBe(true);
     // The resulting band never folds over itself.
     expect(polygonSelfIntersects(contourBand(chain, 2.4))).toBe(false);
+  });
+
+  it('topChain always leads with the polygon apex and is idempotent', () => {
+    // Every shape: chain[0] must be the apex (the highest vertex), and
+    // re-running topChain must not shrink or reorder it (finishRim re-passes
+    // collected chains through contour()).
+    const shapes: Array<{ label: string; points: Array<{ x: number; y: number }> }> = [
+      {
+        label: 'dome',
+        points: [
+          { x: 0, y: -10 }, { x: 1, y: -20 }, { x: 2, y: -10 },
+          { x: 3, y: 10 }, { x: 4, y: 25 }, { x: 5, y: 10 },
+        ],
+      },
+      {
+        label: 'flat box',
+        points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
+      },
+      {
+        label: 'pointed fin',
+        points: [{ x: -12, y: 2 }, { x: 0, y: -12 }, { x: 12, y: 2 }],
+      },
+      {
+        label: 'marine ridge',
+        points: [{ x: -24, y: -4 }, { x: 20, y: -12 }, { x: 24, y: 8 }],
+      },
+      {
+        label: 'six-point body',
+        points: [
+          { x: -20, y: -6 }, { x: -8, y: -14 }, { x: 10, y: -11 },
+          { x: 18, y: -2 }, { x: 14, y: 12 }, { x: -6, y: 15 }, { x: -20, y: 8 },
+        ],
+      },
+    ];
+    for (const { label, points } of shapes) {
+      const apexY = Math.min(...points.map((q) => q.y));
+      const apex = points.find((q) => q.y === apexY)!;
+      const chain = topChain(points);
+      expect(chain.length, `${label} chain length`).toBeGreaterThanOrEqual(2);
+      // element 0 is the apex itself (not a neighbour, not a later vertex)
+      expect(chain[0], `${label} chain leads with the apex`).toEqual(apex);
+      // and every element is a vertex of the source polygon
+      for (const q of chain) {
+        expect(points.some((s) => s.x === q.x && s.y === q.y), `${label} vertex from source`).toBe(true);
+      }
+      // idempotent: topChain(topChain(p)) === topChain(p)
+      expect(topChain(chain), `${label} idempotent`).toEqual(chain);
+      // And the band is simple and nonzero-area.
+      const band = contourBand(chain, 2.4);
+      expect(polygonArea(band), `${label} band area`).toBeGreaterThan(0);
+      expect(polygonSelfIntersects(band), `${label} band simple`).toBe(false);
+    }
+  });
+
+  it('a pointed apex whose neighbours are below the band still lights only its top edge', () => {
+    // Apex at index 1 (y = -12); its neighbours are y=2 and y=2. The chain
+    // must be the apex plus ONE neighbour (the higher one) — never the
+    // whole polygon.
+    const fin = [{ x: -12, y: 2 }, { x: 0, y: -12 }, { x: 12, y: 2 }];
+    const chain = topChain(fin);
+    expect(chain).toHaveLength(2);
+    expect(chain[0]).toEqual({ x: 0, y: -12 });
+    expect(chain[1].y).toBe(2);
+    expect(polygonSelfIntersects(contourBand(chain, 2.4))).toBe(false);
+  });
+
+  it('the geometry guard treats collinear overlap and touching edges as intersecting', () => {
+    // Collinear overlap (the reviewer's probe): the old strict sign test
+    // returned false.
+    expect(
+      segmentsCross({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 0 }, { x: 15, y: 0 }),
+      'collinear overlap crosses',
+    ).toBe(true);
+    // T-touch: an endpoint of one segment lies on the other.
+    expect(
+      segmentsCross({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 10 }),
+      'T-touch crosses',
+    ).toBe(true);
+    // Proper crossing still detected.
+    expect(
+      segmentsCross({ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 10, y: 0 }),
+      'X crossing',
+    ).toBe(true);
+    // Disjoint segments are not.
+    expect(
+      segmentsCross({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 5 }, { x: 10, y: 5 }),
+      'parallel disjoint',
+    ).toBe(false);
+    // A degenerate zero-width band (reversed copy on top of itself) is
+    // rejected: polygonSelfIntersects sees the collinear overlap.
+    const zeroWidth = contourBand([{ x: 0, y: 0 }, { x: 10, y: 0 }], 0);
+    expect(polygonSelfIntersects(zeroWidth), 'zero-width band rejected').toBe(true);
+    // And a normal 2-vertex band is accepted.
+    expect(polygonSelfIntersects(contourBand([{ x: 0, y: 0 }, { x: 10, y: 0 }], 2.4))).toBe(false);
   });
 });

@@ -114,6 +114,34 @@ async function openMapWithTraits(page: Page, traitIds: string[]): Promise<void> 
   await page.waitForTimeout(700);
 }
 
+/**
+ * Persist `reducedMotion = true` into the current save and reload into the
+ * run's map. Throws a clear message if the save shape is missing instead of
+ * a cryptic "Cannot set properties of undefined" deep inside evaluate().
+ */
+async function persistReducedMotionAndReload(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const key = 'primordial_swamp_save_v1';
+    const raw = localStorage.getItem(key);
+    if (!raw) throw new Error('no saved run to attach reducedMotion to');
+    const save = JSON.parse(raw);
+    if (!save.settings || typeof save.settings !== 'object') {
+      throw new Error('save.settings is missing — save schema changed?');
+    }
+    if (!save.settings.accessibility || typeof save.settings.accessibility !== 'object') {
+      throw new Error('save.settings.accessibility is missing — save schema changed?');
+    }
+    save.settings.accessibility.reducedMotion = true;
+    localStorage.setItem(key, JSON.stringify(save));
+  });
+  await page.reload();
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(800);
+  await clickWhere(page, 'CONTINUE RUN', (c) => c.scene === 'MenuScene' && c.label === 'CONTINUE RUN');
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(700);
+}
+
 /** A fresh save has three starters; unlock the rest so every card shows its kit. */
 async function unlockAllSpecies(page: Page): Promise<void> {
   await page.goto(`/?seed=${SEED}`);
@@ -858,18 +886,7 @@ test('layout: CombatScene art stays put and opaque under reducedMotion', async (
   expect(idle.enemy, 'idle breathing + lean tweens with motion allowed').toBeGreaterThan(0);
 
   // Persist reducedMotion, reload, and replay the same (uncommitted) fight.
-  await page.evaluate(() => {
-    const key = 'primordial_swamp_save_v1';
-    const save = JSON.parse(localStorage.getItem(key) ?? '{}');
-    save.settings.accessibility.reducedMotion = true;
-    localStorage.setItem(key, JSON.stringify(save));
-  });
-  await page.reload();
-  await waitForScene(page, 'MenuScene');
-  await page.waitForTimeout(800);
-  await clickWhere(page, 'CONTINUE RUN', (c) => c.scene === 'MenuScene' && c.label === 'CONTINUE RUN');
-  await waitForScene(page, 'MapScene');
-  await page.waitForTimeout(700);
+  await persistReducedMotionAndReload(page);
   await clickWhere(page, 'first available map node', (c) =>
     c.scene === 'MapScene' && /^0-/.test(c.parentName)
   );
@@ -1106,18 +1123,7 @@ for (const reduced of [false, true]) {
     await openCombat(page);
     if (reduced) {
       // Flip the persisted accessibility setting, reload and resume the run.
-      await page.evaluate(() => {
-        const key = 'primordial_swamp_save_v1';
-        const save = JSON.parse(localStorage.getItem(key) ?? '{}');
-        save.settings.accessibility.reducedMotion = true;
-        localStorage.setItem(key, JSON.stringify(save));
-      });
-      await page.reload();
-      await waitForScene(page, 'MenuScene');
-      await page.waitForTimeout(800);
-      await clickWhere(page, 'CONTINUE RUN', (c) => c.scene === 'MenuScene' && c.label === 'CONTINUE RUN');
-      await waitForScene(page, 'MapScene');
-      await page.waitForTimeout(700);
+      await persistReducedMotionAndReload(page);
       await clickWhere(page, 'first available map node', (c) =>
         c.scene === 'MapScene' && /^0-/.test(c.parentName)
       );
