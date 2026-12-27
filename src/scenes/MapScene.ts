@@ -20,6 +20,7 @@ import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portrai
 import { portraitMapBinding } from '../utils/portraitMapBinding';
 import { medicinalPlantsOutcome, nestOutcome, stormOutcome } from '../utils/mapEventOutcome';
 import { biomeName, normalizeBiome } from '../systems/Biomes';
+import { canEnterNode, nodeColumn, retirePastColumns } from '../utils/mapProgress';
 
 /** Long enough to read a one-line result such as "A sudden storm! Lose 2 HP." */
 const OUTCOME_HOLD_MS = 3500;
@@ -866,6 +867,9 @@ export class MapScene extends Phaser.Scene {
 
   private selectNode(node: MapNodeUI): void {
     if (this.transitioning) return;
+    // Every entry path (mouse, touch, keyboard, portrait panel) reaches this
+    // method; a stale route from an earlier column must never move the run.
+    if (!canEnterNode(node, node.id, this.currentColumn)) return;
     console.log('🎯 Selected node:', node.id, node.type);
     Sfx.getInstance().play('nodeSelect');
 
@@ -883,6 +887,13 @@ export class MapScene extends Phaser.Scene {
       node.type === NodeType.ELITE ||
       node.type === NodeType.BOSS ||
       node.type === NodeType.REST;
+    const takenColumn = nodeColumn(node.id);
+    if (takenColumn !== undefined) {
+      // Keep an uncommitted encounter's own stop lit so a mid-fight reload
+      // still returns to it; every other stop behind us goes dark at once.
+      this.closePastStops(takenColumn, isDeferred ? node.id : undefined);
+      if (isDeferred) this.saveMapState();
+    }
     if (!isDeferred) {
       // Mark as visited
       node.visited = true;
@@ -942,6 +953,27 @@ export class MapScene extends Phaser.Scene {
     this.handleNodeEncounter(node);
   }
   
+  /**
+   * Close a taken column and every earlier one for mouse, touch, keyboard and
+   * portrait routes: all four read the same `available` flag. Saves written
+   * before this rule are sanitised on load through the same helper.
+   */
+  private closePastStops(takenColumn: number, keepId?: string): void {
+    if (!retirePastColumns(this.nodes, takenColumn, keepId)) return;
+    for (const column of this.nodes) {
+      for (const node of column) {
+        if (node.available || node.visited || (keepId && node.id === keepId)) continue;
+        const ring = node.visual.getByName(`ring:${node.id}`);
+        ring?.destroy();
+        const circle = node.visual.getAt(0) as Phaser.GameObjects.Arc | undefined;
+        circle?.disableInteractive();
+        node.visual.setAlpha(0.6);
+      }
+    }
+    this.drawConnections();
+    refreshPortraitBinding();
+  }
+
   private saveMapState(): void {
     // Serialize and save current node states
     const serializableNodes = this.nodes.map(col => 
@@ -1179,7 +1211,11 @@ export class MapScene extends Phaser.Scene {
     const run = GameStateManager.getInstance().getCurrentRun();
     if (run && run.currentNodeId) {
         const [col] = run.currentNodeId.split('-').map(Number);
-        this.currentColumn = col;
+        // Saves from before the one-way rule may still carry lit stops behind
+        // the committed node; close them before the input bindings are built.
+        const furthest = Math.max(col, run.depth - 1, this.currentColumn);
+        this.closePastStops(furthest, run.currentNodeId);
+        this.currentColumn = Math.max(this.currentColumn, furthest);
     }
   }
   

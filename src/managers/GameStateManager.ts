@@ -6,6 +6,7 @@ import { normalizeBiome, DEFAULT_BIOME } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
 import { getUnlockTracker } from '../systems/UnlockTracker';
 import dinosaursData from '../data/dinosaurs.json';
+import { nodeColumn, retirePastColumns } from '../utils/mapProgress';
 
 const STORAGE_KEY = 'primordial_swamp_save_v1';
 
@@ -387,8 +388,11 @@ export class GameStateManager {
     // Node ids are "<column>-<row>"; the column is the one-based depth shown
     // on the HUD, on Game Over and in the victory summary. Combat entry never
     // calls visitNode: only a committed visit advances permanent depth.
-    const column = Number.parseInt(nodeId.split('-')[0], 10);
-    if (Number.isInteger(column) && column >= 0) {
+    const column = nodeColumn(nodeId);
+    if (column !== undefined) {
+      // A taken stop closes its own column and everything before it: no
+      // walking back for another route, so depth can only move forward.
+      retirePastColumns(this.getMapNodes(), column);
       const depth = column + 1;
       run.depth = Math.max(run.depth, depth);
       this.state.metaProgress.statistics.deepestDepth = Math.max(

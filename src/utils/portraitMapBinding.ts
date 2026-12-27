@@ -61,6 +61,7 @@ export function portraitMapBinding(
         heading: 'MAP LEGEND',
         text: 'Combat = fight · Fossil = gather · Event = surprise · ' +
           'Elite = dangerous · Rest = recover · Boss = expedition finale. ' +
+          'Taking a stop closes its column and every earlier one. No going back. ' +
           'Tap a route button to travel.'
       }],
       actions: [
