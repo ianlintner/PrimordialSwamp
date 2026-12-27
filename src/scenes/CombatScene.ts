@@ -568,12 +568,23 @@ export class CombatScene extends Phaser.Scene {
     }
   }
 
-  /** Visible 50% notch on the boss HP bar, drawn once per fight. */
+  /**
+   * Visible 50% notch on the boss HP bar, drawn once per fight.
+   *
+   * The bar is 200px wide and its halfway mark is x itself. The HP readout
+   * (`enemyHealthText`) is centred on the same x, so the notch sits OUTSIDE
+   * the text's band: two short ticks straddling the bar's top and bottom
+   * edges (y ± 18) mark the midpoint without crossing the digits.
+   */
   private drawBossPhaseNotch(x: number, y: number): void {
     if (!this.bossProfile()) return;
-    // The HP bar is 200px wide and centred at x; its halfway mark is x itself.
-    this.add.rectangle(x, y, 2, 24, 0xffffff, 0.9)
+    const tickHeight = 5;
+    const top = this.add.rectangle(x, y - 13, 3, tickHeight, 0xffffff, 0.95)
       .setName('bossPhaseNotch').setDepth(4);
+    top.setData('notchFraction', 0.5).setData('notchX', x).setData('notchY', y - 13);
+    const low = this.add.rectangle(x, y + 13, 3, tickHeight, 0xffffff, 0.95)
+      .setName('bossPhaseNotchLow').setDepth(4);
+    low.setData('notchFraction', 0.5).setData('notchX', x).setData('notchY', y + 13);
   }
 
   private createVsSeparator(width: number, height: number): void {
@@ -642,6 +653,8 @@ export class CombatScene extends Phaser.Scene {
     
     // Status Effects Text. The enemy's EXPOSED badge is hoverable (and
     // tappable) so the TooltipHelper counterplay copy is actually reachable.
+    // It owns its dismissal: pointerout hides it, and updateCombatUI drops it
+    // the moment EXPOSED ends, so a keyboard player cannot keep stale copy.
     const statusText = this.add.text(x, y + 115, '', {
       fontSize: '12px',
       color: '#ffd43b',
@@ -649,16 +662,14 @@ export class CombatScene extends Phaser.Scene {
     }).setOrigin(0.5).setName(isPlayer ? 'playerStatusText' : 'enemyStatusText');
     if (!isPlayer) {
       statusText.setInteractive({ useHandCursor: true });
-      statusText.on('pointerover', () => {
+      const showExposed = () => {
         if (this.enemy.statusEffects.some((e) => e.type === StatusEffectType.EXPOSED)) {
           this.showActionTooltip(statusText.x, statusText.y, 'exposed');
         }
-      });
-      statusText.on('pointerdown', () => {
-        if (this.enemy.statusEffects.some((e) => e.type === StatusEffectType.EXPOSED)) {
-          this.showActionTooltip(statusText.x, statusText.y, 'exposed');
-        }
-      });
+      };
+      statusText.on('pointerover', showExposed);
+      statusText.on('pointerdown', showExposed);
+      statusText.on('pointerout', () => this.hideExposedTooltip());
     }
     
     // Health bar
@@ -1289,6 +1300,9 @@ export class CombatScene extends Phaser.Scene {
     const container = this.add.container(geometry.x, geometry.y);
     container.setName('actionTooltip');
     container.setDepth(100);
+    // Remember which card this is, so only the EXPOSED badge's own pointerout
+    // or status expiry can dismiss it (never an action button's hover).
+    container.setData('tooltipAction', actionType);
 
     // Opaque background: HUD text behind the card can never bleed through.
     const bg = this.add.rectangle(width / 2, height / 2, width, height, GAME_CONFIG.COLORS.BACKGROUND, 1);
@@ -1389,6 +1403,19 @@ export class CombatScene extends Phaser.Scene {
     const tooltip = this.children.getByName('actionTooltip');
     if (tooltip) {
       tooltip.destroy();
+    }
+  }
+
+  /**
+   * Dismiss the EXPOSED hover card only when that card is the one showing.
+   * Action-button tooltips are owned by the button's own pointerout.
+   */
+  private hideExposedTooltip(): void {
+    const tooltip = this.children.getByName('actionTooltip') as
+      | (Phaser.GameObjects.GameObject & { getData?: (key: string) => unknown })
+      | null;
+    if (tooltip && tooltip.getData?.('tooltipAction') === 'exposed') {
+      this.hideActionTooltip();
     }
   }
 
@@ -1865,11 +1892,14 @@ export class CombatScene extends Phaser.Scene {
           this.intent = stunned.intent;
           this.bossPhase = stunned.boss;
         }
-        if (this.bossProfile()) this.updateIntentText();
         // A skipped boss turn still consumes the player's brace: unlike a
         // real attack there is nothing to mitigate, and carrying the flag
-        // would fake counterplay on the next executed apex.
+        // would fake counterplay on the next executed apex. Clear it BEFORE
+        // redrawing the telegraph: `updateIntentText` passes the live flag to
+        // `formatIntentLabel`, which halves the shown damage, so the canvas
+        // would otherwise advertise a brace that no longer exists.
         this.playerDefending = false;
+        if (this.bossProfile()) this.updateIntentText();
         this.startPlayerTurn();
         return;
       }
@@ -2155,6 +2185,11 @@ export class CombatScene extends Phaser.Scene {
     if (enemyStatusText) {
       const effects = this.enemy.statusEffects.map(e => `${e.name}(${e.remainingDuration})`).join(' ');
       enemyStatusText.setText(effects);
+      // EXPOSED ending closes its hover card too: a keyboard player must not
+      // be left reading counterplay copy for a window that already shut.
+      if (!this.enemy.statusEffects.some(e => e.type === StatusEffectType.EXPOSED)) {
+        this.hideExposedTooltip();
+      }
     }
 
     // Keep the saved run truthful after every combat action. A reload mid-fight
