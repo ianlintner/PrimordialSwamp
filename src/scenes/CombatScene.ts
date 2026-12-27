@@ -571,10 +571,12 @@ export class CombatScene extends Phaser.Scene {
   /**
    * Visible 50% notch on the boss HP bar, drawn once per fight.
    *
-   * The bar is 200px wide and its halfway mark is x itself. The HP readout
-   * (`enemyHealthText`) is centred on the same x, so the notch sits OUTSIDE
-   * the text's band: two short ticks straddling the bar's top and bottom
-   * edges (y ± 18) mark the midpoint without crossing the digits.
+   * The bar is 200px wide and its halfway mark is x itself. The 14px HP
+   * readout (`enemyHealthText`) is centred on the same x, so a vertical line
+   * through x would cross the digits. Instead the notch is two 5px tall ticks
+   * at `y - 13` and `y + 13`: they straddle the bar (20px tall, y +/- 10) just
+   * outside the readout's ~y +/- 9 band, so they mark the midpoint without
+   * covering the numbers.
    */
   private drawBossPhaseNotch(x: number, y: number): void {
     if (!this.bossProfile()) return;

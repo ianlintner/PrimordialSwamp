@@ -116,19 +116,24 @@ test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', 
   expect(announced.label).toMatch(/^INTENT: APEX · CRUSH ROAR ~\d+$/);
   expect(announced.pending).toBe(false);
   // The enemy turn's delayedCall(500) fires the apex execution. Freeze the
-  // game loop before the screenshot so Playwright's capture (which can take
-  // longer than that timer) records the APEX telegraph frame, not the frame
-  // after the apex already landed. Resume immediately afterwards.
-  await page.evaluate(() => {
-    const game = (window as any).__psGame;
-    game.loop.sleep();
-  });
+  // game loop deterministically before the screenshot: `game.pause()` sets
+  // `Game.isPaused`, and `Game.step` returns before `scene.update` (and its
+  // Clock) while paused — so the pending delayedCall cannot fire and the
+  // capture records the APEX telegraph frame, not the frame after the apex
+  // already landed. (`loop.sleep()` would NOT do this: an already-queued rAF
+  // still runs `TimeStep.step` → `Game.step`.) While paused, assert the state
+  // the screenshot is supposed to show, then resume.
+  await page.evaluate(() => (window as any).__psGame.pause());
   try {
+    const frozen = await apexState(page);
+    expect(frozen.intent).toBe('apex');
+    expect(frozen.label).toMatch(/^INTENT: APEX · CRUSH ROAR ~\d+$/);
+    expect(frozen.enemyStatuses).not.toContain('exposed');
+    expect(frozen.playerStatuses).not.toContain('bleeding');
     await capture(page, 'identity-04-boss-phase2-desktop.png');
+    expect((await apexState(page)).intent).toBe('apex');
   } finally {
-    await page.evaluate(() => {
-      (window as any).__psGame.loop.wake();
-    });
+    await page.evaluate(() => (window as any).__psGame.resume());
   }
 
   // Brace the executed apex: EXPOSED must survive the player's next action.
