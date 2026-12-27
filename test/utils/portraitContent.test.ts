@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { speciesPortraitContent, howToPortraitContent, unlockBannerContent } from '../../src/utils/portraitContent';
 
 const dino = {
+  id: 'deinonychus',
   name: 'Deinonychus',
   role: 'hunter',
   description: 'An agile pack hunter.',
@@ -19,6 +20,15 @@ describe('portrait reading content', () => {
     expect(text).toContain('12');
     expect(text).toContain('An agile pack hunter.');
     expect(content.every((section) => section.heading && section.text)).toBe(true);
+    expect(content.at(-1)).toEqual({
+      heading: 'READING',
+      text: 'Further reading: Fowler (2011) · Prum (2002)'
+    });
+  });
+
+  it('falls back to a truthful reading line for a species with no linked paper', () => {
+    const unknown = speciesPortraitContent({ ...dino, id: 'therizinosaurus' } as any);
+    expect(unknown.at(-1)?.text).toBe('Further reading: Curated field-guide record');
   });
 
   it('formats the one-shot unlock banner as a readable portrait section', () => {

@@ -1,4 +1,5 @@
 import type { PortraitContentSection } from '../ui/portraitPanel';
+import { formatFurtherReading, getCitationsForSpecies } from '../systems/Citations';
 
 /** One-shot award feedback, rendered as the first portrait content section. */
 export function unlockBannerContent(message: string): PortraitContentSection {
@@ -7,6 +8,7 @@ export function unlockBannerContent(message: string): PortraitContentSection {
 
 /** Upright, readable species copy built from the same JSON the canvas cards use. */
 export function speciesPortraitContent(dino: {
+  id?: string;
   name: string;
   role: string;
   description: string;
@@ -19,7 +21,11 @@ export function speciesPortraitContent(dino: {
       heading: 'STATS',
       text: `HP ${s.health} · ATK ${s.attack} · DEF ${s.defense} · SPD ${s.speed} · STA ${s.stamina}`
     },
-    { heading: 'ABOUT', text: dino.description }
+    { heading: 'ABOUT', text: dino.description },
+    {
+      heading: 'READING',
+      text: formatFurtherReading(getCitationsForSpecies(dino.id ?? ''))
+    }
   ];
 }
 

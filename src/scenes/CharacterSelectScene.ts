@@ -14,6 +14,7 @@ import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import { biomeName, biomeAccentColor, SHIPPED_BIOMES } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
 import { getSpeciesKit } from '../systems/SpeciesKits';
+import { formatInspiration, getCitationsForSpecies } from '../systems/Citations';
 import { kitCardCopy } from '../utils/KitCardCopy';
 
 /** Inner padding between a dinosaur card's edge and its content. */
@@ -624,8 +625,11 @@ export class CharacterSelectScene extends Phaser.Scene {
     const requirement = requirementText(dinoData);
     const kit = getSpeciesKit(dinoData.id);
     const kitCopy = kitCardCopy(kit);
+    // One short author-year line documents the scientific reading behind the
+    // kit. It is inspiration, not a source for the game's balance numbers.
+    const inspiration = formatInspiration(getCitationsForSpecies(dinoData.id));
     const description = this.add.text(0, selectable ? 98 : 32,
-      selectable ? kitCopy : requirement, {
+      selectable ? `${kitCopy}\n${inspiration}` : requirement, {
         fontSize: selectable ? '12px' : '14px',
         color: selectable ? '#d8e8db' : '#ffd43b',
         fontFamily: 'Courier New, monospace',
