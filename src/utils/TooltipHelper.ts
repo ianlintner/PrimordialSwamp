@@ -275,6 +275,11 @@ export const COMBAT_TOOLTIPS = {
     warning: '2-3 turn cooldown',
     shortcut: 'Press 3 or S'
   },
+  exposed: {
+    title: 'EXPOSED',
+    description: 'A braced apex attack leaves the boss reeling. Its defense drops 35% for your next punish turn.',
+    warning: 'Lasts through one player turn'
+  },
   flee: {
     title: 'Flee',
     description: 'Attempt to escape from combat. Success is based on your Speed compared to the enemy.',

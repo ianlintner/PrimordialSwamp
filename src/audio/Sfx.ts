@@ -12,7 +12,8 @@ export type SfxCue =
   | 'nodeSelect'
   | 'actionBlocked'
   | 'flee'
-  | 'fossilPickup';
+  | 'fossilPickup'
+  | 'bossPhase';
 
 export type AudioContextState = 'none' | 'suspended' | 'running' | 'closed';
 
@@ -39,7 +40,8 @@ const CUES: SfxCue[] = [
   'nodeSelect',
   'actionBlocked',
   'flee',
-  'fossilPickup'
+  'fossilPickup',
+  'bossPhase'
 ];
 
 const MAX_VOICES = 8;
@@ -69,7 +71,9 @@ const SHAPES: Record<SfxCue, CueShape> = {
   // Quick descending sweep when the player escapes combat.
   flee: { frequency: 880, endFrequency: 180, duration: 0.24, wave: 'sine', peak: 0.32 },
   // Crisp high chime when fossils are collected.
-  fossilPickup: { frequency: 740, endFrequency: 1480, duration: 0.16, wave: 'triangle', peak: 0.34 }
+  fossilPickup: { frequency: 740, endFrequency: 1480, duration: 0.16, wave: 'triangle', peak: 0.34 },
+  // Ominous rising swell when a boss enters its Phase 2 apex stance.
+  bossPhase: { frequency: 110, endFrequency: 440, duration: 0.42, wave: 'sawtooth', peak: 0.38 }
 };
 
 const isHitCue = (cue: SfxCue): cue is 'playerHit' | 'enemyHit' =>
