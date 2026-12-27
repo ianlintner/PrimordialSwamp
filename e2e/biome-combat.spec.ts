@@ -1,8 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import { BiomeType, NodeType } from '../src/types/Encounter.types';
 import { generateMapLayout } from '../src/utils/mapLayout';
-import { clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
+import { capture, clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
+import { resolveArtifactDir } from './artifactDir';
 
 /**
  * PS-CONTENT 3/6: isolated routing proof for the persisted biome and the live
@@ -277,4 +279,19 @@ test('biome combat: malformed saved biome normalizes to Coastal before selecting
   const enemy = await liveEnemy(page);
   expect(TIERS[BiomeType.COASTAL_WETLANDS].basic).toContain(enemy.id);
   expect(enemy.tier).toBe('basic');
+});
+
+test('biome combat: volcanic Sulfur Ash is telegraphed on turn 3', async ({ page }, testInfo) => {
+  await openWithFixture(page, { biome: BiomeType.VOLCANIC_HIGHLANDS });
+  await startCombat(page, { enemy: 'velociraptor' });
+  await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    scene.turn = 3;
+    scene.updateIntentText();
+    scene.updateCombatUI();
+  });
+  await page.waitForTimeout(250);
+  const dir = resolveArtifactDir(testInfo.outputDir);
+  mkdirSync(dir, { recursive: true });
+  await capture(page, 'volcanic-sulfur-ash-telegraph.png', dir);
 });
