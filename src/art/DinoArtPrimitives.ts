@@ -106,45 +106,116 @@ export function jointAt(name: JointName): number {
 }
 
 /**
- * Return a narrow, non-self-intersecting band that hugs the upper edge of a
- * contour polyline. The boundary order is preserved (never re-sorted): moving
- * points between edges reverses the winding and collapses the band to zero
- * area on two-vertex contours. Each vertex is inset along the average of its
- * adjacent edge normals, pointing toward the polygon's interior.
- * Used for secondary dorsal/belly contour shading without changing silhouette.
+ * Return a narrow band that hugs a contour polyline (the secondary
+ * dorsal/belly contour shading beneath the rim light).
+ *
+ * The boundary order is preserved (never re-sorted): sorting scrambles the
+ * winding and collapses the band to zero area. Every contour vertex is
+ * translated straight DOWN by `thickness` and the shifted copy is appended
+ * in reverse — a pure translation, so the band is the strip between the
+ * polyline and its copy. Polygons whose copy would fold (a non-monotone
+ * dog-leg chain) are rejected by `polygonSelfIntersects` before painting,
+ * and `topChain` trims to the longest prefix that produces a simple band.
  */
 export function contourBand(points: Point[], thickness = 2): Point[] {
   if (points.length < 2) return [];
-  const cx = points.reduce((n, p) => n + p.x, 0) / points.length;
-  const cy = points.reduce((n, p) => n + p.y, 0) / points.length;
-  const inset = points.map((p, index) => {
-    const prev = points[Math.max(0, index - 1)];
-    const next = points[Math.min(points.length - 1, index + 1)];
-    // Perpendicular to the local edge, biased toward the centroid: keeps the
-    // band on the inside even for near-horizontal or degenerate edges.
-    const ex = next.x - prev.x;
-    const ey = next.y - prev.y;
-    const edge = Math.hypot(ex, ey) || 1;
-    let nx = -ey / edge;
-    let ny = ex / edge;
-    if (nx * (cx - p.x) + ny * (cy - p.y) < 0) {
-      nx = -nx;
-      ny = -ny;
-    }
-    // Fall back to the centroid direction for collapsed (two-point) edges.
-    const toCx = cx - p.x;
-    const toCy = cy - p.y;
-    const len = Math.hypot(toCx, toCy) || 1;
-    if (Math.hypot(ex, ey) < 0.001) {
-      nx = toCx / len;
-      ny = toCy / len;
-    }
-    return pt(p.x + nx * thickness, p.y + ny * thickness);
-  });
-  return [...points, ...inset.reverse()];
+  const shifted = points.map((p) => pt(p.x, p.y + thickness));
+  return [...points, ...shifted.reverse()];
 }
 
-/** Signed area of a polygon; used by tests to prove shading bands are real. */
+/** Do two segments properly cross? */
+export function segmentsCross(
+  a: Point, b: Point, c: Point, d: Point,
+): boolean {
+  const cross = (p: Point, q: Point, r: Point): number =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = cross(a, b, c);
+  const d2 = cross(a, b, d);
+  const d3 = cross(c, d, a);
+  const d4 = cross(c, d, b);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+    && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+/** True when any two non-adjacent edges of the closed polygon cross. */
+export function polygonSelfIntersects(points: Point[]): boolean {
+  const n = points.length;
+  if (n < 4) return false;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      if (segmentsCross(points[i], points[(i + 1) % n], points[j], points[(j + 1) % n])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * The lit top edge of a polygon: ONE contiguous run of boundary vertices
+ * around the polygon's highest point (most negative y = "up" in screen
+ * space). The run extends from the top while each successive vertex stays
+ * within ~a third of the polygon's vertical span below the top, so a tall
+ * dome keeps a long lit ridge and a flat box keeps only its top edge — and
+ * the belly/underside is never included. The run is trimmed to the longest
+ * prefix whose contour band is a simple polygon. Returns an empty array
+ * when no run has two distinct vertices.
+ */
+export function topChain(points: Point[]): Point[] {
+  const n = points.length;
+  if (n < 3) return [];
+  const ys = points.map((p) => p.y);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const span = maxY - minY;
+  if (span <= 0) return [];
+  // Allow the chain to reach one quarter of the way down the shape (with a
+  // minimum of 1.5 design units so a flat-topped shape still gets a legible
+  // lit edge, and an epsilon so exact ties at the top join the run).
+  const limit = minY + Math.max(1.5, span * 0.35) + 1e-6;
+  const lit = points.map((p) => p.y <= limit);
+  let top = 0;
+  for (let i = 1; i < n; i++) if (points[i].y < points[top].y) top = i;
+  if (!lit[top]) return [];
+  // Grow the lit run around `top` in both circular directions. The run spans
+  // the forward stretch plus the backward stretch, sharing the apex vertex;
+  // clamp to n - 1 so a fully-lit polygon never repeats its own first point.
+  const stretch = (step: number): number => {
+    let c = 0;
+    let i = (top + step + n) % n;
+    while (i !== top && lit[i] && c < n) {
+      c++;
+      i = (i + step + n) % n;
+    }
+    return c;
+  };
+  const forward = stretch(1);
+  const backward = stretch(-1);
+  const runLen = Math.min(n - 1, 1 + forward + backward);
+  if (runLen >= 2) {
+    // Start at the far end of the backward stretch, walk forward to the top,
+    // then keep going through the forward stretch.
+    const out: Point[] = [];
+    for (let k = backward; k >= 0; k--) out.push(points[(top - k + n) % n]);
+    for (let k = 1; k <= forward; k++) out.push(points[(top + k) % n]);
+    const run = out.slice(0, runLen);
+    // A chain whose band would fold over itself (a non-monotone dog-leg) is
+    // trimmed to the longest prefix that still yields a simple band.
+    for (let len = run.length; len >= 2; len--) {
+      const candidate = run.slice(0, len);
+      if (!polygonSelfIntersects(contourBand(candidate, 2.4))) return candidate;
+    }
+    return [];
+  }
+  // A pointed apex (single lit vertex): light the sharper of its two edges,
+  // i.e. include the higher neighbour, so the rim spans one real edge.
+  const prev = points[(top - 1 + n) % n];
+  const next = points[(top + 1) % n];
+  return prev.y <= next.y ? [prev, points[top]] : [points[top], next];
+}
+
+/** Signed polygon area (shoelace). Used by tests to prove bands are real. */
 export function polygonArea(points: Point[]): number {
   if (points.length < 3) return 0;
   let twice = 0;
@@ -182,21 +253,14 @@ export class Painter {
     outlineColor: ToneName = "ink",
   ): void {
     if (points.length >= 3 && (color === "body" || color === "accent" || color === "belly" || color === "shadow")) {
-      // Walk the polygon boundary in order and collect the lit upper chain:
-      // every vertex at or above the vertical midpoint, plus its neighbours.
-      // Never sort — sorting scrambles winding and gives zero-area bands.
-      const ys = points.map((p) => p.y);
-      const midY = (Math.min(...ys) + Math.max(...ys)) / 2;
-      const upper: Point[] = [];
-      for (let i = 0; i < points.length; i++) {
-        const prev = points[(i - 1 + points.length) % points.length];
-        const cur = points[i];
-        const next = points[(i + 1) % points.length];
-        if (cur.y <= midY || prev.y <= midY || next.y <= midY) {
-          if (upper[upper.length - 1] !== cur) upper.push(cur);
-        }
-      }
-      if (upper.length >= 2) this.upperEdges.push(upper);
+      // The lit top edge is ONE contiguous run of vertices: them exactly at
+      // the polygon's top (most negative y, which is "up" in screen space).
+      // Those are the dorsal pixels a top light touches. Vertices only
+      // near the upper half of the bbox are excluded — on a six-point body
+      // the old "at or above the midpoint" rule caught every vertex and lit
+      // the belly too.
+      const chain = topChain(points);
+      if (chain.length >= 2) this.upperEdges.push(chain);
     }
     if (outline > 0) {
       this.stroke(outlineColor, outline * 2);
@@ -281,9 +345,13 @@ export class Painter {
 
   /** Secondary contour shading band tucked under the lit upper edge. */
   contour(points: Point[], color: ToneName = "shadow", alpha = 0.55): void {
-    if (points.length >= 2 && !this.upperEdges.includes(points)) this.upperEdges.push(points);
     const band = contourBand(points, 2.4);
-    if (band.length >= 3) this.flat(band, color, alpha);
+    // A chain that doubles back on itself would stroke a folded band; drop
+    // it rather than paint a self-intersecting polygon.
+    if (band.length >= 3 && !polygonSelfIntersects(band)) {
+      this.paintedContours.push(band);
+      this.flat(band, color, alpha);
+    }
   }
 
   /** Small articulated disc at a limb pivot, half shadow / half lit. */
@@ -296,6 +364,8 @@ export class Painter {
 
   /** Collected upper contours, used for the final rim-light pass. */
   readonly upperEdges: Point[][] = [];
+  /** Every valid contour band actually painted by `contour()`. */
+  readonly paintedContours: Point[][] = [];
   /** Number of articulated pivot discs painted by this renderer. */
   jointCount = 0;
 

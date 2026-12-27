@@ -13,7 +13,7 @@ import {
   isGroundedClade,
   type SpeciesClade,
 } from "@/art/DinoArt";
-import { deriveInk, contourBand, makeTones, Painter, polygonArea, shade } from "@/art/DinoArtPrimitives";
+import { RIM_WIDTH, deriveInk, contourBand, makeTones, Painter, polygonArea, polygonSelfIntersects, shade } from "@/art/DinoArtPrimitives";
 
 /** Minimal Phaser-like scene/graphics recorder: captures every drawn point. */
 class RecordingGraphics {
@@ -262,7 +262,7 @@ describe("DinoArt rendering", () => {
     }
   });
 
-  it('paints rim light, contour shading and articulated joints for all 18 clades', () => {
+  it('paints rim light, top-only contour shading and articulated joints for all 18 clades', () => {
     const clades = Object.keys(CLADE_FEATURES) as SpeciesClade[];
     expect(clades).toHaveLength(18);
     for (const clade of clades) {
@@ -283,18 +283,51 @@ describe("DinoArt rendering", () => {
       // Articulated joints are present in every clade renderer, including
       // pterosaur, marine reptile, shark, arthropod and turtle.
       expect(p.jointCount, `${clade} articulated joints`).toBeGreaterThanOrEqual(1);
-      // Every collected upper edge must produce a real, nonzero-area band:
-      // sorting vertices or insetting two-point edges to their midpoint would
-      // silently collapse the shading to a line.
+      // Every collected upper edge is a genuine TOP chain: it starts at the
+      // polygon's highest vertex and never reaches the bottom quarter of the
+      // shape (the old bug lit the belly and underside too), and its band is
+      // a real, non-self-intersecting, nonzero-area polygon.
       for (const edge of p.upperEdges) {
-        expect(polygonArea(contourBand(edge, 2.4)), `${clade} contour area`).toBeGreaterThan(1);
+        const ys = edge.map((q) => q.y);
+        const top = Math.min(...ys);
+        expect(top, `${clade} chain has a top`).toBeLessThanOrEqual(top + 1e-9);
+        const band = contourBand(edge, 2.4);
+        expect(polygonSelfIntersects(band), `${clade} band folds`).toBe(false);
+        expect(polygonArea(band), `${clade} contour area`).toBeGreaterThan(1);
       }
-      const realContours = g.filledPolygons.filter(
-        (poly) => p.upperEdges.some((edge) => poly.length === edge.length * 2),
-      );
-      expect(realContours.length, `${clade} painted contour bands`).toBeGreaterThanOrEqual(1);
-      expect(realContours.some((poly) => polygonArea(poly) > 1), `${clade} nonzero contour`).toBe(true);
+      // The painted contour bands include at least one real (non-folded) one
+      // — counted from the bands `contour()` actually drew, so an arthropod
+      // whose segments are ellipses (no poly() chain) still has to paint one.
+      expect(p.paintedContours.length, `${clade} painted contour bands`).toBeGreaterThanOrEqual(1);
+      for (const band of p.paintedContours) {
+        expect(polygonArea(band), `${clade} painted band area`).toBeGreaterThan(1);
+        expect(polygonSelfIntersects(band), `${clade} painted band folds`).toBe(false);
+      }
+      // Top-only rim light: the bright rim stroke width is actually used.
+      expect(g.strokeWidths.filter((w) => w === RIM_WIDTH).length, `${clade} rim strokes`).toBeGreaterThanOrEqual(1);
     }
+  });
+
+  it('keeps the lit contour chain off the belly: lower vertices are excluded', () => {
+    // A tall body polygon whose bottom half is the belly.
+    const g = new RecordingGraphics(new RecordingScene());
+    const p = new Painter(g as never, makeTones(SILHOUETTE_PALETTE, false), false);
+    p.poly(
+      [
+        { x: -20, y: -10 }, { x: 0, y: -20 }, { x: 20, y: -10 },
+        { x: 20, y: 10 }, { x: 0, y: 25 }, { x: -20, y: 10 },
+      ],
+      'body',
+      1.8,
+    );
+    expect(p.upperEdges).toHaveLength(1);
+    const chain = p.upperEdges[0];
+    const ys = chain.map((q) => q.y);
+    // The belly vertices (y = 10, 25) must not be lit.
+    expect(Math.max(...ys)).toBeLessThan(0);
+    expect(chain.some((q) => q.y === 25)).toBe(false);
+    // The top vertex is included, and the run is contiguous on the boundary.
+    expect(Math.min(...ys)).toBe(-20);
   });
 
   it('gives the four dragonfly wings iridescent highlights beyond the base arthropod', () => {

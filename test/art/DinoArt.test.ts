@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import dinosaursData from '@/data/dinosaurs.json';
 import enemiesData from '@/data/enemies.json';
 import { CLADE_FEATURES, CODEX_PANEL_BG, SILHOUETTE_PALETTE, contrastRatio, getSpeciesArtSpec } from '@/art/DinoArt';
-import { JOINTS, RIM_WIDTH, contourBand, jointAt } from '@/art/DinoArtPrimitives';
+import { JOINTS, RIM_WIDTH, contourBand, jointAt, polygonSelfIntersects, topChain } from '@/art/DinoArtPrimitives';
 
 describe('DinoArt species specs', () => {
   it('has an explicit spec for every playable dinosaur', () => {
@@ -79,5 +79,25 @@ describe('DinoArt species specs', () => {
       expect(JOINTS).toContain(name);
       expect(jointAt(name)).toBeGreaterThan(0);
     }
+  });
+
+  it('builds a top-only lit chain: belly and underside vertices are excluded', () => {
+    const body = [
+      { x: -20, y: -10 }, { x: 0, y: -20 }, { x: 20, y: -10 },
+      { x: 20, y: 10 }, { x: 0, y: 25 }, { x: -20, y: 10 },
+    ];
+    const chain = topChain(body);
+    expect(chain.length).toBeGreaterThanOrEqual(2);
+    // The top apex is lit; the two belly/flank vertices (y=10) and the
+    // underside (y=25) are not.
+    expect(chain.some((q) => q.y === -20)).toBe(true);
+    expect(chain.some((q) => q.y === 25)).toBe(false);
+    expect(chain.every((q) => q.y < 0)).toBe(true);
+    // A flat-topped box only lights its top edge, never its bottom.
+    const box = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
+    const boxChain = topChain(box);
+    expect(boxChain.every((q) => q.y === 0)).toBe(true);
+    // The resulting band never folds over itself.
+    expect(polygonSelfIntersects(contourBand(chain, 2.4))).toBe(false);
   });
 });

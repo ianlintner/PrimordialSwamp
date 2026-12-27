@@ -823,24 +823,39 @@ for (const [nodeType, enemy] of [['elite', 'allosaurus'], ['boss', 'tyrannosauru
 
 test('layout: CombatScene art stays put and opaque under reducedMotion', async ({ page }) => {
   await openCombat(page);
-  const tweensOf = (): Promise<{ player: number; enemy: number }> =>
+  // Movement is allowed to live on the outer sprite OR the child posture
+  // pivot (lean/sway), so both must be counted everywhere.
+  const countTweens = (): Promise<{ player: number; enemy: number; enemyPivot: number }> =>
     page.evaluate(() => {
       const scene = (window as any).__psGame.scene.getScene('CombatScene');
-      const count = (name: string): number =>
-        scene.tweens.getTweensOf(scene.children.getByName(name)).length;
-      return { player: count('playerSprite'), enemy: count('enemySprite') };
+      const targets = (o: any) => [o, o?.getData?.('posturePivot')].filter(Boolean);
+      const count = (name: string): number => {
+        const o = scene.children.getByName(name);
+        return targets(o).reduce((n, t) => n + scene.tweens.getTweensOf(t).length, 0);
+      };
+      const enemy = scene.children.getByName('enemySprite');
+      return {
+        player: count('playerSprite'),
+        enemy: count('enemySprite'),
+        enemyPivot: enemy?.getData?.('posturePivot')
+          ? scene.tweens.getTweensOf(enemy.getData('posturePivot')).length : 0
+      };
     });
   const idle = await page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
-    const count = (name: string): number =>
-      scene.tweens.getTweensOf(scene.children.getByName(name)).length;
-    // A defend telegraph is a static crouch; every other intent breathes.
-    scene.intent = 'attack';
+    const o = (name: string) => scene.children.getByName(name);
+    const count = (name: string): number => {
+      const s = o(name);
+      const pivot = s?.getData?.('posturePivot');
+      return scene.tweens.getTweensOf(s).length + (pivot ? scene.tweens.getTweensOf(pivot).length : 0);
+    };
+    // Put the enemy on a lean intent so breathing + lean are both live.
+    scene.intent = 'heavy';
     scene.applyIntentPosture();
     return { player: count('playerSprite'), enemy: count('enemySprite') };
   });
   expect(idle.player, 'idle breathing tween with motion allowed').toBeGreaterThan(0);
-  expect(idle.enemy, 'idle breathing tween with motion allowed').toBeGreaterThan(0);
+  expect(idle.enemy, 'idle breathing + lean tweens with motion allowed').toBeGreaterThan(0);
 
   // Persist reducedMotion, reload, and replay the same (uncommitted) fight.
   await page.evaluate(() => {
@@ -860,7 +875,35 @@ test('layout: CombatScene art stays put and opaque under reducedMotion', async (
   );
   await waitForScene(page, 'CombatScene');
   await page.waitForTimeout(800);
-  expect(await tweensOf(), 'no movement tweens under reducedMotion').toEqual({ player: 0, enemy: 0 });
+  expect(await countTweens(), 'no movement tweens on sprite or pivot under reducedMotion')
+    .toEqual({ player: 0, enemy: 0, enemyPivot: 0 });
+  // Every intent keeps the reduced-motion pose: no scale change, no pivot
+  // offset, and no tween is created when the posture is (re)applied.
+  const frozen = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene');
+    const enemy = scene.children.getByName('enemySprite');
+    const pivot = enemy.getData('posturePivot');
+    const out: Record<string, any> = {};
+    for (const intent of ['attack', 'heavy', 'apex', 'defend', 'rest']) {
+      scene.intent = intent;
+      scene.applyIntentPosture();
+      out[intent] = {
+        scaleX: enemy.scaleX, scaleY: enemy.scaleY,
+        pivotX: pivot?.x ?? 0,
+        tweens: scene.tweens.getTweensOf(enemy).length
+          + (pivot ? scene.tweens.getTweensOf(pivot).length : 0)
+      };
+    }
+    scene.intent = 'attack';
+    scene.applyIntentPosture();
+    return out;
+  });
+  for (const [intent, s] of Object.entries(frozen)) {
+    expect(s.scaleY, `${intent} reduced scaleY`).toBe(1);
+    expect(s.scaleX, `${intent} reduced keeps left-facing`).toBeLessThan(0);
+    expect(s.pivotX, `${intent} reduced pivot`).toBe(0);
+    expect(s.tweens, `${intent} reduced tweens`).toBe(0);
+  }
 
   await page.keyboard.press('1');
   const samples = await page.evaluate(async () => {
@@ -988,12 +1031,23 @@ test('layout: all three starter actions are interactive on page 1', async ({ pag
   await capture(page, 'content-starters-1280x720.png');
 });
 
-test('layout: peak breathing and intent postures keep art inside HUD corridor', async ({ page }) => {
-  await openCombat(page);
+/**
+ * Shared posture sweep. Runs in whichever accessibility mode the scene is in
+ * (motion allowed or reducedMotion persisted) and returns every reading the
+ * caller asserts on. Re-applying `applyIntentPosture()` is idempotent: it
+ * stops the previous posture/breath tweens before starting new ones.
+ */
+async function sweepPostures(page: Page): Promise<any> {
   await page.waitForTimeout(300);
-  const read = (): Promise<any> => page.evaluate(() => {
+  return page.evaluate(async () => {
     const scene = (window as any).__psGame.scene.getScene('CombatScene');
     const get = (name: string) => scene.children.getByName(name);
+    // Normalise the enemy to the breathing 'attack' intent so the "tweens
+    // exist" probe does not depend on whichever intent the seeded fight
+    // happened to roll (defend is a deliberate static crouch with 0 tweens).
+    scene.intent = 'attack';
+    scene.applyIntentPosture();
+    await new Promise((resolve) => setTimeout(resolve, 60));
     const box = (o: any) => {
       const b = o.getBounds();
       return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
@@ -1001,9 +1055,12 @@ test('layout: peak breathing and intent postures keep art inside HUD corridor', 
     const enemy = get('enemySprite');
     const player = get('playerSprite');
     const pivot = enemy.getData('posturePivot');
-    return {
+    const tweenCount = (o: any): number => {
+      const p = o?.getData?.('posturePivot');
+      return scene.tweens.getTweensOf(o).length + (p ? scene.tweens.getTweensOf(p).length : 0);
+    };
+    const reading = {
       reduced: scene.reducedMotion === true,
-      // Measure the real Phaser boxes, never recompute from hardcoded constants.
       player: box(player), enemy: box(enemy),
       playerShadowY: get('playerShadow').getData('contactY'),
       enemyShadowY: get('enemyShadow').getData('contactY'),
@@ -1011,65 +1068,107 @@ test('layout: peak breathing and intent postures keep art inside HUD corridor', 
       intent: box(get('enemyIntentText')),
       playerName: box(get('playerNameBg')),
       enemyName: box(get('enemyNameBg')),
-      scaleY: { player: player.scaleY, enemy: enemy.scaleY },
       facing: { player: player.scaleX, enemy: enemy.scaleX },
       pivotX: pivot?.x ?? 0,
+      playerTweens: tweenCount(player),
+      enemyTweens: tweenCount(enemy),
     };
-  });
-  const initial = await read();
-  // Both left-facing art and pose tweens must survive every sampled intent:
-  // save tween state, then freeze the exact peak scale to measure the box.
-  const poses = await page.evaluate(async () => {
-    const scene = (window as any).__psGame.scene.getScene('CombatScene');
-    const enemy = scene.children.getByName('enemySprite');
-    const out: Record<string, any> = {};
+    const poses: Record<string, any> = {};
     for (const intent of ['attack', 'heavy', 'apex', 'defend', 'rest']) {
       scene.intent = intent;
       scene.applyIntentPosture();
-      // Sample the real live tween for one frame (motion mode only).
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      // Give the live tween enough time to move off its start value so a
+      // lean/sway assertion cannot pass at 0 simply because time stood still.
+      await new Promise((resolve) => setTimeout(resolve, 260));
       const b = enemy.getBounds();
-      out[intent] = {
+      const live = {
         scaleY: enemy.scaleY,
         facing: enemy.scaleX,
         top: b.top, bottom: b.bottom,
         pivotX: enemy.getData('posturePivot')?.x ?? 0,
-        breathTweens: scene.tweens.getTweensOf(enemy).length,
+        tweens: tweenCount(enemy),
       };
-      // Now pin the peak allowed by the contract and remeasure the box.
+      // Peak breathing is the contract's scaleY = 1.03; pin it, remeasure,
+      // then restore the live scale so the next intent starts clean.
       enemy.setScale(enemy.scaleX, 1.03);
       const peak = enemy.getBounds();
-      out[intent].peakTop = peak.top;
-      out[intent].peakBottom = peak.bottom;
+      enemy.setScale(enemy.scaleX, live.scaleY);
+      poses[intent] = { ...live, peakTop: peak.top, peakBottom: peak.bottom };
     }
     scene.intent = 'attack';
     scene.applyIntentPosture();
-    return out;
+    return { reading, poses };
   });
-  for (const [intent, box] of Object.entries(poses)) {
-    expect(box.facing, `${intent} keeps left-facing enemy`).toBeLessThan(0);
-    // Real bounds, not recomputed constants, clear every locked HUD edge.
-    expect(box.peakTop, `${intent} peak clears log`).toBeGreaterThan(initial.log.bottom);
-    expect(box.peakTop, `${intent} peak clears intent`).toBeGreaterThan(initial.intent.bottom);
-    expect(box.peakBottom, `${intent} peak clears nameplate`).toBeLessThan(initial.enemyName.top);
-    expect(box.top, `${intent} live top`).toBeGreaterThanOrEqual(208);
-    expect(box.bottom, `${intent} live bottom`).toBeLessThanOrEqual(435);
-    if (initial.reduced) {
-      expect(box.scaleY, `${intent} reduced`).toBe(1);
-      expect(box.pivotX, `${intent} reduced pose`).toBe(0);
-      expect(box.breathTweens, `${intent} no tweens`).toBe(0);
-    } else {
-      expect(box.breathTweens, `${intent} breathing`).toBe(intent === 'defend' ? 0 : 1);
-      if (intent === 'heavy' || intent === 'apex') {
-        expect(box.pivotX, `${intent} forward lean`).toBeGreaterThanOrEqual(0);
-      }
-      if (intent === 'rest') expect(box.pivotX, 'rest sway').toBeGreaterThanOrEqual(0);
+}
+
+for (const reduced of [false, true]) {
+  test(`layout: peak breathing and intent postures keep art inside HUD corridor${reduced ? ' (reducedMotion)' : ''}`, async ({ page }) => {
+    await openCombat(page);
+    if (reduced) {
+      // Flip the persisted accessibility setting, reload and resume the run.
+      await page.evaluate(() => {
+        const key = 'primordial_swamp_save_v1';
+        const save = JSON.parse(localStorage.getItem(key) ?? '{}');
+        save.settings.accessibility.reducedMotion = true;
+        localStorage.setItem(key, JSON.stringify(save));
+      });
+      await page.reload();
+      await waitForScene(page, 'MenuScene');
+      await page.waitForTimeout(800);
+      await clickWhere(page, 'CONTINUE RUN', (c) => c.scene === 'MenuScene' && c.label === 'CONTINUE RUN');
+      await waitForScene(page, 'MapScene');
+      await page.waitForTimeout(700);
+      await clickWhere(page, 'first available map node', (c) =>
+        c.scene === 'MapScene' && /^0-/.test(c.parentName)
+      );
+      await waitForScene(page, 'CombatScene');
     }
-  }
-  // Shadow anchor: each contact point sits within 7px of its sprite's peak feet.
-  expect(Math.abs(initial.playerShadowY - initial.player.bottom)).toBeLessThanOrEqual(7);
-  expect(Math.abs(initial.enemyShadowY - initial.enemy.bottom)).toBeLessThanOrEqual(7);
-  expect(initial.playerName.top - initial.player.bottom).toBeGreaterThanOrEqual(0);
-  expect(initial.enemyName.top - initial.enemy.bottom).toBeGreaterThanOrEqual(0);
-  if (!initial.reduced) expect(initial.facing.enemy).toBeLessThan(0);
-});
+    const { reading: initial, poses } = await sweepPostures(page);
+    expect(initial.reduced, 'accessibility mode matches this test pass').toBe(reduced);
+    for (const [intent, box] of Object.entries<any>(poses)) {
+      expect(box.facing, `${intent} keeps left-facing enemy`).toBeLessThan(0);
+      // Real bounds, not recomputed constants, clear every locked HUD edge.
+      expect(box.peakTop, `${intent} peak clears log`).toBeGreaterThan(initial.log.bottom);
+      expect(box.peakTop, `${intent} peak clears intent`).toBeGreaterThan(initial.intent.bottom);
+      expect(box.peakBottom, `${intent} peak clears nameplate`).toBeLessThan(initial.enemyName.top);
+      expect(box.top, `${intent} live top`).toBeGreaterThanOrEqual(208);
+      expect(box.bottom, `${intent} live bottom`).toBeLessThanOrEqual(435);
+      if (reduced) {
+        expect(box.scaleY, `${intent} reduced scaleY`).toBe(1);
+        expect(box.pivotX, `${intent} reduced pose`).toBe(0);
+        expect(box.tweens, `${intent} no tweens`).toBe(0);
+      } else {
+        // Defend is a static crouch; every other intent breathes (one tween
+        // on the sprite) and heavy/apex/rest add one pivot tween.
+        const expectedTweens = intent === 'defend' ? 0 : (intent === 'heavy' || intent === 'apex' || intent === 'rest') ? 2 : 1;
+        expect(box.tweens, `${intent} live tweens`).toBe(expectedTweens);
+        expect(box.scaleY, `${intent} crouch or breathing`).toBeGreaterThanOrEqual(0.94);
+        expect(box.scaleY, `${intent} never exceeds peak`).toBeLessThanOrEqual(1.03);
+        // The pivot must actually have started moving by the time we sampled:
+        // > 0 after a quarter second separates "tween exists" from "cue works".
+        if (intent === 'heavy' || intent === 'apex') {
+          expect(box.pivotX, `${intent} forward lean moved`).toBeGreaterThan(0);
+        } else if (intent === 'rest') {
+          expect(box.pivotX, 'rest sway moved').toBeGreaterThan(0);
+        } else {
+          expect(box.pivotX, `${intent} stays upright`).toBe(0);
+        }
+      }
+    }
+    // Shadow anchor: each contact point sits within 7px of its sprite's feet,
+    // and both art boxes clear both nameplates.
+    expect(Math.abs(initial.playerShadowY - initial.player.bottom)).toBeLessThanOrEqual(7);
+    expect(Math.abs(initial.enemyShadowY - initial.enemy.bottom)).toBeLessThanOrEqual(7);
+    expect(initial.playerName.top - initial.player.bottom).toBeGreaterThanOrEqual(0);
+    expect(initial.enemyName.top - initial.enemy.bottom).toBeGreaterThanOrEqual(0);
+    expect(initial.facing.enemy, 'enemy faces the player').toBeLessThan(0);
+    expect(initial.facing.player, 'player faces the enemy').toBeGreaterThan(0);
+    if (!reduced) {
+      expect(initial.playerTweens, 'player idle breathing exists').toBeGreaterThan(0);
+      expect(initial.enemyTweens, 'enemy posture tweens exist').toBeGreaterThan(0);
+    } else {
+      expect(initial.playerTweens, 'player has no tweens under reducedMotion').toBe(0);
+      expect(initial.enemyTweens, 'enemy has no tweens under reducedMotion').toBe(0);
+    }
+  });
+}
