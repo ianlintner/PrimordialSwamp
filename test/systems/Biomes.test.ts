@@ -6,6 +6,9 @@ import {
   BIOME_HABITATS,
   DEFAULT_BIOME,
   SHIPPED_BIOMES,
+  VOLCANIC_HIGHLAND_FAUNA,
+  biomeAccentColor,
+  biomeShortLabel,
   biomeName,
   isEligible,
   normalizeBiome,
@@ -19,16 +22,19 @@ const ENEMIES = enemiesData as unknown as Array<{
 }>;
 
 describe('biome catalog', () => {
-  it('defaults to Coastal Wetlands and ships Coastal before Fern', () => {
+  it('defaults to Coastal Wetlands and ships Coastal, Fern, Volcanic in order', () => {
     expect(DEFAULT_BIOME).toBe(BiomeType.COASTAL_WETLANDS);
-    expect(SHIPPED_BIOMES).toEqual([BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES]);
+    expect(SHIPPED_BIOMES).toEqual([
+      BiomeType.COASTAL_WETLANDS,
+      BiomeType.FERN_PRAIRIES,
+      BiomeType.VOLCANIC_HIGHLANDS,
+    ]);
   });
 
   it('normalizes only shipped ids and parks everything else on the default', () => {
     expect(normalizeBiome(BiomeType.COASTAL_WETLANDS)).toBe(BiomeType.COASTAL_WETLANDS);
     expect(normalizeBiome(BiomeType.FERN_PRAIRIES)).toBe(BiomeType.FERN_PRAIRIES);
     for (const parked of [
-      BiomeType.VOLCANIC_HIGHLANDS,
       BiomeType.TAR_PITS,
       BiomeType.ANCIENT_FOREST,
       BiomeType.INLAND_SEA,
@@ -51,7 +57,6 @@ describe('biome catalog', () => {
       expect(biomeName(biome)).toBe(row!.name);
     }
     for (const parked of [
-      BiomeType.VOLCANIC_HIGHLANDS,
       BiomeType.TAR_PITS,
       BiomeType.ANCIENT_FOREST,
       BiomeType.INLAND_SEA,
@@ -70,9 +75,10 @@ describe('biome catalog', () => {
       'cliffs',
     ]);
     expect(BIOME_HABITATS[BiomeType.FERN_PRAIRIES]).toEqual(['plains', 'forest']);
+    expect(BIOME_HABITATS[BiomeType.VOLCANIC_HIGHLANDS]).toEqual([]);
   });
 
-  it('keeps universal habitats eligible in both shipped biomes', () => {
+  it('keeps universal habitats eligible in every shipped biome', () => {
     for (const biome of SHIPPED_BIOMES) {
       expect(isEligible('tyrannosaurus_boss', 'all', biome)).toBe(true);
     }
@@ -90,6 +96,28 @@ describe('biome catalog', () => {
     expect(isEligible('pteranodon_enemy', 'cliffs', BiomeType.FERN_PRAIRIES)).toBe(false);
   });
 
+  it('ships a tier-complete volcanic fauna with no habitat fallbacks', () => {
+    expect([...VOLCANIC_HIGHLAND_FAUNA].sort()).toEqual([
+      'velociraptor', 'dilophosaurus', 'coelophysis', 'titanomyrma',
+      'iguanodon', 'pachyrhinosaurus', 'dimetrodon', 'pteranodon_enemy',
+      'quetzalcoatlus', 'allosaurus', 'carnotaurus_enemy', 'acrocanthosaurus',
+      'giganotosaurus', 'therizinosaurus_enemy', 'tyrannosaurus_boss',
+    ].sort());
+    for (const enemy of ENEMIES) {
+      expect(isEligible(enemy.id, enemy.biome, BiomeType.VOLCANIC_HIGHLANDS),
+        `${enemy.id} volcanic eligibility`).toBe(VOLCANIC_HIGHLAND_FAUNA.has(enemy.id));
+    }
+  });
+
+  it('exposes per-biome accents and short labels', () => {
+    expect(biomeAccentColor(BiomeType.COASTAL_WETLANDS)).toBe('#59D9CA');
+    expect(biomeAccentColor(BiomeType.FERN_PRAIRIES)).toBe('#FFC15E');
+    expect(biomeAccentColor(BiomeType.VOLCANIC_HIGHLANDS)).toBe('#FF7A45');
+    expect(biomeShortLabel(BiomeType.COASTAL_WETLANDS)).toBe('WETLANDS ↔');
+    expect(biomeShortLabel(BiomeType.FERN_PRAIRIES)).toBe('PRAIRIE ↔');
+    expect(biomeShortLabel(BiomeType.VOLCANIC_HIGHLANDS)).toBe('VOLCANIC ↔');
+  });
+
   it('splits the 33 existing enemies into the expected eligible tier counts', () => {
     expect(ENEMIES).toHaveLength(33);
     const eligibleIds = (biome: BiomeType) =>
@@ -100,6 +128,8 @@ describe('biome catalog', () => {
       ['basic', 'advanced', 'elite', 'boss'].map((tier) => rows.filter((e) => e.tier === tier).length);
     expect(counts(coastal)).toEqual([3, 6, 6, 2]);
     expect(counts(fern)).toEqual([9, 4, 3, 3]);
+    const volcanic = eligibleIds(BiomeType.VOLCANIC_HIGHLANDS);
+    expect(counts(volcanic)).toEqual([4, 4, 4, 3]);
     expect(new Set([...coastal, ...fern].map((e) => e.id)).size).toBe(33);
   });
 });

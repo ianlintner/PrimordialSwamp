@@ -26,10 +26,21 @@ import {
   rollDamage,
   tickStatuses,
   withStatus,
+  STATUS_TICK_DAMAGE as STATUS_TICK_DAMAGE_LOOKUP,
   type CombatStatus,
   type CombatStatusType,
   type EnemyIntent,
 } from '../../src/systems/CombatRules';
+import {
+  EXPOSED_DURATION,
+  exposedDefense,
+  getBossPhase,
+  hasBossPhase2,
+  nextBossIntent,
+  resolveStunnedBossIntent,
+  shouldEnterPhase2,
+  type BossPhaseState,
+} from '../../src/systems/BossPhases';
 import { scaleEnemy, selectEnemy } from '../../src/systems/EnemySelection';
 import { getSpeciesKit, resolveAbilityAttack } from '../../src/systems/SpeciesKits';
 import {
@@ -47,6 +58,14 @@ import { getRunMaxStats } from '../../src/utils/RunStats';
 import { SeededRandom } from '../../src/utils/SeededRandom';
 import { NodeType, BiomeType, type CurrentRunState } from '../../src/types/Encounter.types';
 import { DEFAULT_BIOME } from '../../src/systems/Biomes';
+import {
+  defendStaminaBonus as ecologyDefendStaminaBonus,
+  effectiveAttack as ecologyEffectiveAttack,
+  fossilPayout,
+  normalizeStatusTicks,
+  shouldStrikeSulfurAsh,
+  sulfurAshDamage,
+} from '../../src/systems/BiomeEcology';
 import { DinosaurType } from '../../src/types/Dinosaur.types';
 
 export type Policy = 'intentAware' | 'intentBlind';
@@ -180,8 +199,8 @@ export function chooseAction(
     turn: player.turn,
     action: 'attack'
   }) ?? ATTACK_STAMINA_COST;
-  // Bracing a heavy it can see is the whole point of reading intent, for every kit.
-  if (policy === 'intentAware' && intent === 'heavy') return 'defend';
+  // Bracing a telegraphed heavy or apex is the whole point of reading intent.
+  if (policy === 'intentAware' && (intent === 'heavy' || intent === 'apex')) return 'defend';
   if (
     player.cooldown === 0 &&
     player.stamina >= abilityCost + attackReserve(policy, kit) &&
@@ -244,6 +263,19 @@ function simulateCombat(
   const rng = createCombatRng(run.seed, nodeId);
   const enemy = selectEnemy(depth, nodeType, rng, 'random', biome);
   const scaled = scaleEnemy(enemy, run as unknown as CurrentRunState, depth);
+  const bossPhase: BossPhaseState = { bossPhase2: false, pendingFirstApex: false, turnsSinceApex: 0 };
+  const bossProfile = hasBossPhase2(enemy.id) ? getBossPhase(enemy.id) : undefined;
+  const checkBossPhase2 = () => {
+    if (!bossProfile || foe.hp <= 0) return;
+    if (shouldEnterPhase2(
+      { id: enemy.id, isBoss: nodeType === NodeType.BOSS, hp: foe.hp, maxHp: foe.maxHp },
+      bossPhase
+    )) {
+      bossPhase.bossPhase2 = true;
+      bossPhase.pendingFirstApex = true;
+      bossPhase.turnsSinceApex = 0;
+    }
+  };
   const max = getRunMaxStats(run as unknown as CurrentRunState);
   const bonus = passiveStatBonuses(run.traits);
 
@@ -298,6 +330,10 @@ function simulateCombat(
         player.stamina = Math.min(
           player.maxStamina,
           player.stamina + DEFEND_STAMINA_RECOVERY + (kit.passive?.defendStaminaBonus ?? 0)
+            + ecologyDefendStaminaBonus({
+              biome, turn, speciesId: dino.id,
+              locomotion: dinosaursData.find((d) => d.id === dino.id)?.locomotion,
+            })
         );
         if (kit.passive?.defendHeal) {
           player.hp = Math.min(player.maxHp, player.hp + kit.passive.defendHeal);
@@ -314,10 +350,17 @@ function simulateCombat(
           nodeType,
         });
         const ctx = simContext(player, foe, action, intent, turn, biome);
+        const ecologyAttack = ecologyEffectiveAttack(resolved.attack, { biome, turn });
         let damage: number;
         if (action === 'ability') {
           const cost = kit.passive?.effectiveStaminaCost?.(kit.ability.staminaCost, ctx) ?? kit.ability.staminaCost;
-          const ability = resolveAbilityAttack(kit, resolved.attack, foe.defense, enemyDefending, ctx);
+          const ability = resolveAbilityAttack(
+            kit,
+            ecologyAttack,
+            exposedDefense(foe.defense, foe.statuses.some((s) => s.type === 'exposed')),
+            enemyDefending,
+            ctx
+          );
           const strikes = kit.ability.strikes ?? 1;
           damage = 0;
           for (let strike = 0; strike < strikes; strike++) {
@@ -335,14 +378,18 @@ function simulateCombat(
             player.hp = Math.min(player.maxHp, player.hp + Math.max(1, Math.floor(player.maxHp * kit.ability.healMaxHpFraction)));
           }
         } else {
-          const defense = enemyDefending ? defendedDefense(foe.defense) : foe.defense;
-          const bonus = kit.passive?.resolveAttack?.(resolved.attack, ctx) ?? resolved.attack;
+          const defense = exposedDefense(
+            enemyDefending ? defendedDefense(foe.defense) : foe.defense,
+            foe.statuses.some((s) => s.type === 'exposed')
+          );
+          const bonus = kit.passive?.resolveAttack?.(ecologyAttack, ctx) ?? ecologyAttack;
           damage = rollDamage(rng, bonus, defense);
           const attackCost = kit.passive?.effectiveStaminaCost?.(ATTACK_STAMINA_COST, ctx) ?? ATTACK_STAMINA_COST;
           player.stamina -= attackCost;
         }
         if (player.counterReady) player.counterReady = false;
         foe.hp = Math.max(0, foe.hp - damage);
+        checkBossPhase2();
 
         // Draw order mirrors CombatScene: the hit and its ON_ATTACK trait rolls
         // resolve first, then the kit's own bleed/stun/weaken/poison rolls. On
@@ -374,8 +421,14 @@ function simulateCombat(
 
     // Enemy turn (CombatScene.enemyTurn): advance the turn, tick statuses, act.
     turn++;
-    const foeTick = tickStatuses(foe.statuses, foe.hp);
+    // Same shared rewrite as CombatScene.processStatusEffects: coastal's +1
+    // bleeding is a flat tick derived from the canonical base, never stored.
+    const foeTick = tickStatuses(
+      normalizeStatusTicks(foe.statuses, biome, STATUS_TICK_DAMAGE_LOOKUP),
+      foe.hp
+    );
     foe.hp = foeTick.hp;
+    checkBossPhase2();
     foe.statuses = foeTick.statuses;
     if (foe.hp <= 0) break;
 
@@ -388,7 +441,11 @@ function simulateCombat(
           foe.hp = restHeal(foe.hp, foe.maxHp);
         } else {
           const defense = player.defense;
-          let base = foe.attack * (intent === 'heavy' ? HEAVY_MULTIPLIER : 1);
+          let base = foe.attack * (
+            intent === 'heavy' ? HEAVY_MULTIPLIER
+            : intent === 'apex' ? bossProfile?.apexMultiplier ?? 2.2
+            : 1
+          );
           const kit = getSpeciesKit(dino.id);
           if (foe.statuses.some((s) => s.type === 'weakened')) base *= 0.7;
           const reduction = kit.passive?.incomingDamageMultiplier?.(
@@ -407,23 +464,65 @@ function simulateCombat(
           const kitThorns = kit.passive?.thorns?.(base, defense, roll, player.defending, intent) ?? 0;
           // Mirror CombatScene: thorns resolve before the player takes damage,
           // and only while the enemy is still standing.
-          if (kitThorns > 0 && foe.hp > 0) foe.hp = applyKitThorns(foe.hp, kitThorns);
+          if (kitThorns > 0 && foe.hp > 0) {
+            foe.hp = applyKitThorns(foe.hp, kitThorns);
+            checkBossPhase2();
+          }
           player.hp = Math.max(0, player.hp - onHit.damageTaken);
-          if (onHit.reflected > 0) foe.hp = Math.max(0, foe.hp - onHit.reflected);
+          if (onHit.reflected > 0) {
+            foe.hp = Math.max(0, foe.hp - onHit.reflected);
+            checkBossPhase2();
+          }
         }
       }
+    }
+    // A braced apex exposes the boss for the player's next punish turn; an
+    // unbraced one rolls its species-specific bonus status.
+    if (!foeTick.stunned && intent === 'apex') {
+      if (player.defending) {
+        foe.statuses = withStatus(foe.statuses, 'exposed', EXPOSED_DURATION);
+      } else if (bossProfile?.bonusStatus && player.hp > 0) {
+        player.statuses = withStatus(player.statuses, bossProfile.bonusStatus.type, bossProfile.bonusStatus.duration);
+      }
+    }
+    // Sulfur Ash: end of the enemy turn, after its action, before the brace
+    // flag resets. No reflect; enemies are immune to environmental damage.
+    if (shouldStrikeSulfurAsh({ biome, turn }) && player.hp > 0 && foe.hp > 0) {
+      player.hp = Math.max(0, player.hp - sulfurAshDamage(player.defending, player.defense));
     }
     player.defending = false;
     if (player.hp <= 0 || foe.hp <= 0) break;
 
-    // CombatScene keeps the queued intent when the enemy is stunned (no
-    // chooseIntent draw) and only rerolls it after the enemy actually acts.
-    if (!foeTick.stunned) {
-      intent = chooseIntent({ hp: foe.hp, maxHp: foe.maxHp, previousIntent: intent }, rng);
+    // Mirrors CombatScene's stun early-return and cadence-aware reroll.
+    if (foeTick.stunned) {
+      const resolved = resolveStunnedBossIntent(bossPhase, intent);
+      intent = resolved.intent;
+      bossPhase.bossPhase2 = resolved.boss.bossPhase2;
+      bossPhase.pendingFirstApex = resolved.boss.pendingFirstApex;
+      bossPhase.turnsSinceApex = resolved.boss.turnsSinceApex;
+    } else {
+      const chosen = chooseIntent({ hp: foe.hp, maxHp: foe.maxHp, previousIntent: intent }, rng);
+      const next = nextBossIntent(bossPhase, intent, chosen, bossProfile !== undefined);
+      intent = next.intent;
+      bossPhase.bossPhase2 = next.boss.bossPhase2;
+      bossPhase.pendingFirstApex = next.boss.pendingFirstApex;
+      bossPhase.turnsSinceApex = next.boss.turnsSinceApex;
     }
 
     // startPlayerTurn: player status tick, regeneration, cooldown.
-    const playerTick = tickStatuses(player.statuses, player.hp);
+    // Coastal's +1 bleeding applies to BOTH recipients, the player included,
+    // and is a flat per-tick value (same shared rewrite as the scene).
+    const playerTick = tickStatuses(
+      normalizeStatusTicks(player.statuses, biome, STATUS_TICK_DAMAGE_LOOKUP),
+      player.hp
+    );
+    // startPlayerTurn in the scene defeats a player killed by a DoT tick
+    // before TURN_START regeneration can bring them back.
+    if (playerTick.hp <= 0) {
+      player.hp = 0;
+      player.statuses = playerTick.statuses;
+      break;
+    }
     player.hp = Math.min(
       player.maxHp,
       playerTick.hp + resolveTurnStartHeal(player.traits, playerTick.hp, player.maxHp)
@@ -437,7 +536,7 @@ function simulateCombat(
   run.stamina = player.stamina;
   const won = foe.hp <= 0 && player.hp > 0;
   if (won) {
-    run.fossilsCollected += scaled.fossilReward;
+    run.fossilsCollected += fossilPayout(biome, scaled.fossilReward);
     run.combatsWon++;
     // Trait pick after a win: policy takes the first seeded offered trait.
     const offer = rollTraitOffer(run, nodeId);

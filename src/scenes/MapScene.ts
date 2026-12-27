@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { enableMenuNavigation, type MenuNavigation, type MenuNavItem } from '../input/menuNavigation';
 import { SCENE_KEYS, GAME_CONFIG, hexToColorString } from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
-import { NodeType, BiomeType } from '../types/Encounter.types';
+import { NodeType } from '../types/Encounter.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { buildVictorySummary, isRunComplete } from '../utils/RunCompletion';
 import { VictorySummary } from '../types/Victory.types';
@@ -19,7 +19,7 @@ import { generateMapLayout, getNodeData, SerializableMapNode } from '../utils/ma
 import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
 import { portraitMapBinding } from '../utils/portraitMapBinding';
 import { medicinalPlantsOutcome, nestOutcome, stormOutcome } from '../utils/mapEventOutcome';
-import { biomeName, normalizeBiome } from '../systems/Biomes';
+import { biomeName, biomeAccentColor, normalizeBiome } from '../systems/Biomes';
 import { canEnterNode, frontierColumn, isColumn, nodeColumn, retirePastColumns } from '../utils/mapProgress';
 
 /** Long enough to read a one-line result such as "A sudden storm! Lose 2 HP." */
@@ -129,9 +129,7 @@ export class MapScene extends Phaser.Scene {
         if (canEnterNode(node, node.id, this.liveFrontierColumn())) this.selectNode(node);
       },
       () => this.leaveMap(SCENE_KEYS.MENU),
-      normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome) === BiomeType.FERN_PRAIRIES
-        ? '#FFC15E'
-        : '#59D9CA'
+      biomeAccentColor(normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome))
     );
   }
 
@@ -213,10 +211,9 @@ export class MapScene extends Phaser.Scene {
 
     // Header: the full live biome name replaces the old "PRIMORDIAL SWAMP"
     // copy. Only this header's foreground changes with the chosen biome.
-    const coastal = biome !== BiomeType.FERN_PRAIRIES;
     const header = this.add.text(0, 40, `EXPEDITION · ${this.liveBiomeName()}`, {
       fontSize: '32px',
-      color: coastal ? '#59D9CA' : '#FFC15E',
+      color: biomeAccentColor(biome),
       fontFamily: 'Courier New, monospace',
       fontStyle: 'bold'
     }).setOrigin(0.5).setName('mapHeaderText');
@@ -224,15 +221,22 @@ export class MapScene extends Phaser.Scene {
     // Centre over the map area (after the mute pill, before the right
     // sidebar), never over the whole canvas. Measure both edges so the widest
     // biome name and the muted SOUND: OFF glyph still leave a clear gap.
-    const headerHalf = header.width / 2;
+    const headerHalf = () => header.width / 2;
     // Keep the header inside the map band: past the mute pill, short of the
     // sidebar (and of x=900, the composition bound asserted by visual proof).
     const minLeft = muteButton.getBounds().right + 16;
     const maxRight = Math.min(SIDEBAR_X, 900) - 16;
+    const band = maxRight - minLeft;
+    // The longest name ("Volcanic Highlands") does not fit at 32px once the
+    // SOUND: OFF pill is measured. Shrink only that header, in one step, so
+    // it clears the pill in both mute states.
+    if (header.width > band && header.style.fontSize === '32px') {
+      header.setFontSize(28);
+    }
     header.x = Phaser.Math.Clamp(
       (minLeft + maxRight) / 2,
-      minLeft + headerHalf,
-      maxRight - headerHalf
+      minLeft + headerHalf(),
+      maxRight - headerHalf()
     );
     
     // Stats panel

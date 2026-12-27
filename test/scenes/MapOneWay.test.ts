@@ -29,7 +29,9 @@ vi.mock('../../src/utils/mapEventOutcome', () => ({
   medicinalPlantsOutcome: vi.fn(), nestOutcome: vi.fn(), stormOutcome: vi.fn()
 }));
 vi.mock('../../src/systems/Biomes', () => ({
-  biomeName: (b: string) => b, normalizeBiome: (b?: string) => b ?? 'coastal-wetlands'
+  biomeName: (b: string) => b,
+  normalizeBiome: (b?: string) => b ?? 'coastal-wetlands',
+  biomeAccentColor: () => '#59D9CA'
 }));
 vi.mock('../../src/ui/portraitShell', () => ({ refreshPortraitBinding: vi.fn() }));
 // The real binding runs under the scene test, with only the action list

@@ -4,7 +4,7 @@
  */
 import type { SeededRandom } from '../utils/SeededRandom';
 
-export type EnemyIntent = 'attack' | 'heavy' | 'defend' | 'rest';
+export type EnemyIntent = 'attack' | 'heavy' | 'defend' | 'rest' | 'apex';
 
 export interface IntentState {
   hp: number;
@@ -103,15 +103,30 @@ export function chooseIntent(state: IntentState, rng: CombatRng): EnemyIntent {
   return rng.weightedPick(['attack', 'heavy', 'defend'], [5, 3, 2]);
 }
 
+/** Optional species-specific apex signature data for a boss telegraph. */
+export interface ApexOptions {
+  apexMultiplier?: number;
+  apexTag?: string;
+}
+
+export const APEX_DEFAULT_MULTIPLIER = 2.2;
+
 /** Expected (unrolled) damage of an intent, used for the telegraph label. */
 export function previewIntentDamage(
   intent: EnemyIntent,
   attack: number,
   defense: number,
-  playerDefending = false
+  playerDefending = false,
+  apexOptions?: ApexOptions
 ): number {
   if (intent === 'defend' || intent === 'rest') return 0;
-  const baseDamage = intent === 'heavy' ? attack * HEAVY_MULTIPLIER : attack;
+  const multiplier =
+    intent === 'heavy'
+      ? HEAVY_MULTIPLIER
+      : intent === 'apex'
+        ? apexOptions?.apexMultiplier ?? APEX_DEFAULT_MULTIPLIER
+        : 1;
+  const baseDamage = attack * multiplier;
   const damage = previewDamage(baseDamage, defense);
   return playerDefending ? defendedDamage(damage) : damage;
 }
@@ -121,11 +136,18 @@ export function formatIntentLabel(
   intent: EnemyIntent,
   attack: number,
   defense: number,
-  playerDefending = false
+  playerDefending = false,
+  apexOptions?: ApexOptions
 ): string {
   if (intent === 'defend' || intent === 'rest') return `INTENT: ${intent.toUpperCase()}`;
-  const damage = previewIntentDamage(intent, attack, defense, playerDefending);
-  return `INTENT: ${intent.toUpperCase()} ~${damage}`;
+  const damage = previewIntentDamage(intent, attack, defense, playerDefending, apexOptions);
+  const raw = `INTENT: ${intent.toUpperCase()} · ${apexOptions?.apexTag ?? ''} ~${damage}`;
+  if (intent === 'apex' && apexOptions?.apexTag && raw.length > 32) {
+    // Keep the full species tag inside the 32-char intent HUD budget.
+    return `INTENT: ${intent.toUpperCase()}·${apexOptions.apexTag} ~${damage}`;
+  }
+  const tag = intent === 'apex' && apexOptions?.apexTag ? ` · ${apexOptions.apexTag}` : '';
+  return `INTENT: ${intent.toUpperCase()}${tag} ~${damage}`;
 }
 
 /** HP after a `rest` intent: 10% of max HP, never above max. */

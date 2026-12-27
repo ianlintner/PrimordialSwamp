@@ -25,11 +25,18 @@ const FIRST_BASICS: Record<string, string[]> = {
   [BiomeType.FERN_PRAIRIES]: [
     'compsognathus_pack', 'velociraptor', 'oviraptor', 'dilophosaurus',
     'stegosaurus', 'coelophysis', 'didelphodon', 'repenomamus', 'titanomyrma'
-  ]
+  ],
+  [BiomeType.VOLCANIC_HIGHLANDS]: ['velociraptor', 'dilophosaurus', 'coelophysis', 'titanomyrma']
+};
+const BIOME_NAME: Record<string, string> = {
+  [BiomeType.COASTAL_WETLANDS]: 'Coastal Wetlands',
+  [BiomeType.FERN_PRAIRIES]: 'Fern Prairies',
+  [BiomeType.VOLCANIC_HIGHLANDS]: 'Volcanic Highlands'
 };
 const HEADER: Record<string, { text: string; color: string }> = {
   [BiomeType.COASTAL_WETLANDS]: { text: 'EXPEDITION · Coastal Wetlands', color: '#59D9CA' },
-  [BiomeType.FERN_PRAIRIES]: { text: 'EXPEDITION · Fern Prairies', color: '#FFC15E' }
+  [BiomeType.FERN_PRAIRIES]: { text: 'EXPEDITION · Fern Prairies', color: '#FFC15E' },
+  [BiomeType.VOLCANIC_HIGHLANDS]: { text: 'EXPEDITION · Volcanic Highlands', color: '#FF7A45' }
 };
 
 async function saved(page: Page): Promise<any> {
@@ -74,15 +81,23 @@ async function chooseAndStart(
   expect(first, 'a species card is the first entry clickable').toBeTruthy();
   expect(/^panel:card-/.test(first!.name), `first clickable is a species (${first!.label})`).toBe(true);
 
-  if (biome === BiomeType.FERN_PRAIRIES) {
-    const toggle = (await gameSnapshot(page)).clickables.find((c) =>
-      c.scene === 'CharacterSelectScene' && /^BIOME:/.test(c.label));
-    expect(toggle, 'the canvas biome toggle is visible').toBeTruthy();
-    expect(toggle!.label).toBe('BIOME: Coastal Wetlands ↔');
-    await clickWhere(page, 'biome toggle', (c) =>
-      c.scene === 'CharacterSelectScene' && c.label === 'BIOME: Coastal Wetlands ↔');
-    await expect.poll(async () => (await gameSnapshot(page)).clickables.some((c) =>
-      c.scene === 'CharacterSelectScene' && c.label === 'BIOME: Fern Prairies ↔')).toBe(true);
+  if (biome !== BiomeType.COASTAL_WETLANDS) {
+    const clicks = biome === BiomeType.VOLCANIC_HIGHLANDS ? 2 : 1;
+    const order = [BiomeType.COASTAL_WETLANDS, BiomeType.FERN_PRAIRIES, BiomeType.VOLCANIC_HIGHLANDS];
+    let current = order[order.indexOf(biome) - clicks < 0 ? order.length - clicks : order.indexOf(biome) - clicks];
+    for (let step = 0; step < clicks; step++) {
+      const fromLabel = `BIOME: ${BIOME_NAME[current]} ↔`;
+      const toLabel = `BIOME: ${BIOME_NAME[order[(order.indexOf(current) + 1) % order.length]]} ↔`;
+      const toggle = (await gameSnapshot(page)).clickables.find((c) =>
+        c.scene === 'CharacterSelectScene' && /^BIOME:/.test(c.label));
+      expect(toggle, 'the canvas biome toggle is visible').toBeTruthy();
+      expect(toggle!.label, `toggle before step ${step}`).toBe(fromLabel);
+      await clickWhere(page, 'biome toggle', (c) =>
+        c.scene === 'CharacterSelectScene' && c.label === fromLabel);
+      await expect.poll(async () => (await gameSnapshot(page)).clickables.some((c) =>
+        c.scene === 'CharacterSelectScene' && c.label === toLabel)).toBe(true);
+      current = order[(order.indexOf(current) + 1) % order.length];
+    }
   }
 
   await clickWhere(page, 'a dinosaur card', (c) =>
@@ -90,7 +105,7 @@ async function chooseAndStart(
   const toggleAfter = (await gameSnapshot(page)).clickables.find((c) =>
     c.scene === 'CharacterSelectScene' && /^BIOME:/.test(c.label));
   expect(toggleAfter, 'toggle still present after species pick').toBeTruthy();
-  expect(toggleAfter!.label).toBe(`BIOME: ${biome === BiomeType.FERN_PRAIRIES ? 'Fern Prairies' : 'Coastal Wetlands'} ↔`);
+  expect(toggleAfter!.label).toBe(`BIOME: ${BIOME_NAME[biome]} ↔`);
 
   await clickWhere(page, 'START RUN', (c) =>
     c.scene === 'CharacterSelectScene' && c.label === 'START RUN');
@@ -111,7 +126,8 @@ async function firstCombat(page: Page): Promise<{ id: string; tier: string }> {
 
 for (const [biome, seed] of [
   [BiomeType.COASTAL_WETLANDS, 'ps-content-choice-coastal'],
-  [BiomeType.FERN_PRAIRIES, 'ps-content-choice-fern']
+  [BiomeType.FERN_PRAIRIES, 'ps-content-choice-fern'],
+  [BiomeType.VOLCANIC_HIGHLANDS, 'ps-content-choice-volcanic']
 ] as const) {
   test(`biome choice: ${biome} persists, appears on the map and picks an eligible enemy`, async ({ page }, testInfo) => {
     const errors: string[] = [];
