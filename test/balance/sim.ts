@@ -257,9 +257,9 @@ function simulateCombat(
   const bossPhase: BossPhaseState = { bossPhase2: false, pendingFirstApex: false, turnsSinceApex: 0 };
   const bossProfile = hasBossPhase2(enemy.id) ? getBossPhase(enemy.id) : undefined;
   const checkBossPhase2 = () => {
-    if (!bossProfile || scaled.hp <= 0) return;
+    if (!bossProfile || foe.hp <= 0) return;
     if (shouldEnterPhase2(
-      { id: enemy.id, isBoss: nodeType === NodeType.BOSS, hp: scaled.hp, maxHp: scaled.maxHp },
+      { id: enemy.id, isBoss: nodeType === NodeType.BOSS, hp: foe.hp, maxHp: foe.maxHp },
       bossPhase
     )) {
       bossPhase.bossPhase2 = true;
@@ -487,6 +487,13 @@ function simulateCombat(
 
     // startPlayerTurn: player status tick, regeneration, cooldown.
     const playerTick = tickStatuses(player.statuses, player.hp);
+    // startPlayerTurn in the scene defeats a player killed by a DoT tick
+    // before TURN_START regeneration can bring them back.
+    if (playerTick.hp <= 0) {
+      player.hp = 0;
+      player.statuses = playerTick.statuses;
+      break;
+    }
     player.hp = Math.min(
       player.maxHp,
       playerTick.hp + resolveTurnStartHeal(player.traits, playerTick.hp, player.maxHp)

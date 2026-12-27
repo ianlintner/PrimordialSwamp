@@ -14,9 +14,39 @@ import {
 import {
   previewDamage,
   previewIntentDamage,
+  rollDamage,
+  defendedDamage,
   withStatus,
   tickStatuses,
+  formatIntentLabel,
 } from '@/systems/CombatRules';
+
+/** Deterministic 1.0 variance roll: no hidden randomness in these assertions. */
+const flatRng = {
+  next: () => 0.5,
+  nextFloat: (_min: number, _max: number) => 1,
+  weightedPick: <T>(items: T[]) => items[0],
+};
+
+/** Mirror the scene's apex execution with the real CombatRules formulas. */
+function executeApex(
+  attack: number,
+  defense: number,
+  defending: boolean,
+  profile: NonNullable<ReturnType<typeof getBossPhase>>,
+  playerHp: number,
+  playerStatuses: ReturnType<typeof withStatus>
+) {
+  const preMitigation = rollDamage(flatRng, attack * profile.apexMultiplier, defense);
+  const damageTaken = defending ? defendedDamage(preMitigation) : preMitigation;
+  const hp = Math.max(0, playerHp - damageTaken);
+  const statuses = defending
+    ? playerStatuses
+    : profile.bonusStatus
+      ? withStatus(playerStatuses, profile.bonusStatus.type, profile.bonusStatus.duration)
+      : playerStatuses;
+  return { preMitigation, damageTaken, hp, statuses, exposed: defending };
+}
 
 function state(overrides: Partial<BossPhaseState> = {}): BossPhaseState {
   return {
@@ -91,16 +121,31 @@ describe('BossPhases state machine', () => {
     const announced = nextBossIntent(crossing, 'heavy', 'attack', true);
     expect(announced.intent).toBe('apex'); // following telegraph, one turn of warning
     expect(announced.boss.pendingFirstApex).toBe(false);
-    expect(announced.boss.turnsSinceApex).toBe(0);
+    // The counter survives announcement and resets only when the apex lands.
+    expect(announced.boss.turnsSinceApex).toBe(2);
   });
 
   it('queues apex after three executed non-apex turns despite low HP', () => {
     const one = nextBossIntent(state({ bossPhase2: true, turnsSinceApex: 2 }), 'attack', 'defend', true);
     expect(one.intent).toBe('apex');
-    expect(one.boss.turnsSinceApex).toBe(0);
+    expect(one.boss.turnsSinceApex).toBe(3); // held until the apex executes
     const counted = nextBossIntent(state({ bossPhase2: true, turnsSinceApex: 1 }), 'attack', 'attack', true);
     expect(counted.intent).toBe('attack');
     expect(counted.boss.turnsSinceApex).toBe(2);
+  });
+
+  it('keeps a stunned queued apex at the cadence threshold until it executes', () => {
+    const queued = state({ bossPhase2: true, turnsSinceApex: 3 });
+    const deferred = resolveStunnedBossIntent(queued, 'apex');
+    expect(deferred.intent).toBe('apex');
+    expect(deferred.boss.turnsSinceApex).toBe(3);
+    // A second stun cannot drop the anchor either.
+    const twice = resolveStunnedBossIntent(deferred.boss, 'apex');
+    expect(twice.boss.turnsSinceApex).toBe(3);
+    // Executing it finally resets the counter.
+    const executed = nextBossIntent(twice.boss, 'apex', 'attack', true);
+    expect(executed.boss.turnsSinceApex).toBe(0);
+    expect(executed.intent).not.toBe('apex');
   });
 
   it('resets cadence after an apex executes', () => {
@@ -116,7 +161,7 @@ describe('BossPhases stun survival', () => {
     const resolved = resolveStunnedBossIntent(current, 'heavy');
     expect(resolved.intent).toBe('apex');
     expect(resolved.boss.pendingFirstApex).toBe(false);
-    expect(resolved.boss.turnsSinceApex).toBe(0);
+    expect(resolved.boss.turnsSinceApex).toBe(2);
   });
 
   it('keeps a stunned apex queued without damage, cadence reset or exposed', () => {
@@ -164,50 +209,67 @@ describe('full two-phase boss loop', () => {
   ] as const;
 
   for (const [id, phaseName, tag, multiplier, bonus] of profiles) {
-    it(`${id}: crossing 50% -> announced apex -> executed apex -> punish`, () => {
+    it(`${id}: live telegraph -> apex announcement -> executed apex -> one-turn punish`, () => {
       const boss = { id, isBoss: true, hp: 100, maxHp: 100 };
       let phase = state();
       let intent = 'heavy' as const;
-      // Damage source is irrelevant: a thorn tick takes the boss below 50%.
-      boss.hp = 49;
-      expect(shouldEnterPhase2(boss, phase)).toBe(true);
-      phase = { bossPhase2: true, pendingFirstApex: true, turnsSinceApex: 0 };
-      // The live 'heavy' telegraph survives the crossing.
-      const liveIntent = intent;
-      expect(intent).toBe(liveIntent);
-
-      // Next intent selection (after 'heavy' executes) announces the apex.
-      const announced = nextBossIntent(phase, intent, 'attack', true);
-      intent = announced.intent as typeof intent;
-      phase = announced.boss;
-      expect(intent).toBe('apex');
       const profile = getBossPhase(id)!;
       expect(profile.phase2Name).toBe(phaseName);
-      const label = previewIntentDamage(intent, 12, 2, false, {
-        apexMultiplier: profile.apexMultiplier,
-        apexTag: profile.apexTag,
-      });
-      expect(label).toBe(previewDamage(12 * multiplier, 2));
-      const text = `INTENT: APEX · ${tag} ~${label}`;
-      expect(text.startsWith('INTENT: APEX')).toBe(true);
-      expect(text.length).toBeLessThanOrEqual(33);
 
-      // Executed apex, braced: EXPOSED opens for exactly the punish turn.
-      phase = { ...phase, turnsSinceApex: 0 };
-      const bossStatuses = withStatus([], 'exposed', EXPOSED_DURATION);
+      // A thorn tick (not a player attack) crosses the threshold.
+      boss.hp = 49;
+      expect(shouldEnterPhase2(boss, phase)).toBe(true);
+      phase = { ...phase, bossPhase2: true, pendingFirstApex: true };
+      expect(intent).toBe('heavy'); // no ambush: the telegraph stays live
+
+      // The heavy executes with real rolled damage; only then is the apex
+      // announced for the following player turn.
+      const heavyDamage = rollDamage(flatRng, 12, 2);
+      expect(heavyDamage).toBeGreaterThan(0);
+      const announced = nextBossIntent(phase, intent, 'attack', true);
+      intent = announced.intent;
+      phase = announced.boss;
+      expect(intent).toBe('apex');
+      const apexOptions = { apexMultiplier: profile.apexMultiplier, apexTag: profile.apexTag };
+      expect(previewIntentDamage(intent, 12, 2, false, apexOptions)).toBe(previewDamage(12 * multiplier, 2));
+      const expected = `INTENT: APEX · ${tag} ~${previewDamage(12 * multiplier, 2)}`;
+      const label = formatIntentLabel(intent, 12, 2, false, apexOptions);
+      expect(label.replace('APEX·', 'APEX · ')).toBe(expected);
+      expect(label.length).toBeLessThanOrEqual(32);
+
+      // Braced execution: full rolled damage, halved, and EXPOSED opens.
+      const braced = executeApex(12, 2, true, profile, 100, []);
+      expect(braced.preMitigation).toBe(previewDamage(12 * multiplier, 2));
+      expect(braced.damageTaken).toBe(defendedDamage(braced.preMitigation));
+      expect(braced.hp).toBe(100 - braced.damageTaken);
+      expect(braced.statuses.some((s) => s.type === 'bleeding')).toBe(false);
+      const bossStatuses = braced.exposed
+        ? withStatus([], 'exposed', EXPOSED_DURATION)
+        : [];
       expect(bossStatuses.some((s) => s.type === 'exposed')).toBe(true);
-      const guardedDefense = exposedDefense(20, true);
-      expect(guardedDefense).toBe(13);
-      expect(previewDamage(30, guardedDefense)).toBeGreaterThan(previewDamage(30, 20));
-      // The boss tick ends the window; cadence restarts after the apex.
+      const punishDamage = rollDamage(
+        flatRng,
+        30,
+        exposedDefense(20, bossStatuses.some((s) => s.type === 'exposed'))
+      );
+      expect(punishDamage).toBeGreaterThan(rollDamage(flatRng, 30, 20));
+      // The boss's own next status tick is the only thing that removes it.
       expect(tickStatuses(bossStatuses, 49).statuses).toHaveLength(0);
 
-      // Executed apex, unbraced: no EXPOSED, species bleed if configured.
-      const unbracedPlayerStatuses = bonus
-        ? withStatus([], bonus.type, bonus.duration)
-        : [];
-      expect(unbracedPlayerStatuses.some((s) => s.type === 'bleeding')).toBe(bonus !== null);
-      expect(exposedDefense(20, false)).toBe(20);
+      // Unbraced execution on the same profile: full damage + optional bleed,
+      // never EXPOSED.
+      const unbraced = executeApex(12, 2, false, profile, 100, []);
+      expect(unbraced.damageTaken).toBe(unbraced.preMitigation);
+      expect(unbraced.hp).toBe(100 - unbraced.preMitigation);
+      expect(unbraced.statuses.some((s) => s.type === 'bleeding')).toBe(bonus !== null);
+      if (bonus) {
+        expect(unbraced.statuses[0].remainingDuration).toBe(bonus.duration);
+        const afterBleed = tickStatuses(unbraced.statuses, unbraced.hp);
+        expect(afterBleed.hp).toBeLessThan(unbraced.hp);
+        expect(afterBleed.stunned).toBe(false);
+      }
+
+      // Only execution resets cadence; announcing does not.
       const afterApex = nextBossIntent(phase, 'apex', 'attack', true);
       expect(afterApex.boss.turnsSinceApex).toBe(0);
       expect(afterApex.intent).not.toBe('apex');
@@ -225,6 +287,6 @@ describe('full two-phase boss loop', () => {
     );
     expect(fresh.intent).toBe('apex');
     expect(fresh.boss.pendingFirstApex).toBe(false);
-    expect(fresh.boss.turnsSinceApex).toBe(0);
+    expect(fresh.boss.turnsSinceApex).toBe(2);
   });
 });

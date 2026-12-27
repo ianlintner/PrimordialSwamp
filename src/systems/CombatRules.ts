@@ -141,6 +141,11 @@ export function formatIntentLabel(
 ): string {
   if (intent === 'defend' || intent === 'rest') return `INTENT: ${intent.toUpperCase()}`;
   const damage = previewIntentDamage(intent, attack, defense, playerDefending, apexOptions);
+  const raw = `INTENT: ${intent.toUpperCase()} · ${apexOptions?.apexTag ?? ''} ~${damage}`;
+  if (intent === 'apex' && apexOptions?.apexTag && raw.length > 32) {
+    // Keep the full species tag inside the 32-char intent HUD budget.
+    return `INTENT: ${intent.toUpperCase()}·${apexOptions.apexTag} ~${damage}`;
+  }
   const tag = intent === 'apex' && apexOptions?.apexTag ? ` · ${apexOptions.apexTag}` : '';
   return `INTENT: ${intent.toUpperCase()}${tag} ~${damage}`;
 }

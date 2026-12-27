@@ -72,29 +72,37 @@ test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', 
     const game = (window as any).__psGame;
     for (const scene of game.scene.getScenes(true) as any[]) scene.scene.stop();
     game.scene.start('CombatScene', {
-      dinosaur: 'deinonychus', nodeType: 'boss', nodeId: '0-0',
+      dinosaur: 'deinonychus', nodeType: 'boss', nodeId: '4-0',
       traits: [], enemy: 'tyrannosaurus_boss', depth: 5,
     });
   });
   await waitForScene(page, 'CombatScene');
   await page.waitForTimeout(300);
 
-  // Cross 50% through the same entry point every damage source uses.
-  const crossed = await page.evaluate(() => {
+  // Genuine depth-5 boss. Soak it to just above 50% so a real player strike
+  // (not a direct HP mutation) is what crosses the threshold.
+  const pre = await page.evaluate(() => {
     const s = (window as any).__psGame.scene.getScene('CombatScene') as any;
-    if (s.enemy.id !== 'tyrannosaurus_boss') throw new Error(`unexpected boss ${s.enemy.id}`);
-    const telegraphed = s.intent;
-    s.enemy.hp = Math.floor(s.enemy.maxHp * 0.4);
-    s.checkBossPhase2();
-    return { telegraphed, liveIntent: s.intent, phase: { ...s.bossPhase } };
+    if (s.enemy.id !== 'tyrannosaurus_boss' || s.depth !== 5) {
+      throw new Error(`expected depth-5 tyrannosaurus, got ${s.enemy.id} at depth ${s.depth}`);
+    }
+    s.enemy.hp = Math.floor(s.enemy.maxHp * 0.5) + 6;
+    return { hp: s.enemy.hp, maxHp: s.enemy.maxHp, telegraphed: s.intent };
   });
-  expect(crossed.phase.bossPhase2).toBe(true);
-  expect(crossed.phase.pendingFirstApex).toBe(true);
-  expect(crossed.liveIntent, 'crossing 50% must not overwrite the live telegraph').toBe(crossed.telegraphed);
+  await clickWhere(page, 'ATTACK', (c) =>
+    c.scene === 'CombatScene' && c.parentName === 'btn_attack'
+  );
+  await expect.poll(async () => (await apexState(page)).phase2, { timeout: 15_000 }).toBe(true);
+  const crossed = await apexState(page);
+  expect(crossed.maxHp).toBe(pre.maxHp);
+  expect(crossed.hp).toBeLessThanOrEqual(Math.floor(pre.maxHp * 0.5));
+  expect(crossed.pending).toBe(true);
+  expect(crossed.intent, 'crossing 50% must not overwrite the live telegraph').toBe(pre.telegraphed);
   const banner = await apexState(page);
   expect(banner.phase2).toBe(true);
   expect(banner.banner).toBe(true);
   expect(banner.notch).toBe(true);
+  await capture(page, 'identity-04-boss-phase2-desktop');
 
   // Let the already-telegraphed move execute; the next telegraph is the apex.
   await clickWhere(page, 'DEFEND', (c) =>
@@ -253,10 +261,10 @@ test('enemy intent: telegraph is visible and the enemy executes exactly what it 
     expect(after.playerHp, 'REST telegraph should not damage the player').toBe(before.playerHp);
     expect(after.enemyHp, 'REST telegraph should heal the enemy').toBeGreaterThanOrEqual(before.enemyHp);
   } else {
-    // Apex is a boss-only telegraph. Bracing it does not damage the player and
-    // opens EXPOSED on the boss; it never heals the boss.
+    // Apex is a boss-only telegraph. Bracing halves the rolled hit; it does
+    // not nullify it (the reward is the EXPOSED punish window).
     expect(shown, 'known intent kinds only').toBe('apex');
-    expect(after.playerHp, 'APEX telegraph should be braced').toBe(before.playerHp);
+    expect(after.playerHp, 'braced APEX still deals some damage').toBeLessThan(before.playerHp);
     expect(after.enemyHp, 'APEX telegraph should not heal the enemy').toBeLessThanOrEqual(before.enemyHp);
   }
 

@@ -640,12 +640,26 @@ export class CombatScene extends Phaser.Scene {
       fontStyle: 'bold'
     }).setOrigin(0.5);
     
-    // Status Effects Text
-    this.add.text(x, y + 115, '', {
+    // Status Effects Text. The enemy's EXPOSED badge is hoverable (and
+    // tappable) so the TooltipHelper counterplay copy is actually reachable.
+    const statusText = this.add.text(x, y + 115, '', {
       fontSize: '12px',
       color: '#ffd43b',
       fontFamily: 'Courier New, monospace'
     }).setOrigin(0.5).setName(isPlayer ? 'playerStatusText' : 'enemyStatusText');
+    if (!isPlayer) {
+      statusText.setInteractive({ useHandCursor: true });
+      statusText.on('pointerover', () => {
+        if (this.enemy.statusEffects.some((e) => e.type === StatusEffectType.EXPOSED)) {
+          this.showActionTooltip(statusText.x, statusText.y, 'exposed');
+        }
+      });
+      statusText.on('pointerdown', () => {
+        if (this.enemy.statusEffects.some((e) => e.type === StatusEffectType.EXPOSED)) {
+          this.showActionTooltip(statusText.x, statusText.y, 'exposed');
+        }
+      });
+    }
     
     // Health bar
     this.createHealthBar(x, y + 135, combatant.hp, combatant.maxHp, isPlayer);
@@ -1852,6 +1866,10 @@ export class CombatScene extends Phaser.Scene {
           this.bossPhase = stunned.boss;
         }
         if (this.bossProfile()) this.updateIntentText();
+        // A skipped boss turn still consumes the player's brace: unlike a
+        // real attack there is nothing to mitigate, and carrying the flag
+        // would fake counterplay on the next executed apex.
+        this.playerDefending = false;
         this.startPlayerTurn();
         return;
       }

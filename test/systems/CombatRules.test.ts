@@ -221,14 +221,42 @@ describe('apex boss edge cases (CombatRules contract)', () => {
   });
 
   it('unbraced apex carries the species bleed and no exposed window', () => {
-    expect(getBossPhase('megalodon')?.bonusStatus).toEqual({ type: 'bleeding', duration: 2 });
-    expect(withStatus([], 'bleeding', 2)[0].remainingDuration).toBe(2);
+    const profile = getBossPhase('megalodon')!;
+    expect(profile.bonusStatus).toEqual({ type: 'bleeding', duration: 2 });
+    // Execute the announced apex with the real rolled damage formula.
+    const raw = rollDamage(fixedRng(1), 12 * profile.apexMultiplier, 2);
+    expect(raw).toBe(previewDamage(12 * profile.apexMultiplier, 2));
+    const statuses = withStatus([], profile.bonusStatus!.type, profile.bonusStatus!.duration);
+    expect(statuses[0].remainingDuration).toBe(2);
+    expect(tickStatuses(statuses, 100).hp).toBe(95); // 5 bleed tick
     expect(exposedDefense(20, false)).toBe(20);
   });
 
   it('braced executed apex exposes the boss for the next player turn only', () => {
+    const profile = getBossPhase('megalodon')!;
+    const raw = rollDamage(fixedRng(1), 12 * profile.apexMultiplier, 2);
+    const braced = defendedDamage(raw);
+    expect(braced).toBeLessThan(raw);
     expect(EXPOSED_DURATION).toBe(1);
-    expect(withStatus([], 'exposed', EXPOSED_DURATION)[0].remainingDuration).toBe(1);
+    const bossStatuses = withStatus([], 'exposed', EXPOSED_DURATION);
+    expect(bossStatuses[0].remainingDuration).toBe(1);
     expect(exposedDefense(20, true)).toBe(13);
+    const punish = rollDamage(fixedRng(1), 30, exposedDefense(20, true));
+    expect(punish).toBeGreaterThan(rollDamage(fixedRng(1), 30, 20));
+    // One boss status tick closes the window.
+    expect(tickStatuses(bossStatuses, 49).statuses).toHaveLength(0);
+  });
+
+  it('a stunned apex is deferred without damage and resets cadence only on execution', () => {
+    const phase = { bossPhase2: true, pendingFirstApex: false, turnsSinceApex: 2 };
+    const deferred = resolveStunnedBossIntent(phase, 'apex');
+    expect(deferred.intent).toBe('apex');
+    expect(deferred.damageDealt).toBe(0);
+    expect(deferred.appliedExposed).toBe(false);
+    expect(deferred.boss.turnsSinceApex).toBe(2);
+    // The deferred apex still executes on the next turn; that reset is real.
+    const executed = nextBossIntent(deferred.boss, 'apex', 'attack', true);
+    expect(executed.boss.turnsSinceApex).toBe(0);
+    expect(rollDamage(fixedRng(1), 12 * 2.2, 2)).toBe(previewDamage(12 * 2.2, 2));
   });
 });
