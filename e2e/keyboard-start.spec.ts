@@ -125,6 +125,40 @@ function artifactDir(testInfo: TestInfo): string {
   return resolveArtifactDir(testInfo.outputDir);
 }
 
+/**
+ * The card's measured focus list was ankylosaurus, pteranodon, next, biome,
+ * start: a second Enter on the chosen card did nothing and a premature Enter
+ * silently flipped the biome. A pick must park focus on START RUN so the very
+ * next confirm starts the expedition with the biome the player chose.
+ */
+test('a species pick parks focus on START RUN; the next Enter starts the run without changing biome', async ({ page }) => {
+  await page.goto(`/?seed=${SEED}`);
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'CharacterSelectScene');
+  await page.waitForTimeout(1000);
+
+  // First Enter picks the focused species card.
+  await page.keyboard.press('Enter');
+  await expect.poll(() => focusedId(page)).toBe('species-start');
+  const biomeBefore = (await gameSnapshot(page)).clickables
+    .filter((c) => c.scene === 'CharacterSelectScene' && /^BIOME:/.test(c.label))
+    .map((c) => c.label);
+  expect(biomeBefore).toContain('BIOME: Coastal Wetlands ↔');
+
+  // The next Enter commits START RUN, with no intervening biome step.
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes)
+    .toContain('HowToScene');
+  const run = await page.evaluate((key) => {
+    const save = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return save?.currentRun ?? null;
+  }, 'primordial_swamp_save_v1');
+  expect(run?.biome ?? run?.selectedBiome).toBe('coastal_wetlands');
+});
+
 test('keyboard only: title -> species -> map -> first combat turn', async ({ page }, testInfo) => {
   await reachCombat(page, artifactDir(testInfo));
   const scenes = (await gameSnapshot(page)).scenes;

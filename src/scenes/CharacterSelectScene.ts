@@ -85,6 +85,8 @@ export class CharacterSelectScene extends Phaser.Scene {
   private titleShadow?: Phaser.GameObjects.Text;
   private titleMain?: Phaser.GameObjects.Text;
   private navigation?: MenuNavigation;
+  /** Latest item list handed to the shared navigation, kept for focus lookups. */
+  private navigationItems: MenuNavItem[] = [];
 
   constructor() {
     super({ key: SCENE_KEYS.CHARACTER_SELECT });
@@ -188,6 +190,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.titleShadow = undefined;
     this.titleMain = undefined;
     this.navigation = undefined;
+    this.navigationItems = [];
     this.clearBannerTimer();
 
     // Meta is re-read here, on scene entry, never at class construction.
@@ -296,6 +299,7 @@ export class CharacterSelectScene extends Phaser.Scene {
         activate: () => this.backToMenu()
       }
     );
+    this.navigationItems = items;
     if (!this.navigation) {
       this.navigation = enableMenuNavigation(this, {
         items,
@@ -415,6 +419,25 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.createBiomeToggle(WIDTH / 2, BIOME_Y);
   }
 
+  /**
+   * Move the shared keyboard/gamepad focus onto the named item. Returns false
+   * when there is no navigation yet (e.g. a pick made before create() wires
+   * it up) or the target is not currently activatable.
+   */
+  private focusNavItem(id: string): boolean {
+    if (!this.navigation) return false;
+    const index = this.navigationItems.findIndex((item) => item.id === id);
+    if (index < 0 || this.navigationItems[index].enabled?.() === false) return false;
+    this.navigation.focus(index);
+    return true;
+  }
+
+  /** Focus the first enabled card on a page, never a disabled/locked card. */
+  private focusFirstEnabledCard(): void {
+    const first = this.pageSpecies().find((dino) => this.isSelectable(dino));
+    if (first) this.focusNavItem(`species-${first.id}`);
+  }
+
   /** Non-wrapping page change: clears the stale selection but keeps the biome. */
   private changePage(delta: number): void {
     if (this.starting) return;
@@ -425,6 +448,10 @@ export class CharacterSelectScene extends Phaser.Scene {
     this.selectedDinosaur = null;
     this.rebuildCards();
     this.installNavigation();
+    // START is now disabled (no selection on the new page); an unattended
+    // focus ring there would make Enter silently do nothing. Put it on the
+    // first selectable card of the new page instead.
+    this.focusFirstEnabledCard();
     refreshPortraitBinding();
   }
 
@@ -728,12 +755,16 @@ export class CharacterSelectScene extends Phaser.Scene {
       });
     }
 
-    // Enable start button
+    // Start button is now live. Park the shared keyboard/gamepad focus on it
+    // so the same confirm key that picked the species commits the run; a
+    // player no longer has to walk past NEXT and the biome toggle, and a
+    // premature Enter cannot silently change the biome.
     const startButton = this.children.getByName('startButton') as Phaser.GameObjects.Container;
     if (startButton) {
       startButton.setData('enabled', true);
       startButton.setAlpha(1);
     }
+    this.focusNavItem('species-start');
     refreshPortraitBinding();
   }
 

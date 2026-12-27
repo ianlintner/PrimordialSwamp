@@ -219,6 +219,34 @@ describe('CharacterSelectScene reused-instance safety', () => {
     expect(binding.actions.find((a: any) => a.id === 'biome_toggle')!.label).toBe('WETLANDS ↔');
   });
 
+  it('parking focus on START after a pick lets one more Enter start the run without touching the biome', () => {
+    withMeta(eligibleIds);
+    const scene = makeScene();
+    scene.create();
+    const focus = vi.fn();
+    scene.navigation = {
+      focus, focusedId: 'species-start', focusIndex: 0, move: vi.fn(),
+      activate: vi.fn(), setItems: vi.fn(), destroy: vi.fn(), ring: undefined
+    } as any;
+
+    pickSpecies(scene, starters[0].id);
+    // Item order: 3 cards, prev (3), next (4), biome (5), START (6). Focus
+    // must land on START, never one step early on the biome toggle.
+    expect(focus).toHaveBeenCalledWith(6);
+    expect(scene.getPortraitBinding()().decision).toContain('Coastal Wetlands');
+
+    // A second pick keeps focus on the now-live START entry.
+    pickSpecies(scene, starters[1].id);
+    expect(focus).toHaveBeenLastCalledWith(6);
+
+    // Paging clears the selection; focus must leave the disabled START entry
+    // and return to a live card so Enter keeps doing something.
+    focus.mockClear();
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    expect(focus).toHaveBeenCalled();
+    expect(focus.mock.calls[0][0], 'focus returns to a card, not disabled START').toBeLessThan(3);
+  });
+
   it('starts once with the selected dinosaur, seed and live biome, leaving the scene payload unchanged', () => {
     startNewRun.mockClear();
     withMeta(starters.map((d) => d.id));
