@@ -10,11 +10,11 @@ import {
 } from '../input/menuNavigation';
 import { refreshPortraitBinding } from '../ui/portraitShell';
 import { speciesSelectionBinding } from '../utils/portraitSelectionBinding';
+import { biomeCitationContent, habitatReadingLine, kitCardInspirationCopy } from '../utils/portraitContent';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import { biomeName, biomeAccentColor, SHIPPED_BIOMES } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
-import { getSpeciesKit } from '../systems/SpeciesKits';
-import { kitCardCopy } from '../utils/KitCardCopy';
+import { formatInspiration, getCitationsForSpecies } from '../systems/Citations';
 
 /** Inner padding between a dinosaur card's edge and its content. */
 const CARD_PADDING = 16;
@@ -122,7 +122,7 @@ export class CharacterSelectScene extends Phaser.Scene {
    * counterpart; no second store.
    */
   getPortraitBinding(): () => PortraitSceneBinding {
-    return speciesSelectionBinding(
+    const bind = speciesSelectionBinding(
       {
         isActive: () => this.scene.isActive(),
         selectDinosaur: (id) => this.selectDinosaur(id as DinosaurType),
@@ -144,6 +144,16 @@ export class CharacterSelectScene extends Phaser.Scene {
         unlockBanner: () => this.unlockBanner
       }
     );
+    // The habitat paper is read from the live scene biome on every refresh,
+    // exactly like the canvas toggle label; no second biome state is stored.
+    return () => {
+      const binding = bind();
+      return {
+        ...binding,
+        decision: `${binding.decision} ${habitatReadingLine(this.selectedBiome)}`,
+        content: [...(binding.content ?? []), biomeCitationContent(this.selectedBiome)]
+      };
+    };
   }
 
   /** Cycle through the shipped expedition biomes without clearing the species. */
@@ -622,10 +632,13 @@ export class CharacterSelectScene extends Phaser.Scene {
       : this.add.container(0, -6);
 
     const requirement = requirementText(dinoData);
-    const kit = getSpeciesKit(dinoData.id);
-    const kitCopy = kitCardCopy(kit);
+    // One short author-year line documents the scientific reading behind the
+    // kit. It is inspiration, not a source for the game's balance numbers.
+    // Card-sized kit summaries keep the copy (and this line) inside the
+    // four-line budget; full kit blurbs stay in SpeciesKits/combat UI.
+    const inspiration = formatInspiration(getCitationsForSpecies(dinoData.id));
     const description = this.add.text(0, selectable ? 98 : 32,
-      selectable ? kitCopy : requirement, {
+      selectable ? kitCardInspirationCopy(dinoData.id, inspiration) : requirement, {
         fontSize: selectable ? '12px' : '14px',
         color: selectable ? '#d8e8db' : '#ffd43b',
         fontFamily: 'Courier New, monospace',

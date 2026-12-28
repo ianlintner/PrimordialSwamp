@@ -8,6 +8,7 @@ import { CODEX_PANEL_BG, drawSpecies } from '../art/DinoArt';
 import { getCodexPage } from '../utils/CodexPagination';
 import enemiesData from '../data/enemies.json';
 import { Sfx } from '../audio/Sfx';
+import { formatFurtherReading, getCitationsForEnemy } from '../systems/Citations';
 
 // The ticket reserves y = 130..630 for Codex panels; 500px height lands the
 // bottom edge exactly on 630 while rows and controls stay well clear of it.
@@ -383,5 +384,13 @@ export class CodexScene extends Phaser.Scene {
       `${entry.scientificInfo.period} · ${entry.scientificInfo.mya} MYA · ${entry.scientificInfo.size} · ${entry.scientificInfo.weight}`, {
         fontSize: '16px', color: '#d0d0d0', fontFamily: MONO, wordWrap: { width: 660 }
       }));
+
+    // Scientific reading sits below the era footer inside DETAILS_PANEL
+    // (y = 602..620, panel bottom 630). These links document the inspiration,
+    // not the game's balance numbers.
+    this.track(this.add.text(px + 44, py + 472,
+      formatFurtherReading(getCitationsForEnemy(entry.id)), {
+        fontSize: '14px', color: '#9fe0b0', fontFamily: MONO
+      })).setName('codexSourceText');
   }
 }
