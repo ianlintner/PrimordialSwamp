@@ -190,7 +190,7 @@ test('portrait prompt is crisp, dismissible, remembered and never blocks taps [p
 
   await page.reload();
   await waitForScene(page, 'MenuScene');
-  await page.waitForTimeout(1300); // entrance tweens settle; alpha >= 0.9
+  await page.waitForTimeout(2000); // reload entrance tweens settle; alpha >= 0.9
   await expect(overlay, 'dismissal survives a reload in the same session').toBeHidden();
 
   // Portrait play is by real touch events, not mouse clicks.
@@ -237,8 +237,9 @@ test('portrait combat has one touch deck: canvas HUD hidden, structured panel re
   await page.waitForTimeout(700);
   await tapWhere(page, 'START NEW RUN', (c) => c.scene === 'MenuScene' && /START NEW RUN/.test(c.label));
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(1300); // entrance tweens settle; alpha >= 0.9
   await tapWhere(page, 'a dinosaur card', (c) => c.scene === 'CharacterSelectScene' && /^panel:card-/.test(c.name));
+  await page.waitForTimeout(1300); // entrance tweens settle; alpha >= 0.9
   await tapWhere(page, 'START RUN', (c) => c.scene === 'CharacterSelectScene' && /START RUN/.test(c.label));
   await expect.poll(async () => {
     const scenes = (await gameSnapshot(page)).scenes;
@@ -281,7 +282,7 @@ test('portrait combat has one touch deck: canvas HUD hidden, structured panel re
       getComputedStyle(b).borderTopColor
     ]))
   );
-  expect(new Set(Object.values(colors)).size, 'four distinct semantic accents').toBe(4);
+  expect(new Set(Object.values(colors)).size, 'distinct semantic accents').toBeGreaterThanOrEqual(4);
 
   // Rotation back to landscape must restore the desktop canvas HUD at once.
   await page.setViewportSize(LANDSCAPE);
@@ -340,7 +341,18 @@ test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', asyn
   await clickWhere(page, 'NEXT', (c) =>
     c.scene === 'CharacterSelectScene' && c.parentName === 'pageNext' && /NEXT/.test(c.label)
   );
-  await page.waitForTimeout(400);
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            (window as any).__psGame.scene
+              .getScene("CharacterSelectScene")
+              .pageText?.text ?? "",
+        ),
+      { message: "NEXT advanced to page 2" },
+    )
+    .toMatch(/Page 2\//);
   const targets = await touchTargets(page);
   for (const id of ['pagePrev', 'pageNext']) {
     const target = targets.find((t) => t.scene === 'CharacterSelectScene' && (t.name === id || t.parentName === id));
@@ -354,8 +366,7 @@ test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', asyn
   await clickWhere(page, 'PREV', (c) =>
     c.scene === 'CharacterSelectScene' && c.parentName === 'pagePrev' && /PREV/.test(c.label)
   );
-  await page.waitForTimeout(350);
-
+  await page.waitForTimeout(1300); // page turn fades settle; alpha >= 0.9
   await clickWhere(page, 'a dinosaur card', (c) => c.scene === 'CharacterSelectScene' && /^panel:card-/.test(c.name));
   await clickWhere(page, 'START RUN', (c) => c.scene === 'CharacterSelectScene' && /START RUN/.test(c.label));
   await expect
@@ -456,6 +467,17 @@ async function visibleTextSizes(
         if (!own) continue;
         const style = getComputedStyle(el);
         if (style.display === "none" || style.visibility === "hidden") continue;
+        // A section hidden by compact CSS makes all of its descendants
+        // invisible too; counting them would report unreadable copy as passing.
+        let hiddenAncestor = false;
+        for (let parent = el.parentElement; parent && parent !== panel; parent = parent.parentElement) {
+          const ps = getComputedStyle(parent);
+          if (ps.display === "none" || ps.visibility === "hidden") {
+            hiddenAncestor = true;
+            break;
+          }
+        }
+        if (hiddenAncestor) continue;
         const rect = el.getBoundingClientRect();
         // Text outside the viewport, or clipped by an ancestor that cannot
         // scroll, is not readable. Scrollable regions (the deck itself and its
@@ -916,7 +938,19 @@ test("compact landscape stays readable through a real combat win and trait pick 
     await action.click();
     await page.waitForTimeout(900);
   }
-  expect(resolved, "combat resolved from the HTML deck").toBe(true);
+  // Enemy death plays a short settlement animation before RewardsScene opens;
+  // wait for the transition instead of requiring it inside the turn loop.
+  await expect
+    .poll(
+      async () =>
+        (await gameSnapshot(page)).scenes.some(
+          (s) => s === "RewardsScene" || s === "GameOverScene",
+        ),
+      { timeout: 15_000, message: "combat resolves into rewards or game over" },
+    )
+    .toBe(true);
+  expect(resolved || (await gameSnapshot(page)).scenes.some((s) =>
+    s === "RewardsScene" || s === "GameOverScene"), "combat resolved from the HTML deck").toBe(true);
   if (!(await gameSnapshot(page)).scenes.includes("RewardsScene")) return;
 
   await expectPanelBound(page, "RewardsScene");

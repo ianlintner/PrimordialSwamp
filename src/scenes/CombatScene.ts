@@ -2158,7 +2158,9 @@ export class CombatScene extends Phaser.Scene {
         decision:
           `T${this.turn} · ${intent} · ` +
           `You ${this.player.hp}/${this.player.maxHp} HP ${this.player.stamina}/${this.player.maxStamina} STA · ` +
-          `Enemy ${this.enemy.hp}/${this.enemy.maxHp} HP · ${biomeName(this.biome)} (${biomeAccentColor(this.biome)})`,
+          `Enemy ${this.enemy.hp}/${this.enemy.maxHp} HP · ${biomeName(this.biome)} (${biomeAccentColor(this.biome)})` +
+          ` · ${this.abilityTooltip().title.toUpperCase()}: ${this.abilityTooltip().description} ` +
+          `Cost: ${this.abilityTooltip().cost}.`,
         readout: {
           badges: [
             { text: `TURN ${this.turn}`, tone: 'neutral' },
