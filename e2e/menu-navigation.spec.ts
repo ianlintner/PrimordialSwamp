@@ -42,21 +42,93 @@ async function installFakeGamepad(page: Page): Promise<void> {
   });
 }
 
-/** Press and release one gamepad button inside the page for ~60ms (one tick). */
+/**
+ * Press and release one gamepad button inside the page. A plain timer can
+ * finish between two Phaser update ticks (or inside the shared helper's
+ * post-install arming window), so both the press and the release are
+ * synchronized with the scene's own `update` event: the button stays held
+ * until at least one update observes it pressed, then is released until an
+ * update observes it unpressed. The next `A` is therefore always a fresh
+ * rising edge.
+ */
 async function tapPad(page: Page, index: number): Promise<void> {
   await page.evaluate(
     ({ index }) =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
         const pad = (window as any).__psPad;
-        pad.buttons[index] = { pressed: true, value: 1, touched: true };
-        setTimeout(() => {
+        // The tap belongs to whichever scene is currently stepping (Menu,
+        // Settings, Rest, Map, Combat...). A dormant scene's emitter never
+        // fires `update`, so synchronize on the first active scene.
+        const scene = (window as any).__psGame.scene.getScenes(true)
+          .find((candidate: any) => candidate?.events?.once);
+        const events = scene?.events;
+        if (!events?.once) {
+          reject(new Error('cannot synchronize a gamepad tap: no active scene update event'));
+          return;
+        }
+        const timeout = setTimeout(() => {
           pad.buttons[index] = { pressed: false, value: 0, touched: false };
-          resolve();
-        }, 60);
+          pad.timestamp = window.performance.now();
+          reject(new Error('gamepad tap was not observed by a scene update'));
+        }, 2000);
+        // Phaser's GamepadPlugin syncs the raw pad into its wrapper one
+        // frame late (and only when `timestamp` is fresh), so hold until
+        // the SECOND update after pressing: that is the first tick where
+        // menuNavigation can observe the pressed state as a rising edge.
+        pad.buttons[index] = { pressed: true, value: 1, touched: true };
+        pad.timestamp = window.performance.now();
+        events.once('update', () => {
+          events.once('update', () => {
+            // ...then release. The press may itself have transitioned the
+            // scene, which shuts its event emitter down before another
+            // UPDATE fires, so observe the release opportunistically and
+            // resolve either way.
+            pad.buttons[index] = { pressed: false, value: 0, touched: false };
+            pad.timestamp = window.performance.now();
+            let settled = false;
+            const settle = () => {
+              if (!settled) {
+                settled = true;
+                clearTimeout(timeout);
+                resolve();
+              }
+            };
+            events.once('update', settle);
+            setTimeout(settle, 150);
+          });
+        });
       }),
     { index }
   );
-  await page.waitForTimeout(140);
+}
+
+/**
+ * Wait until the scene has processed at least `count` more update ticks with
+ * the pad fully neutral. Advances the shared helper's poll state past its
+ * priming frame, so the next tap is a fresh rising edge regardless of how
+ * slow the frame cadence is under software WebGL.
+ */
+async function waitNeutralFrames(page: Page, sceneKey: string, count = 2): Promise<void> {
+  await page.evaluate(
+    ({ sceneKey, count }) =>
+      new Promise<void>((resolve, reject) => {
+        const scene = (window as any).__psGame.scene.getScene(sceneKey);
+        const events = scene?.events;
+        if (!events?.once) {
+          reject(new Error(`cannot wait for neutral frames: no update event on ${sceneKey}`));
+          return;
+        }
+        let seen = 0;
+        const onUpdate = (): void => {
+          seen += 1;
+          if (seen >= count) resolve();
+          else events.once('update', onUpdate);
+        };
+        events.once('update', onUpdate);
+        setTimeout(() => reject(new Error(`neutral frames not observed on ${sceneKey}`)), 2000);
+      }),
+    { sceneKey, count }
+  );
 }
 
 async function focusedId(page: Page, sceneKey: string): Promise<string | undefined> {
@@ -367,10 +439,13 @@ test('combat: gamepad A performs the focused action after reaching turn 1', asyn
   await page.goto(`/?seed=${SEED}`);
   await waitForScene(page, 'MenuScene');
   await page.waitForTimeout(800);
+  await waitNeutralFrames(page, 'MenuScene');
   await tapPad(page, 0); // START NEW RUN
   await waitForScene(page, 'CharacterSelectScene');
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
-  await page.waitForTimeout(250); // menuNavigation's 180ms confirm arm window
+  // Wait past the helper's 180ms arm window and past its first (priming)
+  // update so the next A is a real rising edge, not a recorded state.
+  await waitNeutralFrames(page, 'CharacterSelectScene');
   await tapPad(page, 0); // select first card
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await tapPad(page, 0); // START RUN
