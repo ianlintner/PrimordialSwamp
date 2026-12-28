@@ -1050,3 +1050,58 @@ test("compact landscape guide resize keeps the paused scene suppressed [phone]",
   await page.waitForTimeout(300);
   await expectReadable(page, "guide after rotate round-trip");
 });
+
+/**
+ * Regression: with a saved run the menu must still expose every command and
+ * the overwrite warning in compact landscape. At 728b6a0 the deck showed only
+ * START NEW RUN while CONTINUE RUN, CODEX and SETTINGS were unlabeled boxes
+ * and the warning disappeared with the suppressed canvas copy.
+ */
+test("compact landscape saved-run menu keeps every command readable [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-saved-menu");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+
+  // Play far enough to persist a run: title -> species -> map.
+  await panel.locator('[data-action="start"]').click();
+  await waitForScene(page, "CharacterSelectScene");
+  await selectSpeciesFromDeck(page);
+  await panel.locator('[data-action="start"]').click();
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const raw = localStorage.getItem("primordial_swamp_save_v1");
+          return Boolean(raw && JSON.parse(raw)?.currentRun);
+        }),
+      { timeout: 20_000, message: "a run is persisted in localStorage" },
+    )
+    .toBe(true);
+  await waitForScene(page, "MapScene");
+
+  // Back to the title with the run still saved.
+  await page.goto("/?seed=ps-phone-saved-menu");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+  await expectPanelBound(page, "MenuScene");
+
+  // Every command is a labeled, enabled control in the deck.
+  for (const [id, label] of [
+    ["continue", /CONTINUE RUN/i],
+    ["start", /START NEW RUN/i],
+    ["codex", /CODEX/i],
+    ["settings", /SETTINGS/i],
+  ] as const) {
+    const action = panel.locator(`[data-action="${id}"]`);
+    await expect(action, `saved-run menu carries ${id}`).toBeVisible();
+    await expect(action).toBeEnabled();
+    await expect(action).toContainText(label);
+  }
+  // The overwrite warning lives in the deck decision, not only the canvas.
+  await expect(panel).toContainText(/overwrites/i);
+  await expectReadable(page, "saved-run menu");
+});

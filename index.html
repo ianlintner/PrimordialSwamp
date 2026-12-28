@@ -185,14 +185,22 @@
      * with the text-suppression logic; Phaser text is suppressed only while the
      * deck is bound and authoritative.
      */
+    /*
+     * Both the canvas and the deck reserve every safe-area inset (not just
+     * top/bottom): a phone held sideways often has a 44px notch/home-bar inset
+     * on the right. Reserving only top/bottom left the deck's primary buttons
+     * under the notch. portraitShell.ts sets data-ps-compact-deck only when
+     * the viewport can give the canvas a usable width.
+     */
     body[data-ps-compact-deck='true'] #game-container {
       width: calc(
         100vw - var(--ps-deck-width, 300px) - env(safe-area-inset-left, 0px) -
           env(safe-area-inset-right, 0px)
       );
-      margin-right: calc(
-        var(--ps-deck-width, 300px) + env(safe-area-inset-right, 0px)
-      );
+      margin-left: env(safe-area-inset-left, 0px);
+      margin-top: env(safe-area-inset-top, 0px);
+      margin-right: calc(var(--ps-deck-width, 300px) + env(safe-area-inset-right, 0px));
+      align-items: stretch;
     }
 
     body[data-ps-compact-deck='true'] #portrait-panel[data-visible='true'] {
@@ -204,7 +212,8 @@
       width: var(--ps-deck-width, 300px);
       max-height: none !important;
       overflow-y: auto !important;
-      padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+      padding: 8px calc(10px + env(safe-area-inset-right, 0px))
+        calc(8px + env(safe-area-inset-bottom, 0px));
       border-left: 2px solid #4a9d5f;
       background: #0d170f;
     }

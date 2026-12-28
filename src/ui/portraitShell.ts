@@ -49,11 +49,22 @@ export function onPortraitCompanionChange(listener: () => void): () => void {
  * scales to ~0.475, so even a 24px title renders at 11px. The HTML deck is
  * the readable source of truth in this mode. Enforcement runs on every game
  * step so text created later (combat log, floating numbers) is covered too.
- * Only scenes the deck actually binds are suppressed: Codex, Settings and
- * Rest have no binding, and hiding their canvas text would leave a blank,
- * unplayable screen.
+ *
+ * Only a scene the deck actually replaces is suppressed: its deck binding is
+ * the visible one, or it is a bound scene paused under a modal whose deck
+ * binding the modal now owns (the field guide draws the paused map/combat
+ * scene through a translucent backdrop). Scenes without a binding (Codex,
+ * Settings, a Rest Scene before it binds) keep their canvas text: hiding it
+ * would leave a blank, unplayable screen.
+ *
+ * A scene may replace more than text: canvas controls whose actions its
+ * binding carries (the sound pill, the '?' field-guide button, hit-areas) are
+ * hidden through the scene's optional `hideCanvasChrome()` hook, called every
+ * frame while suppressed and once on restore. Scenes whose binding does not
+ * replicate a control simply leave it visible.
  */
 let suppressCanvasText = false;
+
 /**
  * Scene-owned visibility, recorded by intercepting setVisible while compact.
  * The wrapper records the value the scene asked for, always forwards an
@@ -93,20 +104,27 @@ function deckOwnsScene(scene: Phaser.Scene): boolean {
   );
 }
 
+/**
+ * True when this scene's canvas copy must yield to the deck: the deck owns
+ * the scene, or the scene is bound and paused under a modal whose deck
+ * binding is owned by the modal (the field guide).
+ */
+function deckReplacesScene(scene: Phaser.Scene): boolean {
+  if (!providesBinding(scene) || !scene.scene.isVisible()) return false;
+  if (deckOwnsScene(scene)) return true;
+  const sys = (scene as Phaser.Scene & { sys?: { isPaused?: () => boolean } }).sys;
+  return !!sys?.isPaused?.() && !!activePanel?.boundScene;
+}
+
+/** Optional scene hook, see `enablePortraitShell`. */
+export interface CompactChromeScene extends Phaser.Scene {
+  hideCanvasChrome?(): void;
+}
+
 function enforceCanvasTextSuppression(game: Phaser.Game): void {
   if (!suppressCanvasText) return;
-  // A modal (the field guide) pauses its parent instead of stopping it, so
-  // `getScenes(true)` alone misses the tiny map/combat copy still painting
-  // through the translucent backdrop. Suppress every scene that is rendering
-  // except the one whose readable HTML copy the deck currently owns.
-  const owner = game.scene.getScenes(true).find(deckOwnsScene);
-  if (!owner) return;
   for (const scene of game.scene.scenes) {
-    // Scenes without a binding (Codex, Settings, Rest) keep their canvas
-    // text: the deck has no readable copy of it. Bound scenes are suppressed
-    // even while paused, since a modal guide renders them through its
-    // translucent backdrop.
-    if (!scene.scene.isVisible() || !providesBinding(scene)) continue;
+    if (!deckReplacesScene(scene)) continue;
     const walk = (objects: Phaser.GameObjects.GameObject[]): void => {
       for (const object of objects) {
         if (object instanceof Phaser.GameObjects.Text) {
@@ -121,6 +139,7 @@ function enforceCanvasTextSuppression(game: Phaser.Game): void {
       }
     };
     walk(scene.children.list);
+    (scene as CompactChromeScene).hideCanvasChrome?.();
   }
 }
 
@@ -136,7 +155,17 @@ function restoreCanvasText(game: Phaser.Game): void {
       }
     };
     walk(scene.children.list);
+    (scene as CompactChromeScene).hideCanvasChrome?.();
   }
+}
+
+/**
+ * True while compact landscape suppresses canvas copy in favour of the deck.
+ * Non-text canvas helpers (the shared sound pill) can consult it directly,
+ * e.g. to skip interactive hit-areas while their label is hidden.
+ */
+export function isCompactLandscape(): boolean {
+  return suppressCanvasText;
 }
 
 function notifyPortraitListeners(): void {
@@ -172,10 +201,18 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
    * compact mode is disabled and the original full-stage layout is kept.
    */
   const MIN_COMPACT_CANVAS_WIDTH = 360;
+  /**
+   * Layout viewport in CSS px. `window.innerWidth` can be the visual-viewport
+   * width on mobile, which shrinks while a soft keyboard or URL bar is shown
+   * and could flip the mode on and off mid-scene. Use the document element's
+   * width instead, which is what the CSS `100vw` calc resolves against.
+   */
+  const viewportWidth = (): number =>
+    document.documentElement?.clientWidth || window.innerWidth;
   const isCompact = (): boolean =>
     compactMedia.matches &&
     !media.matches &&
-    window.innerWidth - 300 >= MIN_COMPACT_CANVAS_WIDTH;
+    viewportWidth() - 300 >= MIN_COMPACT_CANVAS_WIDTH;
   const syncCanvasTextSuppression = (): void => {
     const next = isCompact();
     if (next === suppressCanvasText) return;

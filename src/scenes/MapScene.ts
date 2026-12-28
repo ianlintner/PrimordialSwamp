@@ -116,7 +116,8 @@ export class MapScene extends Phaser.Scene {
           type: node.type,
           available: node.available && !node.visited,
           column: Number(node.id.split('-')[0])
-        }))
+        })),
+        traits: this.playerTraits.map((id) => getTrait(id)?.name ?? id)
       }),
       (id) => {
         const node = this.nodes.flat().find((candidate) => candidate.id === id);

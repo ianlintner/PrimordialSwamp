@@ -2123,6 +2123,18 @@ export class CombatScene extends Phaser.Scene {
    * game state the canvas buttons use. Every action calls the same handler as
    * the desktop button/keyboard — no duplicate decision pipeline.
    */
+  /** Status-effect badges for the HTML deck (canvas status text is hidden). */
+  private static statusBadges(
+    prefix: string,
+    effects: StatusEffect[],
+    tone: 'info' | 'warning'
+  ): Array<{ text: string; tone: 'info' | 'warning' }> {
+    return effects.map((effect) => ({
+      text: `${prefix} ${effect.name.toUpperCase()} (${effect.remainingDuration})`,
+      tone
+    }));
+  }
+
   getPortraitBinding(): () => PortraitSceneBinding {
     return () => {
       const profile = this.bossProfile();
@@ -2168,7 +2180,11 @@ export class CombatScene extends Phaser.Scene {
             ...(SHIPPED_BIOMES.includes(this.biome)
               ? [{ text: `BIOME: ${biomeShortLabel(this.biome).replace(' ↔', '')}`, tone: 'info' as const }]
               : []),
-            ...ashBadge
+            ...ashBadge,
+            // Canvas status text is suppressed in compact mode; carry the same
+            // effects (and their remaining turns) as readable badges.
+            ...CombatScene.statusBadges('YOU', this.player.statusEffects, 'info'),
+            ...CombatScene.statusBadges('ENEMY', this.enemy.statusEffects, 'warning')
           ],
           vitals: [
             {
