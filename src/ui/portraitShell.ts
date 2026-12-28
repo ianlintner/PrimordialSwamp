@@ -95,8 +95,18 @@ function deckOwnsScene(scene: Phaser.Scene): boolean {
 
 function enforceCanvasTextSuppression(game: Phaser.Game): void {
   if (!suppressCanvasText) return;
-  for (const scene of game.scene.getScenes(true)) {
-    if (!deckOwnsScene(scene)) continue;
+  // A modal (the field guide) pauses its parent instead of stopping it, so
+  // `getScenes(true)` alone misses the tiny map/combat copy still painting
+  // through the translucent backdrop. Suppress every scene that is rendering
+  // except the one whose readable HTML copy the deck currently owns.
+  const owner = game.scene.getScenes(true).find(deckOwnsScene);
+  if (!owner) return;
+  for (const scene of game.scene.scenes) {
+    // Scenes without a binding (Codex, Settings, Rest) keep their canvas
+    // text: the deck has no readable copy of it. Bound scenes are suppressed
+    // even while paused, since a modal guide renders them through its
+    // translucent backdrop.
+    if (!scene.scene.isVisible() || !providesBinding(scene)) continue;
     const walk = (objects: Phaser.GameObjects.GameObject[]): void => {
       for (const object of objects) {
         if (object instanceof Phaser.GameObjects.Text) {
@@ -156,7 +166,16 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
   const compactMedia = window.matchMedia(
     '(orientation: landscape) and (max-width: 800px) and (max-height: 360px)'
   );
-  const isCompact = (): boolean => compactMedia.matches && !media.matches;
+  /**
+   * The side deck needs room to render 16px copy and 44px actions. Below this
+   * width the canvas would shrink to a few pixels (e.g. 320x300 -> 20x11), so
+   * compact mode is disabled and the original full-stage layout is kept.
+   */
+  const MIN_COMPACT_CANVAS_WIDTH = 360;
+  const isCompact = (): boolean =>
+    compactMedia.matches &&
+    !media.matches &&
+    window.innerWidth - 300 >= MIN_COMPACT_CANVAS_WIDTH;
   const syncCanvasTextSuppression = (): void => {
     const next = isCompact();
     if (next === suppressCanvasText) return;

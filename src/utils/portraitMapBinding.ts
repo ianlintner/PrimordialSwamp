@@ -1,4 +1,4 @@
-import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import type { PortraitAction, PortraitSceneBinding } from '../ui/portraitPanel';
 import { NodeType } from '../types/Encounter.types';
 
 /** Minimal, Phaser-free view of a map node supplied by MapScene. */
@@ -43,7 +43,9 @@ export function portraitMapBinding(
   readState: () => MapBindingState,
   selectNode: (id: string) => void,
   back: () => void = () => undefined,
-  accent?: string
+  accent?: string,
+  /** Canvas controls the deck must replace (guide, sound) in compact mode. */
+  utilities: PortraitAction[] = []
 ): () => PortraitSceneBinding {
   return () => {
     const state = readState();
@@ -77,7 +79,8 @@ export function portraitMapBinding(
           label: 'BACK TO MENU',
           enabled: state.sceneActive,
           activate: () => { if (state.sceneActive) back(); }
-        }
+        },
+        ...utilities
       ]
     };
   };

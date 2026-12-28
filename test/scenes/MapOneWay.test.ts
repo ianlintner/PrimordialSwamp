@@ -119,7 +119,9 @@ describe('MapScene one-way stops', () => {
     const chosen = scene.nodes[1][0];
     const other = scene.nodes[1][1];
     const portrait = scene.getPortraitBinding()();
-    expect(portrait.actions.map((a: any) => a.id)).toEqual(['node_1-0', 'node_1-1', 'back']);
+    expect(portrait.actions.map((a: any) => a.id)).toEqual([
+      'node_1-0', 'node_1-1', 'back', 'guide', 'sound'
+    ]);
 
     scene.selectNode(chosen);
 

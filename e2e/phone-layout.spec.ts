@@ -190,6 +190,7 @@ test('portrait prompt is crisp, dismissible, remembered and never blocks taps [p
 
   await page.reload();
   await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(1300); // entrance tweens settle; alpha >= 0.9
   await expect(overlay, 'dismissal survives a reload in the same session').toBeHidden();
 
   // Portrait play is by real touch events, not mouse clicks.
@@ -409,15 +410,20 @@ async function visibleTextSizes(
     const tiny: TinyText[] = [];
     let checked = 0;
 
-    const walk = (objects: any[], sceneKey: string): void => {
+    const walk = (objects: any[], sceneKey: string, parentScaleY: number): void => {
       for (const obj of objects ?? []) {
         if (!obj) continue;
+        // World scale is the product of every ancestor's scale, not the text
+        // object's local scale: a text inside a scaled container renders at the
+        // product of both. Walking containers with their own scale is required
+        // for the floor to be meaningful.
+        const worldScaleY = parentScaleY * (obj.scaleY ?? 1);
         if (Array.isArray(obj.list) && obj.list.length)
-          walk(obj.list, sceneKey);
+          walk(obj.list, sceneKey, worldScaleY);
         if (obj.visible === false || obj.alpha === 0) continue;
         if (typeof obj.text !== "string" || !obj.text.trim()) continue;
         const fontSize = parseFloat(obj.style?.fontSize) || 16;
-        const cssPx = fontSize * (obj.scaleY ?? 1) * scale;
+        const cssPx = fontSize * worldScaleY * scale;
         checked++;
         if (cssPx < 12) {
           tiny.push({
@@ -429,8 +435,11 @@ async function visibleTextSizes(
         }
       }
     };
-    for (const scene of game.scene.getScenes(true) as any[]) {
-      walk(scene.children?.list ?? [], scene.scene.key);
+    // A modal guide pauses its parent instead of stopping it; that parent is
+    // still painting through the translucent backdrop and must meet the floor.
+    for (const scene of game.scene.scenes as any[]) {
+      if (!scene.scene?.isVisible?.()) continue;
+      walk(scene.children?.list ?? [], scene.scene.key, 1);
     }
 
     // The HTML deck is the readable source of truth in compact landscape.
@@ -445,13 +454,43 @@ async function visibleTextSizes(
           .join("")
           .trim();
         if (!own) continue;
-        const cssPx = parseFloat(getComputedStyle(el).fontSize);
+        const style = getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden") continue;
+        const rect = el.getBoundingClientRect();
+        // Text outside the viewport, or clipped by an ancestor that cannot
+        // scroll, is not readable. Scrollable regions (the deck itself and its
+        // content/log windows) are reachable, so being scrolled out of them is
+        // fine — only hard clipping counts as a failure.
+        let hardClipped = false;
+        for (let parent = el.parentElement; parent && parent !== panel; parent = parent.parentElement) {
+          const ps = getComputedStyle(parent);
+          const hiddenY = ps.overflowY === "hidden";
+          const hiddenX = ps.overflowX === "hidden";
+          if (!hiddenY && !hiddenX) continue;
+          // An overflow:hidden box that can still scroll on that axis is
+          // reachable; only a genuinely fixed clipping box disqualifies text.
+          if (hiddenY && parent.scrollHeight > parent.clientHeight + 1) continue;
+          if (hiddenX && parent.scrollWidth > parent.clientWidth + 1) continue;
+          const pr = parent.getBoundingClientRect();
+          if (rect.bottom <= pr.top || rect.top >= pr.bottom ||
+              rect.right <= pr.left || rect.left >= pr.right) {
+            hardClipped = true;
+            break;
+          }
+        }
+        // The deck itself scrolls, so content below the fold is reachable and
+        // must not be reported as clipped. Only horizontal escape of the
+        // viewport, or a hard clipping ancestor, is unreadable.
+        const clipped =
+          rect.width === 0 || rect.height === 0 || hardClipped ||
+          rect.right <= 0 || rect.left >= window.innerWidth;
+        const cssPx = parseFloat(style.fontSize);
         checked++;
-        if (cssPx < 12) {
+        if (cssPx < 12 || clipped) {
           tiny.push({
             source: "dom",
             scene: panel.dataset.boundScene ?? "panel",
-            text: own.replace(/\s+/g, " ").slice(0, 60),
+            text: `${clipped ? "[CLIPPED] " : ""}${own.replace(/\s+/g, " ").slice(0, 60)}`,
             cssPx: Math.round(cssPx * 10) / 10,
           });
         }
@@ -468,6 +507,46 @@ async function expectReadable(page: Page, where: string): Promise<void> {
     tiny,
     `${where}: no visible text under ${MIN_TEXT_CSS_PX} CSS px (fontSize x world scale x canvas scale)`,
   ).toEqual([]);
+}
+
+/** Pick the first unlocked species from the HTML deck, waiting out entry fades. */
+async function selectSpeciesFromDeck(page: Page): Promise<void> {
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            !(window as any).__psGame.scene.getScene("CharacterSelectScene")
+              .cameras.main.fadeEffect?.isRunning,
+        ),
+      { message: "species scene fade-in completed" },
+    )
+    .toBe(true);
+  const species = panel.locator('button[data-action^="species_"]');
+  for (let i = 0; i < await species.count(); i++) {
+    if (await species.nth(i).isEnabled()) {
+      await species.nth(i).click();
+      break;
+    }
+  }
+  await expect
+    .poll(async () => panel.locator('[data-action="start"]').isEnabled(), {
+      timeout: 5_000,
+      message: "selecting a species enables START RUN",
+    })
+    .toBe(true);
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            !(window as any).__psGame.scene.getScene("CharacterSelectScene")
+              .cameras.main.fadeEffect?.isRunning,
+        ),
+      { message: "species scene fade-in completed before START" },
+    )
+    .toBe(true);
 }
 
 async function expectPanelBound(page: Page, scene: string): Promise<void> {
@@ -775,4 +854,165 @@ test("compact landscape restores scene-owned text visibility [phone]", async ({
     false,
     true,
   ]);
+});
+
+/**
+ * The floor must hold through a real combat resolution and trait pick, not
+ * just a synthetic scene jump. Drive the fight from the HTML deck, then check
+ * the rewards deck and the trait it offers before continuing.
+ */
+test("compact landscape stays readable through a real combat win and trait pick [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-real-combat");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+
+  // Walk to combat through the deck, exactly as a phone player would.
+  await expectPanelBound(page, "MenuScene");
+  await panel.locator('[data-action="start"]').click();
+  await waitForScene(page, "CharacterSelectScene");
+  await expectPanelBound(page, "CharacterSelectScene");
+  await selectSpeciesFromDeck(page);
+  await panel.locator('[data-action="start"]').click();
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes, { timeout: 15_000 })
+    .toContain("HowToScene");
+  await expectPanelBound(page, "HowToScene");
+  await panel.locator('[data-action="continue"]').click();
+  await waitForScene(page, "MapScene");
+  await expectPanelBound(page, "MapScene");
+  await panel.locator('button[data-action^="node_"]').first().click();
+  await waitForScene(page, "CombatScene");
+  await expectPanelBound(page, "CombatScene");
+
+  // All four actions must be on screen when combat opens, not merely
+  // reachable after scrolling the deck.
+  for (const id of ["attack", "defend", "ability", "flee"]) {
+    const action = panel.locator(`[data-action="${id}"]`);
+    await expect(action).toBeVisible();
+    const box = await action.boundingBox();
+    expect(box, `${id} has a layout box`).not.toBeNull();
+    expect(box!.y + box!.height, `${id} is on screen`).toBeLessThanOrEqual(
+      COMPACT_LANDSCAPE.height,
+    );
+  }
+  await expectReadable(page, "combat entry");
+
+  // Fight for real from the deck until the battle resolves.
+  let resolved = false;
+  for (let turn = 0; turn < 80; turn++) {
+    const scenes = (await gameSnapshot(page)).scenes;
+    if (scenes.includes("RewardsScene") || scenes.includes("GameOverScene")) {
+      resolved = true;
+      break;
+    }
+    const attack = panel.locator('[data-action="attack"]');
+    const defend = panel.locator('[data-action="defend"]');
+    const action = (await attack.isEnabled()) ? attack : defend;
+    if (!(await action.isEnabled())) break;
+    await action.click();
+    await page.waitForTimeout(900);
+  }
+  expect(resolved, "combat resolved from the HTML deck").toBe(true);
+  if (!(await gameSnapshot(page)).scenes.includes("RewardsScene")) return;
+
+  await expectPanelBound(page, "RewardsScene");
+  await expectReadable(page, "rewards after a real win");
+  // Pick a real trait offer, then verify the deck still meets the floor with
+  // the chosen trait reflected in the live binding.
+  const traits = panel.locator('button[data-action^="trait_"]');
+  const traitCount = await traits.count();
+  expect(traitCount, "rewards offers traits").toBeGreaterThan(0);
+  for (let i = 0; i < traitCount; i++) {
+    if (await traits.nth(i).isEnabled()) {
+      await traits.nth(i).click();
+      break;
+    }
+  }
+  await expectReadable(page, "rewards after trait pick");
+  await panel.locator('[data-action="continue"]').click();
+  await waitForScene(page, "MapScene");
+  await expectReadable(page, "map after rewards");
+});
+
+/**
+ * A valid Rest Site must be playable from the deck, including its separate
+ * STUDY FOSSILS trait offer. The old test only covered the invalid redirect.
+ */
+test("compact landscape keeps a real Rest Site readable [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-rest");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await panel.locator('[data-action="start"]').click();
+  await waitForScene(page, "CharacterSelectScene");
+  await selectSpeciesFromDeck(page);
+  await panel.locator('[data-action="start"]').click();
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes, { timeout: 15_000 })
+    .toContain("HowToScene");
+  await panel.locator('[data-action="continue"]').click();
+  await waitForScene(page, "MapScene");
+
+  // Force the first node to a rest site. The run starts with no fossils, so
+  // REST is the enabled choice; STUDY is still present and readable.
+  await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene("MapScene");
+    const node = scene.nodes?.[0]?.[0];
+    if (!node) throw new Error("no first map node");
+    node.type = "rest";
+    node.available = true;
+  });
+  await panel.locator('button[data-action^="node_"]').first().click();
+  await waitForScene(page, "RestScene");
+  await expectPanelBound(page, "RestScene");
+  await expectReadable(page, "rest site choices");
+  for (const id of ["rest_rest", "rest_train", "rest_study"]) {
+    await expect(panel.locator(`[data-action="${id}"]`)).toBeVisible();
+  }
+  await panel.locator('[data-action="rest_rest"]').click();
+  await waitForScene(page, "MapScene", 20_000);
+  await expectReadable(page, "map after rest");
+});
+
+/**
+ * Rotating while the field guide is open must not expose the paused parent's
+ * tiny canvas copy through the translucent backdrop.
+ */
+test("compact landscape guide resize keeps the paused scene suppressed [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-guide-resize");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await panel.locator('[data-action="start"]').click();
+  await waitForScene(page, "CharacterSelectScene");
+  await selectSpeciesFromDeck(page);
+  await panel.locator('[data-action="start"]').click();
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes, { timeout: 15_000 })
+    .toContain("HowToScene");
+  await expectPanelBound(page, "HowToScene");
+  await expectReadable(page, "guide before resize");
+
+  // Resize within compact landscape while the guide is open.
+  await page.setViewportSize({ width: 740, height: 340 });
+  await page.waitForTimeout(300);
+  await expectPanelBound(page, "HowToScene");
+  await expectReadable(page, "guide after resize");
+
+  // Rotate out and back: the guide's own text must be restored afterwards.
+  await page.setViewportSize(LANDSCAPE);
+  await page.waitForTimeout(300);
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.waitForTimeout(300);
+  await expectReadable(page, "guide after rotate round-trip");
 });

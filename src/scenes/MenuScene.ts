@@ -5,6 +5,7 @@ import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import { enableMenuNavigation, type MenuNavItem, type MenuNavigation } from '../input/menuNavigation';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import { portraitSoundAction } from '../utils/portraitSoundAction';
 import {
   createMenuBackdrop, updateBackdrop, type Backdrop
 } from '../art/BiomeArt';
@@ -33,11 +34,23 @@ export class MenuScene extends Phaser.Scene {
    * button uses. Only this scene opts in; other scenes keep their own path.
    */
   getPortraitBinding(): PortraitSceneBinding {
+    const manager = GameStateManager.getInstance();
+    const canResume = manager.canResumeRun();
     return {
       scene: SCENE_KEYS.MENU,
       title: 'PRIMORDIAL SWAMP',
-      decision: 'Begin a new expedition through the primordial swamp.',
+      decision: canResume
+        ? 'A saved expedition is waiting. Starting a new run overwrites it.'
+        : 'Begin a new expedition through the primordial swamp.',
       actions: [
+        ...(canResume ? [{
+          id: 'continue',
+          label: 'CONTINUE RUN',
+          enabled: true,
+          activate: () => {
+            if (this.scene.isActive()) this.continueRun();
+          }
+        }] : []),
         {
           id: 'start',
           label: 'START NEW RUN',
@@ -45,7 +58,24 @@ export class MenuScene extends Phaser.Scene {
           activate: () => {
             if (this.scene.isActive()) this.startGame();
           }
-        }
+        },
+        {
+          id: 'codex',
+          label: 'CODEX',
+          enabled: true,
+          activate: () => {
+            if (this.scene.isActive()) this.openCodex();
+          }
+        },
+        {
+          id: 'settings',
+          label: 'SETTINGS',
+          enabled: true,
+          activate: () => {
+            if (this.scene.isActive()) this.openSettings();
+          }
+        },
+        portraitSoundAction()
       ]
     };
   }

@@ -187,19 +187,21 @@
      */
     body[data-ps-compact-deck='true'] #game-container {
       width: calc(
-        100vw - 300px - env(safe-area-inset-left, 0px) -
+        100vw - var(--ps-deck-width, 300px) - env(safe-area-inset-left, 0px) -
           env(safe-area-inset-right, 0px)
       );
-      margin-right: 300px;
+      margin-right: calc(
+        var(--ps-deck-width, 300px) + env(safe-area-inset-right, 0px)
+      );
     }
 
     body[data-ps-compact-deck='true'] #portrait-panel[data-visible='true'] {
       display: block !important;
       left: auto;
-      right: 0;
-      top: 0;
-      bottom: 0;
-      width: 300px;
+      right: env(safe-area-inset-right, 0px);
+      top: env(safe-area-inset-top, 0px);
+      bottom: env(safe-area-inset-bottom, 0px);
+      width: var(--ps-deck-width, 300px);
       max-height: none !important;
       overflow-y: auto !important;
       padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
@@ -233,6 +235,37 @@
       #portrait-panel[data-bound-scene='CombatScene']
       .ps-portrait-actions {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    /* At 750x342 the deck is ~326px tall. Keep the four actions on screen
+       without scrolling: compact readout/log and the ability note scroll in
+       their own small window above the fixed action grid. */
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-decision {
+      display: none;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-readout {
+      margin-bottom: 4px;
+      padding: 4px 0;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-log {
+      display: none;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-content {
+      max-height: 34px !important;
+      overflow-y: auto !important;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-actions button {
+      min-height: 44px;
+      padding: 4px 8px;
     }
 
     .ps-portrait-card {

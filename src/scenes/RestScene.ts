@@ -10,6 +10,9 @@ import { rollTraitOffer } from '../systems/TraitOffers';
 import { createTraitOfferUI, type TraitOfferUI } from '../utils/TraitOfferUI';
 import { Sfx } from '../audio/Sfx';
 import { fadeInScene, fadeToScene } from '../utils/transition';
+import { refreshPortraitBinding } from '../ui/portraitShell';
+import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import { getTrait } from '../systems/TraitEffects';
 
 interface RestSceneData {
   dinosaur: DinosaurType;
@@ -30,6 +33,12 @@ export class RestScene extends Phaser.Scene {
   private chosenTraitId?: string;
   private navActions: Array<{ name: string; y: number; enabled: boolean; activate: () => void }> = [];
   private navigation?: MenuNavigation;
+  /** Readable copy of the canvas options, mirrored into the compact HTML deck. */
+  private restOptions: Array<{
+    id: string; title: string; detail: string; price: string;
+    enabled: boolean; activate: () => void;
+  }> = [];
+  private traitOffer?: TraitOfferUI;
 
   constructor() {
     super({ key: SCENE_KEYS.REST });
@@ -43,6 +52,64 @@ export class RestScene extends Phaser.Scene {
     this.resolving = false;
     this.finishing = false;
     this.chosenTraitId = undefined;
+    this.restOptions = [];
+    this.traitOffer = undefined;
+  }
+
+  /**
+   * Compact landscape suppresses the canvas rest-site copy, so the HTML deck
+   * carries the same three choices and the seeded trait offer. Every action
+   * routes to the exact handler the canvas option uses; no state is duplicated.
+   */
+  getPortraitBinding(): () => PortraitSceneBinding {
+    return () => {
+      const manager = GameStateManager.getInstance();
+      const balance = manager.getFossilBalance();
+      const studying = !!this.traitOffer;
+      const actions = studying
+        ? [
+            ...(this.traitOffer?.ids ?? []).map((id) => {
+              const trait = getTrait(id);
+              return {
+                id: `trait_${id}`,
+                label: `${trait?.icon ?? ''} ${trait?.name ?? id}`.trim(),
+                subLabel: `${trait?.rarity ?? ''} · ${trait?.description ?? ''}`.trim(),
+                enabled: !this.chosenTraitId || this.chosenTraitId === id,
+                activate: () => {
+                  if (this.traitOffer?.choose(id)) this.chosenTraitId = id;
+                }
+              };
+            }),
+            {
+              id: 'continue',
+              label: 'CONTINUE',
+              subLabel: this.chosenTraitId ? undefined : 'PICK A TRAIT FIRST (OR SKIP)',
+              enabled: !!this.chosenTraitId,
+              activate: () => this.finish()
+            },
+            {
+              id: 'skip',
+              label: 'SKIP TRAIT — KEEP FOSSILS',
+              enabled: !this.chosenTraitId,
+              activate: () => this.finish()
+            }
+          ]
+        : this.restOptions.map((option) => ({
+            id: option.id,
+            label: option.title,
+            subLabel: `${option.detail} ${option.price}`.trim(),
+            enabled: option.enabled,
+            activate: option.activate
+          }));
+      return {
+        scene: SCENE_KEYS.REST,
+        title: studying ? 'STUDY FOSSILS' : 'REST SITE — CHOOSE ONE',
+        decision: studying
+          ? `Choose one trait, or skip and keep your ${balance} fossils.`
+          : `You have ${balance} fossils. One free recovery, training, or a trait offer.`,
+        actions
+      };
+    };
   }
 
   create(): void {
@@ -155,6 +222,7 @@ export class RestScene extends Phaser.Scene {
 
     this.optionObjects.push(bg, heading, description, priceText);
     this.navActions.push({ name, y, enabled, activate: onClick });
+    this.restOptions.push({ id: name, title, detail, price, enabled, activate: onClick });
 
     if (!enabled) {
       bg.setAlpha(0.45);
@@ -242,6 +310,7 @@ export class RestScene extends Phaser.Scene {
       deferCommit: true,
       onChoose: (id) => {
         this.chosenTraitId = id;
+        refreshPortraitBinding();
         continueBtn.setAlpha(1).setInteractive({ useHandCursor: true });
         // Do NOT destroy/rebuild navigation from inside MenuNavigation.activate()
         // — the old instance's post-activate focus move would run against a
@@ -268,6 +337,8 @@ export class RestScene extends Phaser.Scene {
       Sfx.getInstance().play('uiClick');
       this.finish();
     });
+    this.traitOffer = offer;
+    refreshPortraitBinding();
     this.installStudyNavigation(offer.cards.map((card) => card.id), offer);
   }
 

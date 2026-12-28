@@ -18,12 +18,13 @@ import { createCombatRng } from '../utils/CombatRandom';
 import { Sfx } from '../audio/Sfx';
 import { damageNumberContent } from '../utils/damageNumbers';
 import { fadeInScene, fadeToScene } from '../utils/transition';
-import {
-  refreshPortraitBinding,
+import { refreshPortraitBinding,
   isPortraitCompanionActive,
   onPortraitCompanionChange,
   type PortraitSceneBinding
 } from '../ui/portraitShell';
+import { portraitSoundAction } from '../utils/portraitSoundAction';
+import { portraitGuideAction } from '../utils/portraitGuideAction';
 import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
 import { normalizeBiome, biomeAccentColor, biomeName, biomeShortLabel, SHIPPED_BIOMES } from '../systems/Biomes';
 import {
@@ -2220,8 +2221,19 @@ export class CombatScene extends Phaser.Scene {
             subLabel: isBoss ? 'BOSS' : 'SECONDARY',
             enabled: canAct && !isBoss,
             activate: () => this.actionCallbacks.flee()
-          }
-        ]
+          },
+          portraitGuideAction(this, SCENE_KEYS.COMBAT),
+          portraitSoundAction()
+        ],
+        // The canvas ability tooltip is suppressed in compact mode; carry its
+        // full effect/cost/cooldown in the deck's scrollable copy instead.
+        content: (() => {
+          const tip = this.abilityTooltip();
+          return [{
+            heading: `${tip.title.toUpperCase()} — ABILITY`,
+            text: `${tip.description} Cost: ${tip.cost}. ${tip.warning ?? ''}`.trim()
+          }];
+        })()
       };
     };
   }
