@@ -923,7 +923,11 @@ test("compact landscape stays readable through a real combat win and trait pick 
   }
   await expectReadable(page, "combat entry");
 
-  // Fight for real from the deck until the battle resolves.
+  // Fight for real from the deck until the battle resolves. The fight can end
+  // between the scene check and the action probe: the deck then rebinds to
+  // RewardsScene and the attack button no longer exists, so every probe is
+  // bounded and the loop re-checks the scene instead of waiting on a locator
+  // that will never resolve.
   let resolved = false;
   for (let turn = 0; turn < 80; turn++) {
     const scenes = (await gameSnapshot(page)).scenes;
@@ -931,11 +935,18 @@ test("compact landscape stays readable through a real combat win and trait pick 
       resolved = true;
       break;
     }
+    if (!scenes.includes("CombatScene")) {
+      // A transition is in flight; give the settlement animation a moment.
+      await page.waitForTimeout(500);
+      continue;
+    }
     const attack = panel.locator('[data-action="attack"]');
     const defend = panel.locator('[data-action="defend"]');
-    const action = (await attack.isEnabled()) ? attack : defend;
-    if (!(await action.isEnabled())) break;
-    await action.click();
+    const attackEnabled = await attack.isEnabled({ timeout: 1_000 }).catch(() => false);
+    const action = attackEnabled ? attack : defend;
+    const enabled = await action.isEnabled({ timeout: 1_000 }).catch(() => false);
+    if (!enabled) break;
+    await action.click({ timeout: 5_000 }).catch(() => undefined);
     await page.waitForTimeout(900);
   }
   // Enemy death plays a short settlement animation before RewardsScene opens;
