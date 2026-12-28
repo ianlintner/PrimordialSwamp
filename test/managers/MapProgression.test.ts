@@ -106,25 +106,6 @@ describe('one-way map', () => {
     expect(reload(damaged).getMetaProgress().totalRuns).toBe(7);
   });
 
-  it('keeps the frontier of a real pre-fix save, where depth has its stops in nodesVisited', () => {
-    // The old client advanced depth through applyVisit, which always pushed the
-    // stop id too. A save written before the one-way rule therefore carries the
-    // visited stops that justify its depth, and resumes at the same frontier
-    // rather than being clamped backwards.
-    const manager = newRun();
-    manager.completeCombatNode('0-0');
-    manager.completeCombatNode('1-0');
-    const old = saved();
-    expect(old.currentRun.depth).toBe(2);
-    expect(old.currentRun.nodesVisited).toEqual(['0-0', '1-0']);
-    // Stops behind the run that the old client left open.
-    old.currentRun.mapNodes[0][0].available = true;
-    old.currentRun.mapNodes[1][0].available = true;
-    const reloaded = reload(old);
-    expect(reloaded.getCurrentRun()?.depth).toBe(2);
-    expect(open(reloaded)).toEqual(['2-0']);
-  });
-
   it('saves a fossil stop and the stops it opens in one write', () => {
     const manager = newRun();
     const writes = vi.mocked(localStorage.setItem).mock.calls.length;

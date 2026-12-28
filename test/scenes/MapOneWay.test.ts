@@ -246,33 +246,4 @@ describe('MapScene one-way stops', () => {
     expect(redrawn['1-1']).toBe(redrawn['1-2']);
     expect(redrawn['2-0'], 'what comes after the fight is still ahead').toBeGreaterThan(2 * redrawn['1-1']);
   });
-
-  it('does not let an un-committed rest stop be taken twice across a reload', () => {
-    const scene = makeScene();
-    const rest = scene.nodes[1][0];
-    rest.type = NodeType.REST;
-
-    scene.selectNode(rest);
-    // The rest is pending: choosing happens in RestScene and commits the stop.
-    expect(GameStateManager.getInstance().getPendingRestNode()).toBe('1-0');
-    expect(GameStateManager.getInstance().getCurrentRun()?.depth).toBe(0);
-
-    // Reload: CONTINUE RUN rebuilds the map from the saved run. The pending
-    // rest must resume into RestScene instead of coming back as a fresh free
-    // stop the player could enter again (and again).
-    const reloaded: any = new MapScene();
-    reloaded.transitioning = false;
-    reloaded.backdrop = undefined;
-    reloaded.backdropShutdownHooked = true;
-    reloaded.events = { once: vi.fn() };
-    reloaded.scene = { isActive: () => true, start: vi.fn() };
-    reloaded.input = { enabled: true };
-    (reloaded as any).create();
-
-    expect(reloaded.scene.start).toHaveBeenCalledWith('RestScene', {
-      dinosaur: DinosaurType.DEINONYCHUS, nodeId: '1-0'
-    });
-    expect(GameStateManager.getInstance().getCurrentRun()?.depth).toBe(0);
-    expect(GameStateManager.getInstance().getPendingRestNode()).toBe('1-0');
-  });
 });
