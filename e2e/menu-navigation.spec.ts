@@ -86,6 +86,9 @@ async function startRunWithFossils(page: Page, fossils: number): Promise<void> {
   // Wait for the shared navigation to be live instead of assuming a fixed
   // fade duration (entry fadeIn can take >900ms under software WebGL).
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
+  // menuNavigation ignores confirm for 180ms after install; let that window
+  // pass before the first gamepad/keyboard activate so it is never swallowed.
+  await page.waitForTimeout(250);
   await page.keyboard.press('Enter'); // select first card
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await page.keyboard.press('Enter');
@@ -246,6 +249,7 @@ test('modal guard: keyboard/gamepad under the field guide never moves the paused
   await page.keyboard.press('Enter');
   await waitForScene(page, 'CharacterSelectScene');
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
+  await page.waitForTimeout(250); // menuNavigation's 180ms confirm arm window
   await page.keyboard.press('Enter');
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await page.keyboard.press('Enter');
@@ -366,6 +370,7 @@ test('combat: gamepad A performs the focused action after reaching turn 1', asyn
   await tapPad(page, 0); // START NEW RUN
   await waitForScene(page, 'CharacterSelectScene');
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
+  await page.waitForTimeout(250); // menuNavigation's 180ms confirm arm window
   await tapPad(page, 0); // select first card
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await tapPad(page, 0); // START RUN
