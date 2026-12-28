@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BiomeType } from '../../src/types/Encounter.types';
-import { speciesPortraitContent, biomeCitationContent, habitatReadingLine, howToPortraitContent, unlockBannerContent } from '../../src/utils/portraitContent';
+import {
+  speciesPortraitContent, biomeCitationContent, habitatReadingLine, howToPortraitContent,
+  unlockBannerContent, kitCardInspirationCopy, kitCardInspirationFits
+} from '../../src/utils/portraitContent';
+import { SUPPORTED_SPECIES } from '../../src/systems/Species';
+import { formatInspiration, getCitationsForSpecies } from '../../src/systems/Citations';
 
 const dino = {
   id: 'deinonychus',
@@ -48,6 +53,12 @@ describe('portrait reading content', () => {
     const section = unlockBannerContent('Unlocked: Spinosaurus, Tyrannosaurus Rex');
     expect(section.heading).toBe('UNLOCKED');
     expect(section.text).toBe('Unlocked: Spinosaurus, Tyrannosaurus Rex');
+  });
+
+  it.each(SUPPORTED_SPECIES)('card copy for %s keeps inspiration inside four wrapped lines', (id) => {
+    const copy = kitCardInspirationCopy(id, formatInspiration(getCitationsForSpecies(id)));
+    expect(copy).toContain('Inspiration:');
+    expect(kitCardInspirationFits(copy), copy).toBe(true);
   });
 
   it('preserves all four field-guide sections and their actual instructions', () => {
