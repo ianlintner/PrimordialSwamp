@@ -237,7 +237,8 @@ test('identity chapter: desktop kits, coastal ability combat and Fern Prairies a
     c.scene === 'CharacterSelectScene' && c.label.startsWith('BIOME: Volcanic Highlands ↔'))).toBe(true);
   await shoot(page, 'identity-01-select-kits-desktop.png');
 
-  // --- 2. Coastal Wetlands combat: species ability button and log narration.
+  // --- 2. Coastal Wetlands combat: press the species ability and prove the
+  // combat log narrates the ability trigger before capturing the frame.
   await pickSpecies(page, false, 'deinonychus', /Inspiration: Fowler \(2011\)/);
   await toggleBiome(page, false, 'Coastal Wetlands');
   await startRunAndReachMap(page, false);
@@ -247,13 +248,57 @@ test('identity chapter: desktop kits, coastal ability combat and Fern Prairies a
     const button = scene.children.getByName('btn_ability') as any;
     return {
       shortLabel: scene.kit?.ability?.shortLabel ?? '',
+      abilityName: scene.kit?.ability?.name ?? '',
       hasButton: !!button && button.visible === true,
-      buttonLabel: (button?.list ?? []).map((o: any) => o.text).filter(Boolean).join(' ')
+      enabled: button?.getData?.('disabled') === false,
+      buttonLabel: (button?.list ?? []).map((o: any) => o.text).filter(Boolean).join(' '),
+      log: (scene.combatLog as string[]).join('\n')
     };
   });
   expect(ability.shortLabel, 'species ability short label').toBe('SICKLE');
+  expect(ability.abilityName, 'species ability name').toBe('Sickle Claw');
   expect(ability.hasButton, 'ability button exists').toBe(true);
+  expect(ability.enabled, 'ability is usable on turn 1').toBe(true);
   expect(ability.buttonLabel, 'ability button shows the species signature').toContain('SICKLE');
+  expect(ability.log, 'ability narration is absent before the press')
+    .not.toContain(`You use ${ability.abilityName} for`);
+  // A real pointer click on the canvas ability button (pressed at its own
+  // pointerdown centre, not the container centre that also holds the cost text).
+  const canvasBox = await page.locator('canvas').first().boundingBox();
+  if (!canvasBox) throw new Error('Canvas bounding box unavailable');
+  const abilityButton = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    const container = scene.children.getByName('btn_ability') as any;
+    const bg = container.getData('bg');
+    const m = container.getWorldTransformMatrix();
+    return { x: m.tx + bg.x, y: m.ty + bg.y };
+  });
+  await page.mouse.move(
+    canvasBox.x + (abilityButton.x / 1280) * canvasBox.width,
+    canvasBox.y + (abilityButton.y / 720) * canvasBox.height
+  );
+  await page.waitForTimeout(100);
+  await page.mouse.click(
+    canvasBox.x + (abilityButton.x / 1280) * canvasBox.width,
+    canvasBox.y + (abilityButton.y / 720) * canvasBox.height
+  );
+  await expect.poll(async () => page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    return (scene?.combatLog as string[] | undefined)?.join('\n') ?? '';
+  }), { message: 'ability press narrates in the combat log' })
+    .toContain(`You use ${ability.abilityName} for`);
+  const narration = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    return {
+      log: (scene.combatLog as string[]).join('\n'),
+      logText: scene.children.getByName('combatLogText')?.text ?? '',
+      onScreen: !!scene.children.getByName('combatLogText')?.visible
+    };
+  });
+  expect(narration.log).toMatch(/You use Sickle Claw for \d+ damage!/);
+  expect(narration.logText, 'combat log widget shows the ability line')
+    .toMatch(/You use Sickle Claw for \d+ damage!/);
+  expect(narration.onScreen, 'combat log widget is visible in the capture').toBe(true);
   await shoot(page, 'identity-02-combat-species-ability-desktop.png');
 
   // --- 3. Fern Prairies combat: layered fern/cycad/Araucaria backdrop.
