@@ -460,6 +460,21 @@ test('identity chapter [phone]: kit reading and volcanic portrait', async ({ pag
   for (const name of PHONE_CAPTURES) {
     expect(existsSync(join(ARTIFACT_DIR, name)), `${name} was emitted`).toBe(true);
   }
+  // This project runs after chromium in the same `playwright test` invocation,
+  // so it is the only place that can prove the whole eight-file chapter set.
+  // When the directory was reused across projects (the normal full run) every
+  // desktop capture is already on disk; a standalone phone run into an empty
+  // directory has nothing to prove and says so rather than failing.
+  const desktopEmitted = DESKTOP_CAPTURES.filter((name) =>
+    existsSync(join(ARTIFACT_DIR, name)));
+  if (desktopEmitted.length > 0) {
+    expect(desktopEmitted, 'the desktop half of the chapter was emitted').toEqual([
+      ...DESKTOP_CAPTURES
+    ]);
+    const missing = [...DESKTOP_CAPTURES, ...PHONE_CAPTURES].filter((name) =>
+      !existsSync(join(ARTIFACT_DIR, name)));
+    expect(missing, 'all eight named chapter captures exist').toEqual([]);
+  }
   expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
 });
 
