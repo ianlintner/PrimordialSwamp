@@ -1081,6 +1081,12 @@ test("compact landscape saved-run menu keeps every command readable [phone]", as
       { timeout: 20_000, message: "a run is persisted in localStorage" },
     )
     .toBe(true);
+  // A fresh run opens the field guide first; its deck action closes it.
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes, { timeout: 15_000 })
+    .toContain("HowToScene");
+  await expectPanelBound(page, "HowToScene");
+  await panel.locator('[data-action="continue"]').click();
   await waitForScene(page, "MapScene");
 
   // Back to the title with the run still saved.

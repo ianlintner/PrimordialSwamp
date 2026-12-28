@@ -36,6 +36,20 @@ describe('portraitMapBinding', () => {
       .toMatch(/legend/i);
   });
 
+  it('carries the canvas TRAITS HUD names in the deck content', () => {
+    const binding = portraitMapBinding(
+      () => state({ traits: ['Iron Hide', 'Quick Claw'] }),
+      vi.fn()
+    );
+    const current = binding();
+    const sections = (current.content ?? []).map((section) => `${section.heading} ${section.text}`).join(' ');
+    expect(sections).toMatch(/TRAITS \(2\)/);
+    expect(sections).toMatch(/Iron Hide, Quick Claw/);
+    const empty = portraitMapBinding(() => state({ traits: [] }), vi.fn())();
+    expect((empty.content ?? []).map((section) => `${section.heading} ${section.text}`).join(' '))
+      .toMatch(/TRAITS \(0\) None yet/);
+  });
+
   it('leads with what the last node did, and says nothing when nothing happened', () => {
     const storm = portraitMapBinding(() => state({ outcome: 'A sudden storm! Lose 2 HP.' }), vi.fn())();
     expect(storm.decision).toMatch(/^A sudden storm! Lose 2 HP\. Depth 1\/5/);

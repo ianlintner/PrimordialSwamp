@@ -5,6 +5,7 @@ import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import { enableMenuNavigation, type MenuNavItem, type MenuNavigation } from '../input/menuNavigation';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import { isCompactLandscape } from '../ui/portraitShell';
 import { portraitSoundAction } from '../utils/portraitSoundAction';
 import {
   createMenuBackdrop, updateBackdrop, type Backdrop
@@ -22,6 +23,18 @@ export class MenuScene extends Phaser.Scene {
   /** Guards the one-time shutdown hook so repeated create() calls (Phaser
    * reuses scene instances) never stack duplicate once-listeners. */
   private backdropShutdownHooked = false;
+  /** Canvas chrome the HTML deck replaces while compact landscape is active. */
+  private deckReplacedChrome: Array<Phaser.GameObjects.GameObject & { setVisible: (v: boolean) => unknown }> = [];
+
+  /**
+   * Compact landscape: the HTML deck carries every command, so hide the canvas
+   * button bodies too (their labels are suppressed with the other text). An
+   * unlabeled button rectangle is worse than none. Restored on exit.
+   */
+  hideCanvasChrome(): void {
+    const hidden = isCompactLandscape();
+    for (const object of this.deckReplacedChrome) object.setVisible(!hidden);
+  }
 
   constructor() {
     super({ key: SCENE_KEYS.MENU });
@@ -182,7 +195,12 @@ export class MenuScene extends Phaser.Scene {
 
     // Mute stays in the top-left safe area: clear of the title, buttons and
     // the bottom fact bar at both desktop and phone viewport sizes.
-    createMuteButton(this, 110, 40);
+    const muteButton = createMuteButton(this, 110, 40);
+    // Canvas chrome the HTML deck replaces in compact landscape.
+    this.deckReplacedChrome = [
+      ...buttons,
+      muteButton
+    ] as Array<Phaser.GameObjects.GameObject & { setVisible: (v: boolean) => unknown }>;
     
     // Fun fact at bottom
     this.displayRandomFact();
