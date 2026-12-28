@@ -5,6 +5,7 @@ import {
  effectiveDefense,
   getSpeciesKit,
   guardedEnemyDefense,
+  resolveAbilityAttack,
 } from '@/systems/SpeciesKits';
 import { SUPPORTED_SPECIES } from '@/systems/Species';
 import { DinosaurType } from '@/types/Dinosaur.types';
@@ -55,7 +56,7 @@ describe('SpeciesKits registry', () => {
       [DinosaurType.UTAHRAPTOR, 'Giant Sickle Claw', 'REND CLAW', 30, 3, 1.6, 0.5],
       [DinosaurType.CARNOTAURUS, 'Bull Rush', 'BULL RUSH', 20, 2, 1.6, 0.5],
       [DinosaurType.PARASAUROLOPHUS, 'Resonating Call', 'RESONATE', 20, 3, 1.1, 0.5],
-      [DinosaurType.TROODON, 'Precision Strike', 'PRECISION', 20, 2, 1.35, 0.5],
+      [DinosaurType.TROODON, 'Precision Strike', 'PRECISION', 20, 2, 1.9, 0.5],
       [DinosaurType.BARYONYX, 'Heavy Claw Swipe', 'SWIPE', 25, 2, 1.45, 0.5],
       [DinosaurType.COMPSOGNATHUS, 'Swarm Attack', 'SWARM', 15, 2, 0.55, 0.5],
     ];
@@ -65,9 +66,23 @@ describe('SpeciesKits registry', () => {
         .toEqual([name, shortLabel, sta, cd, mult, ignore]);
     }
     expect(getSpeciesKit(DinosaurType.CARNOTAURUS).ability.ignoreEnemyGuard).toBe(true);
-    expect(getSpeciesKit(DinosaurType.TROODON).ability.conditionalMultiplier).toBe(2.0);
+    expect(getSpeciesKit(DinosaurType.TROODON).ability.conditionalMultiplier).toBe(2.5);
     expect(getSpeciesKit(DinosaurType.TROODON).ability.conditionalIgnoreRatio).toBe(0.75);
     expect(getSpeciesKit(DinosaurType.COMPSOGNATHUS).ability.strikes).toBe(3);
+  });
+
+  it('Precision Strike keeps a stronger baseline without flattening the passive-intent payoff', () => {
+    // PS-IDENTITY §4: the boss's second phase used to leave Coastal Troodon
+    // below 100 wins in 400 runs because its conditional payoff never fires
+    // on an attacking boss. Its baseline strike is now strong enough to
+    // finish phase 2, while the defensive-intent payoff still beats it.
+    const kit = getSpeciesKit(DinosaurType.TROODON);
+    expect(kit.ability.multiplier).toBe(1.9);
+    expect(kit.ability.conditionalMultiplier).toBeGreaterThan(kit.ability.multiplier);
+    expect(resolveAbilityAttack(kit, 20, 20, false, { intent: 'apex' }).baseAttack).toBeCloseTo(20 * 1.9);
+    // Tactical Genius also fires on the defend intent: 20 * 1.2 * 2.5.
+    expect(resolveAbilityAttack(kit, 20, 20, false, { intent: 'defend' }).baseAttack).toBe(60);
+    expect(resolveAbilityAttack(kit, 20, 20, false, { intent: 'rest' }).multiplier).toBe(2.5);
   });
 });
 
