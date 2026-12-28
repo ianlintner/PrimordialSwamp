@@ -2118,12 +2118,6 @@ export class CombatScene extends Phaser.Scene {
     });
   }
 
-  /**
-   * Portrait companion binding. The provider is re-read on every state change,
-   * so intent, vitals, costs and enabled actions always mirror the same live
-   * game state the canvas buttons use. Every action calls the same handler as
-   * the desktop button/keyboard — no duplicate decision pipeline.
-   */
   /** Status-effect badges for the HTML deck (canvas status text is hidden). */
   private static statusBadges(
     prefix: string,
@@ -2136,6 +2130,12 @@ export class CombatScene extends Phaser.Scene {
     }));
   }
 
+  /**
+   * Portrait companion binding. The provider is re-read on every state change,
+   * so intent, vitals, costs and enabled actions always mirror the same live
+   * game state the canvas buttons use. Every action calls the same handler as
+   * the desktop button/keyboard — no duplicate decision pipeline.
+   */
   getPortraitBinding(): () => PortraitSceneBinding {
     return () => {
       const profile = this.bossProfile();
