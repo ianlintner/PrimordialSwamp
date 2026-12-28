@@ -5,6 +5,8 @@ import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import { enableMenuNavigation, type MenuNavItem, type MenuNavigation } from '../input/menuNavigation';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import { isCompactLandscape } from '../ui/portraitShell';
+import { portraitSoundAction } from '../utils/portraitSoundAction';
 import {
   createMenuBackdrop, updateBackdrop, type Backdrop
 } from '../art/BiomeArt';
@@ -21,6 +23,18 @@ export class MenuScene extends Phaser.Scene {
   /** Guards the one-time shutdown hook so repeated create() calls (Phaser
    * reuses scene instances) never stack duplicate once-listeners. */
   private backdropShutdownHooked = false;
+  /** Canvas chrome the HTML deck replaces while compact landscape is active. */
+  private deckReplacedChrome: Phaser.GameObjects.GameObject[] = [];
+
+  /**
+   * Compact landscape: the HTML deck carries every command, so hide the canvas
+   * button bodies too (their labels are suppressed with the other text). An
+   * unlabeled button rectangle is worse than none. The shell hides and
+   * restores these around the suppression window.
+   */
+  compactCanvasChrome(): Phaser.GameObjects.GameObject[] {
+    return this.deckReplacedChrome;
+  }
 
   constructor() {
     super({ key: SCENE_KEYS.MENU });
@@ -32,12 +46,33 @@ export class MenuScene extends Phaser.Scene {
    * pointer events are synthesised — the command is the same one the canvas
    * button uses. Only this scene opts in; other scenes keep their own path.
    */
-  getPortraitBinding(): PortraitSceneBinding {
+  getPortraitBinding(): () => PortraitSceneBinding {
+    // A provider (not a static snapshot) so a mute toggle on the deck can
+    // re-render its own label without waiting for a scene change.
+    return () => this.buildPortraitBinding();
+  }
+
+  private buildPortraitBinding(): PortraitSceneBinding {
+    const manager = GameStateManager.getInstance();
+    const canResume = manager.canResumeRun();
     return {
       scene: SCENE_KEYS.MENU,
+      // Canvas-only extras (fun fact) stay visible in portrait; compact
+      // landscape carries every menu command plus the sound toggle itself.
+      readable: isCompactLandscape(),
       title: 'PRIMORDIAL SWAMP',
-      decision: 'Begin a new expedition through the primordial swamp.',
+      decision: canResume
+        ? 'A saved expedition is waiting. Starting a new run overwrites it.'
+        : 'Begin a new expedition through the primordial swamp.',
       actions: [
+        ...(canResume ? [{
+          id: 'continue',
+          label: 'CONTINUE RUN',
+          enabled: true,
+          activate: () => {
+            if (this.scene.isActive()) this.continueRun();
+          }
+        }] : []),
         {
           id: 'start',
           label: 'START NEW RUN',
@@ -45,7 +80,26 @@ export class MenuScene extends Phaser.Scene {
           activate: () => {
             if (this.scene.isActive()) this.startGame();
           }
-        }
+        },
+        {
+          id: 'codex',
+          label: 'CODEX',
+          enabled: true,
+          activate: () => {
+            if (this.scene.isActive()) this.openCodex();
+          }
+        },
+        {
+          id: 'settings',
+          label: 'SETTINGS',
+          enabled: true,
+          activate: () => {
+            if (this.scene.isActive()) this.openSettings();
+          }
+        },
+        // Compact landscape suppresses the canvas sound pill; the portrait
+        // deck keeps its original action set (the canvas pill is still there).
+        ...(isCompactLandscape() ? [portraitSoundAction()] : [])
       ]
     };
   }
@@ -152,8 +206,10 @@ export class MenuScene extends Phaser.Scene {
 
     // Mute stays in the top-left safe area: clear of the title, buttons and
     // the bottom fact bar at both desktop and phone viewport sizes.
-    createMuteButton(this, 110, 40);
-    
+    const muteButton = createMuteButton(this, 110, 40);
+    // Canvas chrome the HTML deck replaces in compact landscape.
+    this.deckReplacedChrome = [...buttons, muteButton];
+
     // Fun fact at bottom
     this.displayRandomFact();
 

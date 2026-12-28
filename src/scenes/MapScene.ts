@@ -16,8 +16,10 @@ import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import { fadeInScene, fadeToScene } from '../utils/transition';
 import { generateMapLayout, getNodeData, SerializableMapNode } from '../utils/mapLayout';
-import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
+import { refreshPortraitBinding, isCompactLandscape, type PortraitSceneBinding } from '../ui/portraitShell';
 import { portraitMapBinding } from '../utils/portraitMapBinding';
+import { portraitSoundAction } from '../utils/portraitSoundAction';
+import { portraitGuideAction } from '../utils/portraitGuideAction';
 import { medicinalPlantsOutcome, nestOutcome, stormOutcome } from '../utils/mapEventOutcome';
 import { biomeName, biomeAccentColor, normalizeBiome } from '../systems/Biomes';
 import { nodeColumn, retirePastColumns, takenColumn } from '../utils/mapProgress';
@@ -96,6 +98,22 @@ export class MapScene extends Phaser.Scene {
     return Math.max(0, takenColumn(GameStateManager.getInstance().getCurrentRun()));
   }
 
+  /**
+   * Compact landscape canvas chrome the HTML deck replaces: the '?' guide pill
+   * and the sound pill both have deck actions. The map nodes, back button and
+   * HUD remain (node buttons are the map itself; the deck mirrors them).
+   */
+  compactCanvasChrome(): Array<Phaser.GameObjects.GameObject | undefined> {
+    return [
+      (this.children.getByName(
+        "howtoButton",
+      ) as Phaser.GameObjects.GameObject | null) ?? undefined,
+      (this.children.getByName(
+        "muteButton",
+      ) as Phaser.GameObjects.GameObject | null) ?? undefined,
+    ];
+  }
+
   /** Portrait panel reads the live map state and routes through selectNode. */
   getPortraitBinding(): () => PortraitSceneBinding {
     return portraitMapBinding(
@@ -114,14 +132,18 @@ export class MapScene extends Phaser.Scene {
           type: node.type,
           available: node.available && !node.visited,
           column: Number(node.id.split('-')[0])
-        }))
+        })),
+        traits: this.playerTraits.map((id) => getTrait(id)?.name ?? id)
       }),
       (id) => {
         const node = this.nodes.flat().find((candidate) => candidate.id === id);
         if (node?.available && !node.visited) this.selectNode(node);
       },
       () => this.leaveMap(SCENE_KEYS.MENU),
-      biomeAccentColor(normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome))
+      biomeAccentColor(normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome)),
+      isCompactLandscape()
+        ? [portraitGuideAction(this, SCENE_KEYS.MAP), portraitSoundAction()]
+        : []
     );
   }
 

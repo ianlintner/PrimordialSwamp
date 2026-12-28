@@ -56,6 +56,14 @@ export interface PortraitSceneBinding {
   selectedAction?: string;
   /** Optional live foreground accent, applied to the map title on every render. */
   accent?: string;
+  /**
+   * False when this binding does not carry all of the screen's player-visible
+   * copy at >= 12 CSS px (e.g. a binding built for the portrait deck while
+   * the compact-landscape side deck is what is showing). The shell then keeps
+   * the scene's canvas text visible instead of suppressing it behind a deck
+   * that does not replace it. Defaults to true.
+   */
+  readable?: boolean;
 }
 
 /** A scene supplies a fresh binding whenever the panel asks for one. */
@@ -63,6 +71,8 @@ export type PortraitBindingProvider = () => PortraitSceneBinding;
 
 export class PortraitPanel {
   private portrait = false;
+  /** Compact phone landscape uses the same HTML deck docked beside the canvas. */
+  private compactLandscape = false;
   private binding: PortraitSceneBinding | null = null;
   private provider: PortraitBindingProvider | null = null;
   private readonly card: HTMLDivElement;
@@ -91,6 +101,8 @@ export class PortraitPanel {
    */
   private readonly blockedGestureHistory: Array<{ seq: number; action: string }> = [];
   private gestureSeq = 0;
+  /** Bumped on every render so a queued click from a stale snapshot is ignored. */
+  private bindingGeneration = 0;
   /** Notified whenever visibility/bound scene may have changed (PS-AUDIT-5). */
   visibilityChanged: (() => void) | null = null;
   /** Fixed cap for the gesture-phase diagnostic history (see field above). */
@@ -164,7 +176,22 @@ export class PortraitPanel {
   setPortrait(value: boolean): void {
     if (this.portrait === value) return;
     this.portrait = value;
-    if (!value) {
+    this.syncEnabled();
+  }
+
+  /** Driven by the compact-landscape media query (small phones held sideways). */
+  setCompactLandscape(value: boolean): void {
+    if (this.compactLandscape === value) return;
+    this.compactLandscape = value;
+    this.syncEnabled();
+  }
+
+  private get enabled(): boolean {
+    return this.portrait || this.compactLandscape;
+  }
+
+  private syncEnabled(): void {
+    if (!this.enabled) {
       this.clear();
       return;
     }
@@ -225,12 +252,31 @@ export class PortraitPanel {
 
   /** True while this panel is the visible, authoritative touch deck. */
   isVisible(): boolean {
-    return this.portrait && this.binding !== null && this.host.dataset.visible === 'true';
+    return this.enabled && this.binding !== null && this.host.dataset.visible === 'true';
+  }
+
+  /**
+   * A button's labelled state can change under a live deck (the mute toggle,
+   * a scene that updates state without calling refreshPortraitBinding). Every
+   * deck button runs through here: the bound action runs, and if the click is
+   * still live afterwards (the scene did not rebind or clear the panel) the
+   * provider is re-read so the label reflects the new state immediately.
+   */
+  private runAction(action: PortraitAction): void {
+    action.activate();
+    if (this.binding === null) return; // the scene shut the panel down
+    // Only a live provider needs a re-read: static bindings (menu, map, rest)
+    // carry no state the click changed. Re-rendering a static binding would
+    // detach the very button the player is tapping, so a second tap on the
+    // same control (rapid taps, held thumb) would be dropped.
+    if (!this.provider) return;
+    this.binding = this.provider();
+    this.render();
   }
 
   /** Position below the live canvas; never moves or resizes the canvas itself. */
   positionBelowCanvas(canvas: HTMLCanvasElement | null): void {
-    if (!this.portrait) return;
+    if (!this.portrait || this.compactLandscape) return;
     const rect = canvas?.getBoundingClientRect();
     if (!rect || !rect.height) return;
     const panelTop = Math.ceil(rect.bottom + 8);
@@ -243,9 +289,19 @@ export class PortraitPanel {
     this.host.style.overscrollBehavior = 'contain';
   }
 
+  /** Compact landscape: CSS docks the panel; clear portrait's inline geometry. */
+  positionBesideCanvas(): void {
+    if (!this.compactLandscape) return;
+    this.host.style.top = '';
+    this.host.style.maxHeight = '';
+    this.host.style.overflowY = '';
+    this.host.style.overscrollBehavior = '';
+  }
+
   private render(): void {
+    this.bindingGeneration++;
     const binding = this.binding;
-    if (!this.portrait || !binding) {
+    if (!this.enabled || !binding) {
       this.host.dataset.visible = 'false';
       this.host.style.display = 'none';
       this.visibilityChanged?.();
@@ -324,6 +380,7 @@ export class PortraitPanel {
     }
     this.content.style.display = binding.content?.length ? 'block' : 'none';
 
+    const generation = this.bindingGeneration;
     for (const action of binding.actions) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -360,14 +417,20 @@ export class PortraitPanel {
       });
       button.addEventListener('click', () => {
         // Only the currently bound scene's command may run, and the gesture
-        // that produced this click must not have begun while disabled. After a
-        // rebind or clear this button is detached and `binding` no longer exists.
+        // that produced this click must not have begun while disabled. The
+        // generation guard rejects clicks queued from an older render (e.g.
+        // across a scene restart under the same key) while still allowing a
+        // live refresh to install a fresh button with the new generation.
+        if (this.bindingGeneration !== generation) return;
         if (this.binding !== binding || !action.enabled) return;
         if (this.blockedGestures.has(action.id)) {
           this.blockedGestures.delete(action.id);
           return;
         }
-        action.activate();
+        // Single action path: re-reads the bound provider right after
+        // activate() so a label that changed (the sound toggle) is repainted
+        // immediately, on every deck button.
+        this.runAction(action);
       });
       this.buttons.push(button);
       this.actions.appendChild(button);
@@ -380,6 +443,7 @@ export class PortraitPanel {
 
     this.host.dataset.visible = 'true';
     this.host.dataset.boundScene = binding.scene;
+    this.host.dataset.readable = binding.readable === false ? 'false' : 'true';
     this.host.style.display = '';
     this.visibilityChanged?.();
   }

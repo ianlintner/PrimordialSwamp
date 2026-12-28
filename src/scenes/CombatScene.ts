@@ -18,12 +18,14 @@ import { createCombatRng } from '../utils/CombatRandom';
 import { Sfx } from '../audio/Sfx';
 import { damageNumberContent } from '../utils/damageNumbers';
 import { fadeInScene, fadeToScene } from '../utils/transition';
-import {
-  refreshPortraitBinding,
+import { refreshPortraitBinding,
+  isCompactLandscape,
   isPortraitCompanionActive,
   onPortraitCompanionChange,
   type PortraitSceneBinding
 } from '../ui/portraitShell';
+import { portraitSoundAction } from '../utils/portraitSoundAction';
+import { portraitGuideAction } from '../utils/portraitGuideAction';
 import { scaleEnemy, selectEnemy } from '../systems/EnemySelection';
 import { normalizeBiome, biomeAccentColor, biomeName, biomeShortLabel, SHIPPED_BIOMES } from '../systems/Biomes';
 import {
@@ -2116,12 +2118,38 @@ export class CombatScene extends Phaser.Scene {
     });
   }
 
+  /** Status-effect badges for the HTML deck (canvas status text is hidden). */
+  private static statusBadges(
+    prefix: string,
+    effects: StatusEffect[],
+    tone: 'info' | 'warning'
+  ): Array<{ text: string; tone: 'info' | 'warning' }> {
+    return effects.map((effect) => ({
+      text: `${prefix} ${effect.name.toUpperCase()} (${effect.remainingDuration})`,
+      tone
+    }));
+  }
+
   /**
    * Portrait companion binding. The provider is re-read on every state change,
    * so intent, vitals, costs and enabled actions always mirror the same live
    * game state the canvas buttons use. Every action calls the same handler as
    * the desktop button/keyboard — no duplicate decision pipeline.
    */
+  /**
+   * Compact landscape canvas chrome the HTML deck replaces: the '?' field
+   * guide pill is carried by the deck's guide action. Everything else the
+   * deck does not carry stays visible (its text is only suppressed while the
+   * deck is readable and owns the screen).
+   */
+  compactCanvasChrome(): Array<Phaser.GameObjects.GameObject | undefined> {
+    return [
+      (this.children.getByName(
+        "howtoButton",
+      ) as Phaser.GameObjects.GameObject | null) ?? undefined,
+    ];
+  }
+
   getPortraitBinding(): () => PortraitSceneBinding {
     return () => {
       const profile = this.bossProfile();
@@ -2150,6 +2178,10 @@ export class CombatScene extends Phaser.Scene {
         : [];
       return {
         scene: SCENE_KEYS.COMBAT,
+        // Compact landscape carries the full readout, status, ability note,
+        // log, guide and sound toggle; the portrait deck keeps its original
+        // action-only copy and must not suppress canvas text it omits.
+        readable: isCompactLandscape(),
         title: 'COMBAT',
         // Compact text mirror: keeps turn/intent/vitals readable by assistive
         // tech and by the earlier e2e probes; the structured rows below carry
@@ -2165,7 +2197,11 @@ export class CombatScene extends Phaser.Scene {
             ...(SHIPPED_BIOMES.includes(this.biome)
               ? [{ text: `BIOME: ${biomeShortLabel(this.biome).replace(' ↔', '')}`, tone: 'info' as const }]
               : []),
-            ...ashBadge
+            ...ashBadge,
+            // Canvas status text is suppressed in compact mode; carry the same
+            // effects (and their remaining turns) as readable badges.
+            ...CombatScene.statusBadges('YOU', this.player.statusEffects, 'info'),
+            ...CombatScene.statusBadges('ENEMY', this.enemy.statusEffects, 'warning')
           ],
           vitals: [
             {
@@ -2220,8 +2256,26 @@ export class CombatScene extends Phaser.Scene {
             subLabel: isBoss ? 'BOSS' : 'SECONDARY',
             enabled: canAct && !isBoss,
             activate: () => this.actionCallbacks.flee()
-          }
-        ]
+          },
+          // Compact landscape hides the canvas guide/sound controls; the
+          // portrait deck keeps its four 2x2 actions on screen unscrolled.
+          ...(isCompactLandscape()
+            ? [portraitGuideAction(this, SCENE_KEYS.COMBAT), portraitSoundAction()]
+            : [])
+        ],
+        // The canvas ability tooltip is suppressed in compact landscape; carry
+        // its full effect/cost/cooldown in the deck's scrollable copy instead.
+        // Portrait keeps the portrait deck's original height (four actions on
+        // screen without scrolling) and still shows the canvas tooltip.
+        content: isCompactLandscape()
+          ? (() => {
+              const tip = this.abilityTooltip();
+              return [{
+                heading: `${tip.title.toUpperCase()} — ABILITY`,
+                text: `${tip.description} Cost: ${tip.cost}. ${tip.warning ?? ''}`.trim()
+              }];
+            })()
+          : undefined
       };
     };
   }

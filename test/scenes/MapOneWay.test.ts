@@ -33,7 +33,8 @@ vi.mock('../../src/systems/Biomes', () => ({
   normalizeBiome: (b?: string) => b ?? 'coastal-wetlands',
   biomeAccentColor: () => '#59D9CA'
 }));
-vi.mock('../../src/ui/portraitShell', () => ({ refreshPortraitBinding: vi.fn() }));
+vi.mock('../../src/ui/portraitShell', () => ({ refreshPortraitBinding: vi.fn(), isCompactLandscape: vi.fn(() => false) }));
+import { isCompactLandscape } from '../../src/ui/portraitShell';
 
 import { MapScene } from '../../src/scenes/MapScene';
 import { GameStateManager } from '../../src/managers/GameStateManager';
@@ -104,6 +105,9 @@ function makeScene(): any {
 
 describe('MapScene one-way stops', () => {
   beforeEach(() => {
+    // This suite asserts the compact-landscape deck, which adds the guide and
+    // sound actions to the map binding.
+    (isCompactLandscape as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
     (GameStateManager as any).instance = undefined;
     const manager = GameStateManager.getInstance();
     manager.startNewRun(DinosaurType.DEINONYCHUS, 'scene-one-way-seed', BiomeType.COASTAL_WETLANDS);
@@ -119,7 +123,9 @@ describe('MapScene one-way stops', () => {
     const chosen = scene.nodes[1][0];
     const other = scene.nodes[1][1];
     const portrait = scene.getPortraitBinding()();
-    expect(portrait.actions.map((a: any) => a.id)).toEqual(['node_1-0', 'node_1-1', 'back']);
+    expect(portrait.actions.map((a: any) => a.id)).toEqual([
+      'node_1-0', 'node_1-1', 'back', 'guide', 'sound'
+    ]);
 
     scene.selectNode(chosen);
 

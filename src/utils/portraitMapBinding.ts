@@ -1,4 +1,4 @@
-import type { PortraitSceneBinding } from '../ui/portraitPanel';
+import type { PortraitAction, PortraitSceneBinding } from '../ui/portraitPanel';
 import { NodeType } from '../types/Encounter.types';
 
 /** Minimal, Phaser-free view of a map node supplied by MapScene. */
@@ -22,6 +22,8 @@ export interface MapBindingState {
   /** Result of the fossil or event node just visited; empty when there is none. */
   outcome?: string;
   nodes: MapBindingNode[];
+  /** Names of the traits the run owns, in the order the canvas HUD lists them. */
+  traits?: string[];
 }
 
 const NODE_LABELS: Record<string, string> = {
@@ -43,7 +45,9 @@ export function portraitMapBinding(
   readState: () => MapBindingState,
   selectNode: (id: string) => void,
   back: () => void = () => undefined,
-  accent?: string
+  accent?: string,
+  /** Canvas controls the deck must replace (guide, sound) in compact mode. */
+  utilities: PortraitAction[] = []
 ): () => PortraitSceneBinding {
   return () => {
     const state = readState();
@@ -64,6 +68,11 @@ export function portraitMapBinding(
           'Combat = fight · Fossil = gather · Event = surprise · ' +
           'Elite = dangerous · Rest = recover · Boss = expedition finale. ' +
           'Tap a route button to travel.'
+      }, {
+        // The canvas TRAITS HUD is suppressed in compact landscape; carry the
+        // same names in the deck so they stay readable.
+        heading: `TRAITS (${state.traits?.length ?? 0})`,
+        text: state.traits?.length ? state.traits.join(', ') : 'None yet'
       }],
       actions: [
         ...available.map((node) => ({
@@ -77,7 +86,8 @@ export function portraitMapBinding(
           label: 'BACK TO MENU',
           enabled: state.sceneActive,
           activate: () => { if (state.sceneActive) back(); }
-        }
+        },
+        ...utilities
       ]
     };
   };
