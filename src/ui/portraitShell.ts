@@ -49,19 +49,62 @@ export function onPortraitCompanionChange(listener: () => void): () => void {
  * scales to ~0.475, so even a 24px title renders at 11px. The HTML deck is
  * the readable source of truth in this mode. Enforcement runs on every game
  * step so text created later (combat log, floating numbers) is covered too.
- * Original visibility is restored when the mode is left.
+ * Only scenes the deck actually binds are suppressed: Codex, Settings and
+ * Rest have no binding, and hiding their canvas text would leave a blank,
+ * unplayable screen.
  */
 let suppressCanvasText = false;
-const hiddenText = new WeakMap<Phaser.GameObjects.Text, boolean>();
+/**
+ * Scene-owned visibility, recorded by intercepting setVisible while compact.
+ * The wrapper records the value the scene asked for, always forwards an
+ * effective `false` while suppression is active, and is removed on restore.
+ */
+interface VisibilityGuard {
+  original: Phaser.GameObjects.Text['setVisible'];
+  owned: boolean;
+}
+const hiddenText = new WeakMap<Phaser.GameObjects.Text, VisibilityGuard>();
+
+function guardText(text: Phaser.GameObjects.Text): void {
+  if (hiddenText.has(text)) return;
+  const original = text.setVisible.bind(text);
+  const guard: VisibilityGuard = { original, owned: text.visible };
+  hiddenText.set(text, guard);
+  text.setVisible = ((value: boolean) => {
+    guard.owned = value;
+    return original(suppressCanvasText ? false : value);
+  }) as Phaser.GameObjects.Text['setVisible'];
+}
+
+function unguardText(text: Phaser.GameObjects.Text): void {
+  const guard = hiddenText.get(text);
+  if (!guard) return;
+  text.setVisible = guard.original;
+  text.setVisible(guard.owned);
+  hiddenText.delete(text);
+}
+
+/** True when the HTML deck owns this scene's readable copy right now. */
+function deckOwnsScene(scene: Phaser.Scene): boolean {
+  return (
+    providesBinding(scene) &&
+    !!activePanel?.isVisible() &&
+    activePanel.boundScene === scene.scene.key
+  );
+}
 
 function enforceCanvasTextSuppression(game: Phaser.Game): void {
   if (!suppressCanvasText) return;
   for (const scene of game.scene.getScenes(true)) {
+    if (!deckOwnsScene(scene)) continue;
     const walk = (objects: Phaser.GameObjects.GameObject[]): void => {
       for (const object of objects) {
-        if (object instanceof Phaser.GameObjects.Text && object.visible) {
-          if (!hiddenText.has(object)) hiddenText.set(object, true);
-          object.setVisible(false);
+        if (object instanceof Phaser.GameObjects.Text) {
+          guardText(object);
+          const guard = hiddenText.get(object)!;
+          // Use the captured original so suppression does not masquerade as a
+          // scene-owned setVisible(false) and overwrite the restore state.
+          if (object.visible) guard.original(false);
         }
         const children = (object as Phaser.GameObjects.Container).list;
         if (Array.isArray(children)) walk(children);
@@ -75,9 +118,8 @@ function restoreCanvasText(game: Phaser.Game): void {
   for (const scene of game.scene.scenes) {
     const walk = (objects: Phaser.GameObjects.GameObject[]): void => {
       for (const object of objects) {
-        if (object instanceof Phaser.GameObjects.Text && hiddenText.has(object)) {
-          object.setVisible(true);
-          hiddenText.delete(object);
+        if (object instanceof Phaser.GameObjects.Text) {
+          unguardText(object);
         }
         const children = (object as Phaser.GameObjects.Container).list;
         if (Array.isArray(children)) walk(children);
@@ -102,7 +144,10 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
   if (!host) return null;
   const panel = new PortraitPanel(host);
   activePanel = panel;
-  panel.visibilityChanged = notifyPortraitListeners;
+  panel.visibilityChanged = () => {
+    document.body.dataset.psCompactDeck = panel.isVisible() && isCompact() ? 'true' : 'false';
+    notifyPortraitListeners();
+  };
 
   const media = window.matchMedia('(orientation: portrait) and (max-width: 600px)');
   // Small phones held sideways: the 1280x720 canvas scales to ~0.4, making
@@ -127,6 +172,7 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
     panel.positionBelowCanvas(game.canvas);
     panel.positionBesideCanvas();
     document.body.dataset.psCompactLandscape = isCompact() ? 'true' : 'false';
+    document.body.dataset.psCompactDeck = panel.isVisible() && isCompact() ? 'true' : 'false';
     syncCanvasTextSuppression();
   };
 
@@ -142,7 +188,13 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
     for (const scene of game.scene.scenes) {
       scene.events.on(Phaser.Scenes.Events.CREATE, () => {
         if (!scene.scene.isActive()) return;
-        if (providesBinding(scene)) panel.bind(scene.getPortraitBinding());
+        if (providesBinding(scene)) {
+          panel.bind(scene.getPortraitBinding());
+        } else if (media.matches || isCompact()) {
+          // Scenes without a binding (Codex, Settings, Rest) keep their canvas
+          // text; never leave a stale deck showing another scene's commands.
+          panel.clear();
+        }
         syncOrientation();
         // CREATE fires after the scene built its text objects; suppress them
         // now so they never paint at unreadable sizes on the first frame.

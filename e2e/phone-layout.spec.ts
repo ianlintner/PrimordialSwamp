@@ -623,3 +623,156 @@ test("compact landscape 750x342 keeps every decision readable [phone]", async ({
     )
     .toBe(true);
 });
+
+/**
+ * Regression: compact landscape must never suppress canvas text on scenes the
+ * HTML deck does not bind. Codex, Settings and Rest have no getPortraitBinding;
+ * hiding their text would leave a blank, unplayable screen. The stale deck is
+ * also cleared so another scene's commands cannot be replayed from them.
+ */
+test("compact landscape keeps unbound scenes playable [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-unbound");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+
+  for (const sceneKey of ["CodexScene", "SettingsScene"]) {
+    await page.evaluate((key: string) => {
+      const game = (window as any).__psGame;
+      for (const active of game.scene.getScenes(true) as any[]) {
+        game.scene.stop(active.scene.key);
+      }
+      game.scene.start(key, { dinosaur: "deinonychus", returnScene: "MenuScene" });
+    }, sceneKey);
+    await waitForScene(page, sceneKey);
+    await page.waitForTimeout(500);
+
+    const state = await page.evaluate(() => {
+      const game = (window as any).__psGame;
+      const active = game.scene.getScenes(true) as any[];
+      let visibleTexts = 0;
+      const walk = (objects: any[]): void => {
+        for (const object of objects ?? []) {
+          if (!object) continue;
+          if (Array.isArray(object.list) && object.list.length) walk(object.list);
+          if (
+            typeof object.text === "string" &&
+            object.text.trim() &&
+            object.visible !== false
+          ) {
+            visibleTexts++;
+          }
+        }
+      };
+      for (const scene of active) walk(scene.children?.list ?? []);
+      return {
+        active: active.map((scene) => scene.scene.key),
+        visibleTexts,
+        bound: (window as any).__psPortraitPanel?.boundScene ?? null,
+        deckVisible:
+          getComputedStyle(
+            document.querySelector('[data-testid="ps-portrait-panel"]')!,
+          ).display !== "none",
+      };
+    });
+    expect(state.active, `${sceneKey} is running`).toContain(sceneKey);
+    expect(
+      state.visibleTexts,
+      `${sceneKey} keeps its canvas text (no blank dead end)`,
+    ).toBeGreaterThan(0);
+    expect(state.bound, `${sceneKey} does not inherit a stale deck`).toBeNull();
+    expect(state.deckVisible, `${sceneKey} hides the side deck`).toBe(false);
+  }
+});
+
+/**
+ * Regression: RestScene immediately redirects to the map. Its CREATE must not
+ * leave the previous scene's binding/visibility suppression behind: the scene
+ * that actually ends up active must own the deck and readable text.
+ */
+test("compact landscape rebinds after a redirecting scene [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-redirect");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+
+  await page.evaluate(() => {
+    const game = (window as any).__psGame;
+    for (const active of game.scene.getScenes(true) as any[]) {
+      game.scene.stop(active.scene.key);
+    }
+    game.scene.start("RestScene", {
+      dinosaur: "deinonychus",
+      returnScene: "MenuScene",
+    });
+  });
+  // A fresh run opens the field guide first; an existing run goes to the map.
+  await expect
+    .poll(
+      async () => (await gameSnapshot(page)).scenes,
+      { message: "RestScene redirects to a bound scene" },
+    )
+    .toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^(MapScene|HowToScene)$/),
+      ]),
+    );
+  const bound = await page.evaluate(
+    () => (window as any).__psPortraitPanel?.boundScene ?? null,
+  );
+  expect(bound, "deck rebinds to the scene that actually started").toMatch(
+    /^(MapScene|HowToScene)$/,
+  );
+  await expectReadable(page, "scene after RestScene redirect");
+});
+
+/**
+ * Regression: the suppression wrapper must not overwrite scene-owned
+ * visibility. A text the scene explicitly hides while compact must stay hidden
+ * after rotating back out to a normal landscape viewport, and one it shows
+ * must come back visible.
+ */
+test("compact landscape restores scene-owned text visibility [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-visibility");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+
+  const probes = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene("MenuScene");
+    const texts = scene.children.list.filter(
+      (o: any) => typeof o.text === "string" && o.text.trim(),
+    );
+    if (texts.length < 2) throw new Error("need two menu texts for the probe");
+    const [hideProbe, showProbe] = texts;
+    hideProbe.name = "psHideProbe";
+    showProbe.name = "psShowProbe";
+    // Scene-owned changes while the deck is active. The wrapper must remember
+    // them, not the effective suppressed visibility.
+    hideProbe.setVisible(false);
+    showProbe.setVisible(true);
+    return [hideProbe.name, showProbe.name];
+  });
+
+  // Let POST_STEP re-apply suppression after the scene-owned changes.
+  await page.waitForTimeout(300);
+  await page.setViewportSize(LANDSCAPE);
+  await page.waitForTimeout(300);
+  const restored = await page.evaluate((names: string[]) => {
+    const scene = (window as any).__psGame.scene.getScene("MenuScene");
+    return names.map((name) => {
+      const text = scene.children.getByName(name);
+      return !!text && text.visible;
+    });
+  }, probes);
+  expect(restored, "scene-owned visibility is preserved on rotate-out").toEqual([
+    false,
+    true,
+  ]);
+});

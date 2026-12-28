@@ -93,6 +93,8 @@ export class PortraitPanel {
    */
   private readonly blockedGestureHistory: Array<{ seq: number; action: string }> = [];
   private gestureSeq = 0;
+  /** Bumped on every render so a queued click from a stale snapshot is ignored. */
+  private bindingGeneration = 0;
   /** Notified whenever visibility/bound scene may have changed (PS-AUDIT-5). */
   visibilityChanged: (() => void) | null = null;
   /** Fixed cap for the gesture-phase diagnostic history (see field above). */
@@ -270,6 +272,7 @@ export class PortraitPanel {
   }
 
   private render(): void {
+    this.bindingGeneration++;
     const binding = this.binding;
     if (!this.enabled || !binding) {
       this.host.dataset.visible = 'false';
@@ -350,6 +353,7 @@ export class PortraitPanel {
     }
     this.content.style.display = binding.content?.length ? 'block' : 'none';
 
+    const generation = this.bindingGeneration;
     for (const action of binding.actions) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -386,18 +390,17 @@ export class PortraitPanel {
       });
       button.addEventListener('click', () => {
         // Only the currently bound scene's command may run, and the gesture
-        // that produced this click must not have begun while disabled. A live
-        // refresh replaces the binding object with a fresh snapshot, so
-        // identity is too strict here: match the scene and re-read the action.
-        const current = this.binding;
-        if (!current || current.scene !== binding.scene) return;
-        const live = current.actions.find((candidate) => candidate.id === action.id);
-        if (!live || !live.enabled) return;
+        // that produced this click must not have begun while disabled. The
+        // generation guard rejects clicks queued from an older render (e.g.
+        // across a scene restart under the same key) while still allowing a
+        // live refresh to install a fresh button with the new generation.
+        if (this.bindingGeneration !== generation) return;
+        if (this.binding !== binding || !action.enabled) return;
         if (this.blockedGestures.has(action.id)) {
           this.blockedGestures.delete(action.id);
           return;
         }
-        live.activate();
+        action.activate();
       });
       this.buttons.push(button);
       this.actions.appendChild(button);
