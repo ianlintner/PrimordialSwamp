@@ -76,7 +76,7 @@ describe('portrait reading content', () => {
     utahraptor: ['bleed'],
     carnotaurus: ['guard'],
     parasaurolophus: ['weakens', 'heals', 'max hp'],
-    troodon: ['2x', 'idle'],
+    troodon: ['2.5x', 'idle'],
     baryonyx: ['bleed'],
     compsognathus: ['hits', 'poison']
   };

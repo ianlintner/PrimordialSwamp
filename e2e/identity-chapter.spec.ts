@@ -207,7 +207,7 @@ async function restartAt(page: Page, key: string, data?: object): Promise<void> 
   }, { key, data });
 }
 
-test('identity chapter: desktop kits, combat, fern art, boss, volcanic map/combat and sourced Codex', async ({ page }) => {
+test('identity chapter: desktop kits, coastal ability combat and Fern Prairies art', async ({ page }) => {
   const errors = watchErrors(page);
   await openGame(page, DESKTOP);
 
@@ -263,6 +263,13 @@ test('identity chapter: desktop kits, combat, fern art, boss, volcanic map/comba
   expect(fern.biome).toBe(BiomeType.FERN_PRAIRIES);
   for (const draws of fern.draws) expect(draws).toBeGreaterThan(0);
   await shoot(page, 'identity-03-art-fern-prairies-desktop.png');
+
+  expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('identity chapter: desktop phase-2 boss, volcanic map/combat and sourced Codex', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openGame(page, DESKTOP);
 
   // --- 4. Depth-5 boss below 50% HP: phase notch, banner and apex telegraph.
   await restartAt(page, 'CombatScene', {
@@ -395,8 +402,13 @@ test('identity chapter: desktop kits, combat, fern art, boss, volcanic map/comba
   expect(source.style.color).toBe('#9fe0b0');
   await shoot(page, 'identity-07-codex-citations-desktop.png');
 
-  // --- All eight named chapter captures exist and the browser stayed clean.
-  for (const name of CHAPTER_CAPTURES) {
+  // --- Captures emitted by this half of the chapter exist.
+  for (const name of [
+    'identity-04-boss-phase2-desktop.png',
+    'identity-05-volcanic-map-desktop.png',
+    'identity-06-volcanic-combat-desktop.png',
+    'identity-07-codex-citations-desktop.png'
+  ]) {
     expect(existsSync(join(ARTIFACT_DIR, name)), `${name} was emitted`).toBe(true);
   }
   expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
@@ -431,6 +443,12 @@ test('identity chapter [phone]: kit reading and volcanic portrait', async ({ pag
   }).toContain('Further reading: Arbour (2009) · Carpenter (2004)');
   await shoot(page, 'identity-08-portrait-kit-volcanic-phone.png');
   expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('identity chapter: all eight named captures exist under the artifact dir', async () => {
+  for (const name of CHAPTER_CAPTURES) {
+    expect(existsSync(join(ARTIFACT_DIR, name)), `${name} was emitted`).toBe(true);
+  }
 });
 
 test('identity chapter: every citation id referenced by the UI resolves', async () => {

@@ -23,7 +23,7 @@ const KIT_EFFECT_SUMMARY: Record<string, readonly [string, string]> = {
   utahraptor: ['100% bleed.', '+3 ATK per enemy status'],
   carnotaurus: ['Shatters guard.', '+25% on turns 1 and 2'],
   parasaurolophus: ['Weakens 100%; heals 10% max HP.', 'Brace +5 STA.'],
-  troodon: ['2x idle.', '+20% vs defend/rest/status'],
+  troodon: ['2.5x idle.', '+20% vs defend/rest/status'],
   baryonyx: ['50% bleed.', 'Brace next +30%'],
   compsognathus: ['3 hits, 100% poison.', '20% halve basic attack']
 };
