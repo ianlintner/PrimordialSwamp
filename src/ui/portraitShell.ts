@@ -121,6 +121,9 @@ export interface CompactChromeScene extends Phaser.Scene {
   hideCanvasChrome?(): void;
 }
 
+/** Scenes whose chrome hook ran while replaced, so restore only touches them. */
+const chromeHiddenScenes = new Set<Phaser.Scene>();
+
 function enforceCanvasTextSuppression(game: Phaser.Game): void {
   if (!suppressCanvasText) return;
   for (const scene of game.scene.scenes) {
@@ -139,7 +142,10 @@ function enforceCanvasTextSuppression(game: Phaser.Game): void {
       }
     };
     walk(scene.children.list);
-    (scene as CompactChromeScene).hideCanvasChrome?.();
+    if ((scene as CompactChromeScene).hideCanvasChrome) {
+      chromeHiddenScenes.add(scene);
+      (scene as CompactChromeScene).hideCanvasChrome!();
+    }
   }
 }
 
@@ -155,8 +161,12 @@ function restoreCanvasText(game: Phaser.Game): void {
       }
     };
     walk(scene.children.list);
+  }
+  // The scene's own hideCanvasChrome sees isCompactLandscape() === false now.
+  for (const scene of chromeHiddenScenes) {
     (scene as CompactChromeScene).hideCanvasChrome?.();
   }
+  chromeHiddenScenes.clear();
 }
 
 /**
