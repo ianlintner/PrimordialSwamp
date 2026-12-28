@@ -167,6 +167,22 @@ export class MapScene extends Phaser.Scene {
       return;
     }
 
+    // A rest stop that was entered but not yet resolved is still pending: the
+    // run resumes inside RestScene, exactly as a reload on that screen does.
+    // Without this, CONTINUE RUN lands on the map with the pending stop still
+    // `available`, so the same rest could be taken again and again.
+    const pendingRest = GameStateManager.getInstance().getPendingRestNode();
+    const pendingRun = GameStateManager.getInstance().getCurrentRun();
+    if (pendingRest && pendingRun?.mapNodes?.flat().some(
+      (saved) => saved?.id === pendingRest && saved?.type === NodeType.REST
+    )) {
+      this.transitioning = true;
+      this.scene.start(SCENE_KEYS.REST, {
+        dinosaur: pendingRun.dinosaur, nodeId: pendingRest
+      });
+      return;
+    }
+
     const { WIDTH, HEIGHT, COLORS } = GAME_CONFIG;
 
     // A scene restart reuses the input plugin; make sure a fade-out from the
