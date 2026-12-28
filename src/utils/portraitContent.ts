@@ -18,11 +18,11 @@ const KIT_EFFECT_SUMMARY: Record<string, readonly [string, string]> = {
   ankylosaurus: ['50% stun.', 'Brace reflects 10%.'],
   pteranodon: ['+10 STA back.', 'T1 free +25%; Brace +5 STA'],
   tyrannosaurus: ['Tears guard.', 'first heavy/apex -25%'],
-  spinosaurus: ['15% heal.', '+15% wetlands; Brace heal 1 HP'],
+  spinosaurus: ['15% dmg heal', '+15% wetlands; Brace heal 1 HP'],
   pachycephalosaurus: ['75% stun.', 'heavy/apex -20%; Brace +5 STA'],
   utahraptor: ['100% bleed.', '+3 ATK per enemy status'],
   carnotaurus: ['Shatters guard.', '+25% on turns 1 and 2'],
-  parasaurolophus: ['Weakens 100% + heals 10% HP.', 'Brace +5 STA.'],
+  parasaurolophus: ['Weakens 100%; heals 10% max HP.', 'Brace +5 STA.'],
   troodon: ['2x idle.', '+20% vs defend/rest/status'],
   baryonyx: ['50% bleed.', 'Brace next +30%'],
   compsognathus: ['3 hits, 100% poison.', '20% halve basic attack']

@@ -29,6 +29,16 @@ export const CITATIONS: readonly Citation[] = citationsData as unknown as Citati
 
 const byId = new Map(CITATIONS.map((citation) => [citation.id, citation]));
 
+/** Own-property lookup: an id like 'constructor' must never reach Object.prototype. */
+function ownList(
+  registry: Record<string, readonly string[] | undefined>,
+  key: string
+): readonly string[] {
+  return Object.prototype.hasOwnProperty.call(registry, key)
+    ? registry[key] ?? []
+    : [];
+}
+
 /** Literal scientific-reading links for each of the twelve supported kits. */
 export const SPECIES_KIT_CITATIONS: Partial<Record<DinosaurType, readonly string[]>> = {
   [DinosaurType.DEINONYCHUS]: ['fowler2011sickle_claw_function', 'prum2002evolution_feathers'],
@@ -102,15 +112,15 @@ export function formatCitationShort(id: string): string {
 }
 
 export function getCitationsForSpecies(id: DinosaurType | string): readonly string[] {
-  return SPECIES_KIT_CITATIONS[id as DinosaurType] ?? [];
+  return ownList(SPECIES_KIT_CITATIONS, id as string);
 }
 
 export function getCitationsForEnemy(id: string): readonly string[] {
-  return ENEMY_CITATIONS[id] ?? [];
+  return ownList(ENEMY_CITATIONS, id);
 }
 
 export function getCitationsForBiome(biome: BiomeType | unknown): readonly string[] {
-  return BIOME_CITATIONS[normalizeBiome(biome) as ShippedBiomeType] ?? [];
+  return ownList(BIOME_CITATIONS, normalizeBiome(biome) as ShippedBiomeType);
 }
 
 /** Render the Codex/portrait footer line, with the honest empty-state copy. */

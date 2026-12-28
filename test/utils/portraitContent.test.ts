@@ -8,36 +8,6 @@ import { SUPPORTED_SPECIES } from '../../src/systems/Species';
 import { getSpeciesKit } from '../../src/systems/SpeciesKits';
 import { formatInspiration, getCitationsForSpecies } from '../../src/systems/Citations';
 
-/** Effect tokens derived from mechanical kit fields, independent of cardBlurb prose. */
-function mechanicalEffectTokens(kit: ReturnType<typeof getSpeciesKit>): string[] {
-  const ability = kit.ability;
-  const passive = kit.passive;
-  const tokens: string[] = [];
-  const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
-  for (const chance of [ability.bleedChance, ability.stunChance, ability.poisonChance, ability.weakenedChance]) {
-    if (chance) tokens.push(percent(chance));
-  }
-  if (ability.strikes) tokens.push(`${ability.strikes} hits`);
-  if (ability.staminaRefund) tokens.push(`+${ability.staminaRefund} STA`);
-  if (ability.healFraction) tokens.push(percent(ability.healFraction));
-  if (ability.healMaxHpFraction) tokens.push(percent(ability.healMaxHpFraction));
-  if (ability.ignoreEnemyGuard) tokens.push('guard');
-  if (ability.conditionalMultiplier) tokens.push(`${ability.conditionalMultiplier}x`);
-  if (passive?.defendStaminaBonus) tokens.push(`+${passive.defendStaminaBonus}`);
-  if (passive?.defendHeal) tokens.push(`${passive.defendHeal} HP`);
-  if (passive?.counterOnDefend) tokens.push('next');
-  if (passive?.thorns) tokens.push('reflect');
-  if (passive?.incomingDamage) tokens.push('halve');
-  if (passive?.incomingDamageMultiplier) {
-    // Pure functions: evaluate with a representative heavy-intent context.
-    const multiplier = passive.incomingDamageMultiplier({
-      intent: 'heavy', action: 'heavy', turn: 1, apexIntimidateUsed: false, counterReady: false
-    });
-    if (Number.isFinite(multiplier)) tokens.push(percent(1 - multiplier));
-  }
-  return tokens;
-}
-
 const dino = {
   id: 'deinonychus',
   name: 'Deinonychus',
@@ -94,9 +64,24 @@ describe('portrait reading content', () => {
 
   // The card summary is shorter than SpeciesKits' cardBlurb, but it must not
   // contradict the kit rendered in combat. Names/costs are read from the same
-  // kit object; numbers and conditional effects from the blurbs are asserted.
-  const CARD_EFFECT_CONDITIONS: Record<string, readonly string[]> = {
-    deinonychus: ['bleed', 'brace'],
+  // kit object; numbers and conditional effects from the blurbs are asserted
+  // on the owning line so one effect can never satisfy another's assertion.
+  const ABILITY_EFFECT_CONDITIONS: Record<string, readonly string[]> = {
+    deinonychus: ['bleed'],
+    ankylosaurus: ['stun'],
+    pteranodon: ['sta back'],
+    tyrannosaurus: ['guard'],
+    spinosaurus: ['15% dmg heal'],
+    pachycephalosaurus: ['stun'],
+    utahraptor: ['bleed'],
+    carnotaurus: ['guard'],
+    parasaurolophus: ['weakens', 'heals', 'max hp'],
+    troodon: ['2x', 'idle'],
+    baryonyx: ['bleed'],
+    compsognathus: ['hits', 'poison']
+  };
+  const PASSIVE_EFFECT_CONDITIONS: Record<string, readonly string[]> = {
+    deinonychus: ['bleeding', 'brace'],
     ankylosaurus: ['brace', 'reflect'],
     pteranodon: ['t1', 'free', 'brace'],
     tyrannosaurus: ['heavy', 'apex'],
@@ -104,7 +89,7 @@ describe('portrait reading content', () => {
     pachycephalosaurus: ['heavy', 'apex', 'brace'],
     utahraptor: ['status'],
     carnotaurus: ['turns 1 and 2'],
-    parasaurolophus: ['weakens', 'heals', '10% hp', 'brace'],
+    parasaurolophus: ['brace'],
     troodon: ['defend', 'rest', 'status'],
     baryonyx: ['brace', 'next'],
     compsognathus: ['basic', 'halve']
@@ -113,20 +98,56 @@ describe('portrait reading content', () => {
   it.each(SUPPORTED_SPECIES)('card summary for %s matches the authoritative SpeciesKits record', (id) => {
     const kit = getSpeciesKit(id);
     const [abilityLine, passiveLine] = compactKitLines(id);
-    const summary = `${abilityLine} ${passiveLine}`;
     expect(abilityLine.startsWith(`${kit.ability.name} (${kit.ability.staminaCost} STA): `)).toBe(true);
     expect(passiveLine.startsWith(`${kit.passive?.name}: `)).toBe(true);
     // A missing summary entry must fail instead of silently showing a generic kit.
-    expect(summary).not.toContain('See combat for details');
-    for (const blurb of [kit.ability.cardBlurb, kit.passive?.cardBlurb ?? '']) {
-      const numbers = blurb.match(/\d+(?:\.\d+)?/g) ?? [];
-      for (const number of new Set(numbers)) expect(summary).toContain(number);
+    expect(abilityLine).not.toContain('See combat for details');
+    expect(passiveLine).not.toContain('See combat for details');
+    // Ability effects belong to the ability line; passing effects to the passive
+    // line would let one effect satisfy another's assertion.
+    const abilityNumbers = kit.ability.cardBlurb.match(/\d+(?:\.\d+)?/g) ?? [];
+    for (const number of new Set(abilityNumbers)) expect(abilityLine, `ability number ${number}`).toContain(number);
+    const passiveNumbers = (kit.passive?.cardBlurb ?? '').match(/\d+(?:\.\d+)?/g) ?? [];
+    for (const number of new Set(passiveNumbers)) expect(passiveLine, `passive number ${number}`).toContain(number);
+    expect(ABILITY_EFFECT_CONDITIONS[id], `missing ability condition contract for ${id}`).toBeDefined();
+    for (const condition of ABILITY_EFFECT_CONDITIONS[id] ?? []) {
+      expect(abilityLine.toLowerCase(), `ability line for ${id}`).toContain(condition);
     }
-    expect(CARD_EFFECT_CONDITIONS[id], `missing condition contract for ${id}`).toBeDefined();
-    for (const condition of CARD_EFFECT_CONDITIONS[id] ?? []) expect(summary.toLowerCase()).toContain(condition);
+    expect(PASSIVE_EFFECT_CONDITIONS[id], `missing passive condition contract for ${id}`).toBeDefined();
+    for (const condition of PASSIVE_EFFECT_CONDITIONS[id] ?? []) {
+      expect(passiveLine.toLowerCase(), `passive line for ${id}`).toContain(condition);
+    }
     // Assert effect numbers from the mechanical fields, not just the prose —
     // cardBlurb can be stale while healFraction/staminaRefund/etc. are live.
-    for (const token of mechanicalEffectTokens(kit)) expect(summary, `${id}: ${token}`).toContain(token);
+    // Ability-only mechanistic fields must appear on the ability line and
+    // passive-only fields on the passive line, so one line can never mask a
+    // missing effect on the other.
+    const ability = kit.ability;
+    const passive = kit.passive;
+    const pct = (fraction: number) => `${Math.round(fraction * 100)}%`;
+    for (const chance of [ability.bleedChance, ability.stunChance, ability.poisonChance, ability.weakenedChance]) {
+      if (chance) expect(abilityLine, `${id}: ${pct(chance)} ability chance`).toContain(pct(chance));
+    }
+    if (ability.strikes) expect(abilityLine, `${id}: strokes`).toContain(`${ability.strikes} hits`);
+    if (ability.staminaRefund) expect(abilityLine, `${id}: refund`).toContain(`+${ability.staminaRefund} STA`);
+    if (ability.healFraction) expect(abilityLine, `${id}: healFraction`).toContain(`${pct(ability.healFraction)} dmg heal`);
+    if (ability.healMaxHpFraction) expect(abilityLine, `${id}: healMaxHpFraction`).toContain(`${pct(ability.healMaxHpFraction)} max HP`);
+    if (ability.ignoreEnemyGuard) expect(abilityLine.toLowerCase(), `${id}: guard`).toContain('guard');
+    if (ability.conditionalMultiplier) expect(abilityLine, `${id}: conditional`).toContain(`${ability.conditionalMultiplier}x`);
+    if (passive?.defendStaminaBonus) expect(passiveLine, `${id}: brace stamina`).toContain(`+${passive.defendStaminaBonus} STA`);
+    if (passive?.defendHeal) expect(passiveLine, `${id}: brace heal`).toContain(`${passive.defendHeal} HP`);
+    if (passive?.counterOnDefend) expect(passiveLine.toLowerCase(), `${id}: counter`).toContain('next');
+    if (passive?.thorns) expect(passiveLine.toLowerCase(), `${id}: thorns`).toContain('reflect');
+    if (passive?.incomingDamage) expect(passiveLine.toLowerCase(), `${id}: halve`).toContain('halve');
+    if (passive?.incomingDamageMultiplier) {
+      // Pure functions: evaluate with a representative heavy-intent context.
+      const multiplier = passive.incomingDamageMultiplier({
+        intent: 'heavy', action: 'heavy', turn: 1, apexIntimidateUsed: false, counterReady: false
+      });
+      if (Number.isFinite(multiplier)) {
+        expect(passiveLine, `${id}: incoming multiplier`).toContain(pct(1 - multiplier));
+      }
+    }
   });
 
   it('does not read inherited keys as compact summaries', () => {
