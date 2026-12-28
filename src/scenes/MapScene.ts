@@ -16,7 +16,7 @@ import { Sfx } from '../audio/Sfx';
 import { createMuteButton } from '../input/muteButton';
 import { fadeInScene, fadeToScene } from '../utils/transition';
 import { generateMapLayout, getNodeData, SerializableMapNode } from '../utils/mapLayout';
-import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portraitShell';
+import { refreshPortraitBinding, isCompactLandscape, type PortraitSceneBinding } from '../ui/portraitShell';
 import { portraitMapBinding } from '../utils/portraitMapBinding';
 import { portraitSoundAction } from '../utils/portraitSoundAction';
 import { portraitGuideAction } from '../utils/portraitGuideAction';
@@ -125,10 +125,9 @@ export class MapScene extends Phaser.Scene {
       },
       () => this.leaveMap(SCENE_KEYS.MENU),
       biomeAccentColor(normalizeBiome(GameStateManager.getInstance().getCurrentRun()?.biome)),
-      [
-        portraitGuideAction(this, SCENE_KEYS.MAP),
-        portraitSoundAction()
-      ]
+      isCompactLandscape()
+        ? [portraitGuideAction(this, SCENE_KEYS.MAP), portraitSoundAction()]
+        : []
     );
   }
 

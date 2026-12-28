@@ -19,6 +19,7 @@ import { Sfx } from '../audio/Sfx';
 import { damageNumberContent } from '../utils/damageNumbers';
 import { fadeInScene, fadeToScene } from '../utils/transition';
 import { refreshPortraitBinding,
+  isCompactLandscape,
   isPortraitCompanionActive,
   onPortraitCompanionChange,
   type PortraitSceneBinding
@@ -2170,9 +2171,7 @@ export class CombatScene extends Phaser.Scene {
         decision:
           `T${this.turn} · ${intent} · ` +
           `You ${this.player.hp}/${this.player.maxHp} HP ${this.player.stamina}/${this.player.maxStamina} STA · ` +
-          `Enemy ${this.enemy.hp}/${this.enemy.maxHp} HP · ${biomeName(this.biome)} (${biomeAccentColor(this.biome)})` +
-          ` · ${this.abilityTooltip().title.toUpperCase()}: ${this.abilityTooltip().description} ` +
-          `Cost: ${this.abilityTooltip().cost}.`,
+          `Enemy ${this.enemy.hp}/${this.enemy.maxHp} HP · ${biomeName(this.biome)} (${biomeAccentColor(this.biome)})`,
         readout: {
           badges: [
             { text: `TURN ${this.turn}`, tone: 'neutral' },
@@ -2240,18 +2239,25 @@ export class CombatScene extends Phaser.Scene {
             enabled: canAct && !isBoss,
             activate: () => this.actionCallbacks.flee()
           },
-          portraitGuideAction(this, SCENE_KEYS.COMBAT),
-          portraitSoundAction()
+          // Compact landscape hides the canvas guide/sound controls; the
+          // portrait deck keeps its four 2x2 actions on screen unscrolled.
+          ...(isCompactLandscape()
+            ? [portraitGuideAction(this, SCENE_KEYS.COMBAT), portraitSoundAction()]
+            : [])
         ],
-        // The canvas ability tooltip is suppressed in compact mode; carry its
-        // full effect/cost/cooldown in the deck's scrollable copy instead.
-        content: (() => {
-          const tip = this.abilityTooltip();
-          return [{
-            heading: `${tip.title.toUpperCase()} — ABILITY`,
-            text: `${tip.description} Cost: ${tip.cost}. ${tip.warning ?? ''}`.trim()
-          }];
-        })()
+        // The canvas ability tooltip is suppressed in compact landscape; carry
+        // its full effect/cost/cooldown in the deck's scrollable copy instead.
+        // Portrait keeps the portrait deck's original height (four actions on
+        // screen without scrolling) and still shows the canvas tooltip.
+        content: isCompactLandscape()
+          ? (() => {
+              const tip = this.abilityTooltip();
+              return [{
+                heading: `${tip.title.toUpperCase()} — ABILITY`,
+                text: `${tip.description} Cost: ${tip.cost}. ${tip.warning ?? ''}`.trim()
+              }];
+            })()
+          : undefined
       };
     };
   }

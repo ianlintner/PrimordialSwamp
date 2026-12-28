@@ -88,7 +88,9 @@ export class MenuScene extends Phaser.Scene {
             if (this.scene.isActive()) this.openSettings();
           }
         },
-        portraitSoundAction()
+        // Compact landscape suppresses the canvas sound pill; the portrait
+        // deck keeps its original action set (the canvas pill is still there).
+        ...(isCompactLandscape() ? [portraitSoundAction()] : [])
       ]
     };
   }

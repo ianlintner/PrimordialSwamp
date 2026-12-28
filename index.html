@@ -267,7 +267,13 @@
     body[data-ps-compact-deck='true']
       #portrait-panel[data-bound-scene='CombatScene']
       .ps-portrait-content {
-      display: none !important;
+      /* The canvas ability tooltip is suppressed in compact landscape, so the
+         deck carries it here: a short scrollable window above the pinned
+         actions keeps cost, cooldown and the signature note readable. */
+      display: block !important;
+      max-height: 52px !important;
+      overflow-y: auto !important;
+      margin: 2px 0 4px;
     }
     /* Pin the action grid to the bottom of the short deck; at 342px tall
        everything above it is secondary to the four decisions. */
