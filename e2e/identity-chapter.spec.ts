@@ -2,9 +2,11 @@ import { expect, test, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { BiomeType } from '../src/types/Encounter.types';
 import {
   capture,
   clickWhere,
+  dismissHowTo,
   gameSnapshot,
   tapWhere,
   waitForScene
@@ -13,17 +15,34 @@ import {
 /**
  * PS-IDENTITY 5/5 full-chapter proof.
  *
- * Desktop and phone runs click through the real canvas controls (menu ->
- * character select -> biome cycle -> species pick -> Codex) and assert that
- * the citation lines rendered by the UI match citations.json. Every capture is
- * a screenshot of a live browser page, with no console or page errors.
+ * Desktop and phone runs drive the real canvas controls (menu -> character
+ * select -> biome cycle -> species pick -> run start -> map -> combat) and
+ * emit the eight named chapter captures from PS-IDENTITY's acceptance list.
+ * Every capture is a screenshot of a live browser page, with no console or
+ * page errors.
+ *
+ * The reading surfaces (kit inspiration, Codex further reading) are asserted
+ * against the live Phaser objects, not substrings of a combined DOM blob.
  */
 const SEED = 'ps-identity-chapter';
+const SAVE_KEY = 'primordial_swamp_save_v1';
 const ARTIFACT_DIR = process.env.PS_IDENTITY_ARTIFACT_DIR
   || join(homedir(), 'lab', 'artifacts', 'primordial-swamp', 'ps-identity');
 const DESKTOP = { width: 1280, height: 720 };
 const PHONE = { width: 390, height: 844 };
 const BIOMES = ['Coastal Wetlands', 'Fern Prairies', 'Volcanic Highlands'] as const;
+
+/** The exact names PS-IDENTITY requires at epic close. */
+const CHAPTER_CAPTURES = [
+  'identity-01-select-kits-desktop.png',
+  'identity-02-combat-species-ability-desktop.png',
+  'identity-03-art-fern-prairies-desktop.png',
+  'identity-04-boss-phase2-desktop.png',
+  'identity-05-volcanic-map-desktop.png',
+  'identity-06-volcanic-combat-desktop.png',
+  'identity-07-codex-citations-desktop.png',
+  'identity-08-portrait-kit-volcanic-phone.png'
+] as const;
 
 /** Fail on any browser-side error, including warnings escalated by the app. */
 function watchErrors(page: Page): string[] {
@@ -54,7 +73,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   expect(existsSync(path), `${name} exists at ${path}`).toBe(true);
 }
 
-async function openSelect(page: Page, phone: boolean): Promise<void> {
+async function startNewRun(page: Page, phone: boolean): Promise<void> {
   const press = phone ? tapWhere : clickWhere;
   await press(page, 'START NEW RUN', (c) =>
     c.scene === 'MenuScene' && c.label.includes('START NEW RUN'));
@@ -73,8 +92,8 @@ async function toggleBiome(page: Page, phone: boolean, expected: string): Promis
 }
 
 /** Read the kit card copy and the portrait reading section from live UI. */
-async function kitCopy(page: Page, species: string): Promise<{ card: string; portrait: string }> {
-  const card = await page.evaluate((id) => {
+async function cardCopy(page: Page, species: string): Promise<string> {
+  return page.evaluate((id) => {
     const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
     for (const obj of scene.children.list as any[]) {
       if (String(obj.getData?.('panel')) !== `card-${id}`) continue;
@@ -83,29 +102,84 @@ async function kitCopy(page: Page, species: string): Promise<{ card: string; por
     }
     return '';
   }, species);
-  const portrait = await page.evaluate(() =>
-    document.querySelector('[data-testid="ps-portrait-panel"]')?.textContent ?? '');
-  return { card, portrait };
 }
 
-async function codexSource(page: Page, id: string): Promise<{ text: string; bounds: { top: number; bottom: number }; style: { fontSize: string; color: string } }> {
-  return page.evaluate((enemyId) => {
-    const scene = (window as any).__psGame.scene.getScene('CodexScene');
-    // Select the matching row on the current page via its real row control.
-    const rows = scene.rows as Array<{ id: string; bg: any }>;
-    const index = rows.findIndex((row) => row.id === enemyId);
-    if (index >= 0) scene.selectEntry(index);
-    const allNames = (scene.children.list as any[]).map((o) => String(o.name ?? ''));
+/** The species actually selected in Character Select, read from scene state. */
+async function selectedSpecies(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene') as any;
+    return String(scene?.selectedDinosaur ?? '');
+  });
+}
+
+/** The live portrait content section text for the selected species. */
+async function speciesReadingSection(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="ps-portrait-panel"]');
+    if (!panel) return '';
+    const content = panel.querySelector('[data-role="content"]');
+    if (!content) return '';
+    const sections = Array.from(content.children) as HTMLElement[];
+    const reading = sections.find((section) => /READING/.test(section.textContent ?? ''));
+    return reading?.textContent ?? '';
+  });
+}
+
+/** Clicks a species card and proves the selected species really changed. */
+async function pickSpecies(page: Page, phone: boolean, species: string, cardLabel: RegExp): Promise<void> {
+  const press = phone ? tapWhere : clickWhere;
+  await press(page, `${species} card`, (c) =>
+    c.scene === 'CharacterSelectScene' && c.name === `panel:card-${species}`);
+  await expect.poll(async () => selectedSpecies(page), {
+    message: `selecting the ${species} card changes the selected species`
+  }).toBe(species);
+  await page.waitForTimeout(400);
+  expect(cardLabel.test(await cardCopy(page, species)), `${species} card copy`).toBe(true);
+}
+
+/** Start the selected run and dismiss the first-run How-To into MapScene. */
+async function startRunAndReachMap(page: Page, phone: boolean): Promise<void> {
+  const press = phone ? tapWhere : clickWhere;
+  await press(page, 'START RUN', (c) =>
+    c.scene === 'CharacterSelectScene' && c.label === 'START RUN');
+  await dismissHowTo(page);
+  await waitForScene(page, 'MapScene');
+  await page.waitForTimeout(700);
+}
+
+/** Enter the first available depth-1 map node with a real click/tap. */
+async function enterFirstNode(page: Page, phone: boolean): Promise<void> {
+  const press = phone ? tapWhere : clickWhere;
+  await press(page, 'first available map node', (c) =>
+    c.scene === 'MapScene' && /^0-/.test(c.parentName));
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(1000);
+}
+
+/** The selected Codex source line, plus geometry, without mutating scene state. */
+async function codexSource(
+  page: Page
+): Promise<{ text: string; bounds: { top: number; bottom: number }; style: { fontSize: string; color: string } }> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CodexScene') as any;
     const source = (scene.children.list as any[]).find((o) => o.name === 'codexSourceText')
       ?? scene.detailObjects?.find((o: any) => o.name === 'codexSourceText');
-    if (!source) throw new Error(`codexSourceText missing; names=${JSON.stringify(allNames)}`);
+    if (!source) throw new Error('codexSourceText missing');
     const bounds = source.getBounds();
     return {
       text: source.text as string,
       bounds: { top: bounds.top, bottom: bounds.bottom },
       style: { fontSize: source.style.fontSize, color: source.style.color }
     };
-  }, id);
+  });
+}
+
+/** The Codex detail panel's currently rendered entry name. */
+async function codexSelectedName(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CodexScene') as any;
+    return String(scene?.entries?.[scene?.selectedIndex]?.id ?? '');
+  });
 }
 
 async function openCodex(page: Page, phone: boolean): Promise<void> {
@@ -115,51 +189,183 @@ async function openCodex(page: Page, phone: boolean): Promise<void> {
   await page.waitForTimeout(900);
 }
 
-test('identity chapter: desktop kits, all three biomes and sourced Codex', async ({ page }) => {
+/**
+ * Stop whatever is active and start a scene from a clean tick.
+ *
+ * Phaser reuses scene instances: calling scene.stop() and scene.start() for
+ * the SAME scene in one tick leaves it inactive (its queued shutdown wins).
+ * Stopping first, waiting a frame, then starting is the reliable recipe.
+ */
+async function restartAt(page: Page, key: string, data?: object): Promise<void> {
+  await page.evaluate(() => {
+    const game = (window as any).__psGame;
+    for (const scene of game.scene.getScenes(true) as any[]) scene.scene.stop();
+  });
+  await page.waitForTimeout(250);
+  await page.evaluate(({ key, data }) => {
+    (window as any).__psGame.scene.start(key, data);
+  }, { key, data });
+}
+
+test('identity chapter: desktop kits, combat, fern art, boss, volcanic map/combat and sourced Codex', async ({ page }) => {
   const errors = watchErrors(page);
   await openGame(page, DESKTOP);
 
-  await openSelect(page, false);
-  const description = await kitCopy(page, 'deinonychus');
-  expect(description.card, 'card copy shows inspiration').toContain('Inspiration: Fowler (2011)');
-
-  // Cycle all three shipped biomes with real canvas clicks before the capture.
+  // --- 1. Character Select: distinct kits, inspiration lines, 3-way biome pill.
+  await startNewRun(page, false);
+  expect(await cardCopy(page, 'deinonychus'), 'card copy shows inspiration').toContain('Inspiration: Fowler (2011)');
+  expect(await cardCopy(page, 'ankylosaurus'), 'Ankylosaurus inspiration').toContain('Inspiration: Arbour (2009)');
+  expect(await cardCopy(page, 'pteranodon'), 'Pteranodon inspiration').toContain('Inspiration: Witton (2010)');
   for (let i = 0; i < BIOMES.length - 1; i++) {
     await toggleBiome(page, false, BIOMES[i + 1]);
   }
   expect((await gameSnapshot(page)).clickables.some((c) =>
     c.scene === 'CharacterSelectScene' && c.label.startsWith('BIOME: Volcanic Highlands ↔'))).toBe(true);
-  // The three-biome chapter is captured as one composite plus a cycle proof.
   await shoot(page, 'identity-01-select-kits-desktop.png');
-  await shoot(page, 'identity-03-biome-cycle-desktop.png');
 
-  // Pick a species with a real click, then prove its kit copy keeps the link.
-  await clickWhere(page, 'deinonychus card', (c) =>
-    c.scene === 'CharacterSelectScene' && c.name === 'panel:card-deinonychus');
-  await page.waitForTimeout(400);
-  await shoot(page, 'identity-02-kit-inspiration-desktop.png');
-  expect((await kitCopy(page, 'deinonychus')).card).toContain('Inspiration:');
-  await shoot(page, 'identity-04-selected-kit-desktop.png');
+  // --- 2. Coastal Wetlands combat: species ability button and log narration.
+  await pickSpecies(page, false, 'deinonychus', /Inspiration: Fowler \(2011\)/);
+  await toggleBiome(page, false, 'Coastal Wetlands');
+  await startRunAndReachMap(page, false);
+  await enterFirstNode(page, false);
+  const ability = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    const button = scene.children.getByName('btn_ability') as any;
+    return {
+      shortLabel: scene.kit?.ability?.shortLabel ?? '',
+      hasButton: !!button && button.visible === true,
+      buttonLabel: (button?.list ?? []).map((o: any) => o.text).filter(Boolean).join(' ')
+    };
+  });
+  expect(ability.shortLabel, 'species ability short label').toBe('SICKLE');
+  expect(ability.hasButton, 'ability button exists').toBe(true);
+  expect(ability.buttonLabel, 'ability button shows the species signature').toContain('SICKLE');
+  await shoot(page, 'identity-02-combat-species-ability-desktop.png');
 
-  // Return to the menu through BACK, then enter the Codex through its button.
-  await clickWhere(page, 'BACK', (c) =>
-    c.scene === 'CharacterSelectScene' && c.label === 'BACK');
+  // --- 3. Fern Prairies combat: layered fern/cycad/Araucaria backdrop.
+  await page.evaluate(() => localStorage.clear());
+  await restartAt(page, 'MenuScene');
   await waitForScene(page, 'MenuScene');
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(900);
+  await startNewRun(page, false);
+  await toggleBiome(page, false, 'Fern Prairies');
+  await pickSpecies(page, false, 'deinonychus', /Inspiration: Fowler \(2011\)/);
+  await startRunAndReachMap(page, false);
+  await enterFirstNode(page, false);
+  const fern = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    return {
+      biome: scene.biome,
+      draws: ['arena:sky', 'arena:ridges', 'arena:midground', 'arena:floor', 'arena:detail']
+        .map((name) => scene.children.getByName(name)?.commandBuffer?.length ?? 0)
+    };
+  });
+  expect(fern.biome).toBe(BiomeType.FERN_PRAIRIES);
+  for (const draws of fern.draws) expect(draws).toBeGreaterThan(0);
+  await shoot(page, 'identity-03-art-fern-prairies-desktop.png');
 
-  // Unlock one marine reptile so the exact clade-matched paper is visible.
-  await page.evaluate(() => {
-    const key = 'primordial_swamp_save_v1';
+  // --- 4. Depth-5 boss below 50% HP: phase notch, banner and apex telegraph.
+  await restartAt(page, 'CombatScene', {
+    dinosaur: 'deinonychus', nodeType: 'boss', nodeId: '4-0',
+    traits: [], enemy: 'tyrannosaurus_boss', depth: 5
+  });
+  await waitForScene(page, 'CombatScene');
+  await page.waitForTimeout(600);
+  const boss = await page.evaluate(() => {
+    const s = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    s.enemy.hp = Math.floor(s.enemy.maxHp * 0.5) + 6;
+    return { id: s.enemy.id, depth: s.depth, hp: s.enemy.hp, maxHp: s.enemy.maxHp };
+  });
+  expect(boss.id).toBe('tyrannosaurus_boss');
+  expect(boss.depth).toBe(5);
+  await clickWhere(page, 'ATTACK', (c) => c.scene === 'CombatScene' && c.parentName === 'btn_attack');
+  await expect.poll(async () => page.evaluate(() => {
+    const s = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    return !!s?.bossPhase?.bossPhase2;
+  }), { timeout: 15_000 }).toBe(true);
+  await clickWhere(page, 'DEFEND', (c) => c.scene === 'CombatScene' && c.parentName === 'btn_defend');
+  const apex = await page.evaluate(() => new Promise<{
+    matched: boolean; label: string; banner: boolean; notch: boolean;
+  }>((resolve) => {
+    const game = (window as any).__psGame;
+    const s = game.scene.getScene('CombatScene') as any;
+    const labelOf = () => (s?.children?.list ?? []).find((o: any) => o?.name === 'enemyIntentText')?.text ?? '';
+    const deadline = performance.now() + 15_000;
+    const tick = () => {
+      const label = labelOf();
+      if (/^INTENT: APEX · CRUSH ROAR ~\d+$/.test(label) && s.intent === 'apex') {
+        game.pause();
+        resolve({
+          matched: true,
+          label,
+          banner: (s.children?.list ?? []).some((o: any) => o?.name === 'bossPhaseBanner'),
+          notch: (s.children?.list ?? []).some((o: any) => o?.name === 'bossPhaseNotch')
+        });
+        return;
+      }
+      if (performance.now() > deadline) {
+        resolve({ matched: false, label, banner: false, notch: false });
+        return;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  expect(apex.matched, 'apex telegraph frozen before it fires').toBe(true);
+  expect(apex.label).toMatch(/^INTENT: APEX · CRUSH ROAR ~\d+$/);
+  expect(apex.banner).toBe(true);
+  expect(apex.notch).toBe(true);
+  try {
+    await shoot(page, 'identity-04-boss-phase2-desktop.png');
+  } finally {
+    await page.evaluate(() => (window as any).__psGame.resume());
+  }
+
+  // --- 5 + 6. Volcanic Highlands: map header + volcanic combat arena.
+  await restartAt(page, 'MenuScene');
+  await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(900);
+  await startNewRun(page, false);
+  await toggleBiome(page, false, 'Fern Prairies');
+  await toggleBiome(page, false, 'Volcanic Highlands');
+  await pickSpecies(page, false, 'deinonychus', /Inspiration: Fowler \(2011\)/);
+  await startRunAndReachMap(page, false);
+  const volcanicMap = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MapScene') as any;
+    return {
+      header: scene.children.getByName('mapHeaderText')?.text ?? '',
+      backdropDraws: scene.children.getByName('map:biomeBackdrop')?.commandBuffer?.length ?? 0
+    };
+  });
+  expect(volcanicMap.header).toContain('EXPEDITION · Volcanic Highlands');
+  expect(volcanicMap.backdropDraws).toBeGreaterThan(0);
+  await shoot(page, 'identity-05-volcanic-map-desktop.png');
+
+  await enterFirstNode(page, false);
+  const volcanic = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    return {
+      biome: scene.biome,
+      draws: ['arena:sky', 'arena:ridges', 'arena:midground', 'arena:floor', 'arena:detail']
+        .map((name) => scene.children.getByName(name)?.commandBuffer?.length ?? 0)
+    };
+  });
+  expect(volcanic.biome).toBe(BiomeType.VOLCANIC_HIGHLANDS);
+  for (const draws of volcanic.draws) expect(draws).toBeGreaterThan(0);
+  await shoot(page, 'identity-06-volcanic-combat-desktop.png');
+
+  // --- 7. Codex: unlock Mosasaurus, reach it by real clicks, read its paper.
+  await page.evaluate((key) => {
     const raw = localStorage.getItem(key);
     const save = raw ? JSON.parse(raw) : { currentRun: null, settings: {} };
     save.metaProgress = { ...(save.metaProgress ?? {}), codexEntries: ['mosasaurus'] };
     localStorage.setItem(key, JSON.stringify(save));
-  });
+  }, SAVE_KEY);
   await page.reload();
   await waitForScene(page, 'MenuScene');
+  await page.waitForTimeout(1400);
   await openCodex(page, false);
 
-  // Page through the Codex with real clicks until the marine reptile row shows.
   let found = await page.evaluate(() =>
     (window as any).__psGame.scene.getScene('CodexScene').rows
       .some((row: any) => row.id === 'mosasaurus'));
@@ -172,31 +378,39 @@ test('identity chapter: desktop kits, all three biomes and sourced Codex', async
         .some((row: any) => row.id === 'mosasaurus'));
   }
   expect(found, 'mosasaurus row is reachable').toBe(true);
+  // The row click alone must select Mosasaurus — no scene method involved.
+  expect(await codexSelectedName(page)).not.toBe('mosasaurus');
   await clickWhere(page, 'mosasaurus row', (c) =>
     c.scene === 'CodexScene' && c.label.toUpperCase().includes('MOSASAURUS'));
+  await expect.poll(async () => codexSelectedName(page), {
+    message: 'clicking the Mosasaurus row selects it'
+  }).toBe('mosasaurus');
   await page.waitForTimeout(250);
-  const source = await codexSource(page, 'mosasaurus');
+  const source = await codexSource(page);
+  expect(source.text).toContain('Further reading:');
   expect(source.text).toContain('Lindgren (2010)');
   expect(source.bounds.top).toBeGreaterThanOrEqual(602);
   expect(source.bounds.bottom).toBeLessThanOrEqual(620);
   expect(source.style.fontSize).toBe('14px');
   expect(source.style.color).toBe('#9fe0b0');
   await shoot(page, 'identity-07-codex-citations-desktop.png');
+
+  // --- All eight named chapter captures exist and the browser stayed clean.
+  for (const name of CHAPTER_CAPTURES) {
+    expect(existsSync(join(ARTIFACT_DIR, name)), `${name} was emitted`).toBe(true);
+  }
   expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
 });
 
 test('identity chapter [phone]: kit reading and volcanic portrait', async ({ page }) => {
   const errors = watchErrors(page);
   await openGame(page, PHONE);
-  await openSelect(page, true);
+  await startNewRun(page, true);
 
-  const description = await kitCopy(page, 'deinonychus');
-  expect(description.card, 'phone card copy shows inspiration').toContain('Inspiration: Fowler (2011)');
-  await shoot(page, 'identity-05-select-kits-phone.png');
-
-  // Cycle the three shipped biomes with real touch taps.
-  for (let i = 0; i < BIOMES.length; i++) {
-    if (i < BIOMES.length - 1) await toggleBiome(page, true, BIOMES[i + 1]);
+  expect(await cardCopy(page, 'deinonychus'), 'phone card copy shows inspiration')
+    .toContain('Inspiration: Fowler (2011)');
+  for (let i = 0; i < BIOMES.length - 1; i++) {
+    await toggleBiome(page, true, BIOMES[i + 1]);
   }
   expect((await gameSnapshot(page)).clickables.some((c) =>
     c.scene === 'CharacterSelectScene' && c.label.startsWith('BIOME: Volcanic Highlands ↔'))).toBe(true);
@@ -204,21 +418,17 @@ test('identity chapter [phone]: kit reading and volcanic portrait', async ({ pag
   await expect.poll(async () => page.evaluate(() =>
     document.querySelector('[data-testid="ps-portrait-panel"]')?.textContent ?? ''
   )).toContain('Schoene (2015) · Vajda (2001)');
-  expect(await page.evaluate(() =>
-    document.querySelector('[data-testid="ps-portrait-panel"]')?.textContent ?? ''
-  )).toContain('HABITAT READING');
   // The always-visible decision strip carries the habitat link without scroll.
   await expect.poll(async () => page.evaluate(() =>
     document.querySelector('[data-role="decision"]')?.textContent ?? ''
   )).toContain('Habitat reading: Schoene (2015)');
-  await shoot(page, 'identity-06-biome-citations-phone.png');
 
-  await tapWhere(page, 'deinonychus card', (c) =>
-    c.scene === 'CharacterSelectScene' && c.name === 'panel:card-deinonychus');
-  await page.waitForTimeout(400);
-  const panel = await page.evaluate(() =>
-    document.querySelector('[data-testid="ps-portrait-panel"]')?.textContent ?? '');
-  expect(panel).toContain('Further reading');
+  // Pick Ankylosaurus with a real tap: both the selection and its READING
+  // section must change to that species' own cited papers.
+  await pickSpecies(page, true, 'ankylosaurus', /Inspiration: Arbour \(2009\)/);
+  await expect.poll(async () => speciesReadingSection(page), {
+    message: 'portrait READING follows the selected species'
+  }).toContain('Further reading: Arbour (2009) · Carpenter (2004)');
   await shoot(page, 'identity-08-portrait-kit-volcanic-phone.png');
   expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
 });
