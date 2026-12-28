@@ -1,34 +1,47 @@
 import type { PortraitContentSection } from '../ui/portraitPanel';
 import { formatCitationShort, formatFurtherReading, getCitationsForBiome, getCitationsForSpecies } from '../systems/Citations';
+import { getSpeciesKit } from '../systems/SpeciesKits';
 import { wrappedLineCount, CARD_MAX_LINES } from './KitCardFit';
 
 /** 300px card less 16px padding on each side (matches CharacterSelectScene). */
 const KIT_CARD_INNER_WIDTH = 268;
 
 /**
- * Card-sized kit copy. The full kit blurbs already wrap to four lines, so the
- * card uses short, truthful summaries of each kit plus one inspiration line.
- * The authoritative blurbs remain in SpeciesKits and are still shown in
- * combat/help text; this string is strictly for the 300px selection card.
+ * Card-sized *effect* summaries. Ability/passive names and STA costs come from
+ * SpeciesKits at render time; only the prose is abbreviated here because the
+ * full cardBlurb already wraps to four lines before the inspiration line.
+ * Every condition of the source blurb stays in the summary (see the fidelity
+ * test in test/utils/portraitContent.test.ts).
  */
-const COMPACT_KIT_LINES: Record<string, readonly [string, string]> = {
-  deinonychus: ['Sickle Claw (25 STA): Opens wounds.', 'Feathered Agility: +20% vs bleeding.'],
-  ankylosaurus: ['Tail Club (25 STA): Stuns foes.', 'Osteoderm Armor: Brace reflects 10%.'],
-  pteranodon: ['Dive Attack (25 STA): Pierces armor.', 'Thermal Soaring: Turn 1 free, +25%.'],
-  tyrannosaurus: ['Crushing Bite (30 STA): Tears guard.', 'Apex Predator: First heavy -25%.'],
-  spinosaurus: ['Aquatic Ambush (25 STA): Heals you.', 'River Titan: +15% in wetlands.'],
-  pachycephalosaurus: ['Skull Bash (25 STA): Stuns foes.', 'Thick Skull: Heavy -20%. Brace +5.'],
-  utahraptor: ['Giant Sickle Claw (30 STA): Bleeds.', 'Pack Leader: +3 ATK per status.'],
-  carnotaurus: ['Bull Rush (20 STA): Shatters guard.', 'Speed Demon: +25% on turns 1-2.'],
-  parasaurolophus: ['Resonating Call (20 STA): Weakens.', 'Herd Endurance: Brace +5 STA.'],
-  troodon: ['Precision Strike (20 STA): +vs idle.', 'Tactical Genius: +20% vs status.'],
-  baryonyx: ['Heavy Claw Swipe (25 STA): Bleeds.', 'Patience Predator: Brace = +30%.'],
-  compsognathus: ['Swarm Attack (15 STA): Poisons foes.', 'Tiny Target: 20% halve a hit.']
+const KIT_EFFECT_SUMMARY: Record<string, readonly [string, string]> = {
+  deinonychus: ['Opens wounds.', '20% vs bleeding, not Brace'],
+  ankylosaurus: ['Stuns foes.', 'Brace reflects 10%.'],
+  pteranodon: ['Pierces armor.', 'T1 free +25%; Brace +5 STA'],
+  tyrannosaurus: ['Tears guard.', 'first heavy/apex -25%'],
+  spinosaurus: ['Heals you.', '+15% wetlands; Brace heal 1 HP'],
+  pachycephalosaurus: ['Stuns foes.', 'heavy/apex -20%; Brace +5 STA'],
+  utahraptor: ['Bleeds.', '+3 ATK per enemy status'],
+  carnotaurus: ['Shatters guard.', '+25% on turns 1 and 2'],
+  parasaurolophus: ['Weakens + heals 10% HP.', 'Brace +5 STA.'],
+  troodon: ['vs idle.', '+20% vs defend/rest/status'],
+  baryonyx: ['Bleeds.', 'Brace powers next hit +30%'],
+  compsognathus: ['Poisons foes.', '20% halve basic attack']
 };
+
+/** Ability/passive names and costs always come from the authoritative kit. */
+export function compactKitLines(id: string): readonly [string, string] {
+  const kit = getSpeciesKit(id);
+  const [abilityEffect, passiveEffect] = KIT_EFFECT_SUMMARY[id] ?? ['A species strike.', 'See combat for details.'];
+  const passiveName = kit.passive?.name ?? 'None';
+  return [
+    `${kit.ability.name} (${kit.ability.staminaCost} STA): ${abilityEffect}`,
+    `${passiveName}: ${passiveEffect}`
+  ];
+}
 
 /** Compact card copy, always including the sourced inspiration line. */
 export function kitCardInspirationCopy(id: string, inspiration: string): string {
-  const lines = COMPACT_KIT_LINES[id] ?? ['Species kit available.', 'See combat for full kit details.'];
+  const lines = compactKitLines(id);
   return `${lines[0]}\n${lines[1]}\n${inspiration}`;
 }
 

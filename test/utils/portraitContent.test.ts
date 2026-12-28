@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { BiomeType } from '../../src/types/Encounter.types';
 import {
   speciesPortraitContent, biomeCitationContent, habitatReadingLine, howToPortraitContent,
-  unlockBannerContent, kitCardInspirationCopy, kitCardInspirationFits
+  unlockBannerContent, kitCardInspirationCopy, kitCardInspirationFits, compactKitLines
 } from '../../src/utils/portraitContent';
 import { SUPPORTED_SPECIES } from '../../src/systems/Species';
+import { getSpeciesKit } from '../../src/systems/SpeciesKits';
 import { formatInspiration, getCitationsForSpecies } from '../../src/systems/Citations';
 
 const dino = {
@@ -59,6 +60,46 @@ describe('portrait reading content', () => {
     const copy = kitCardInspirationCopy(id, formatInspiration(getCitationsForSpecies(id)));
     expect(copy).toContain('Inspiration:');
     expect(kitCardInspirationFits(copy), copy).toBe(true);
+  });
+
+  // The card summary is shorter than SpeciesKits' cardBlurb, but it must not
+  // contradict the kit rendered in combat. Names/costs are read from the same
+  // kit object; numbers and conditional effects from the blurbs are asserted.
+  const CARD_EFFECT_CONDITIONS: Record<string, readonly string[]> = {
+    deinonychus: ['bleed', 'brace'],
+    ankylosaurus: ['brace', 'reflect'],
+    pteranodon: ['t1', 'free', 'brace'],
+    tyrannosaurus: ['heavy', 'apex'],
+    spinosaurus: ['wetlands', 'heal', 'brace'],
+    pachycephalosaurus: ['heavy', 'apex', 'brace'],
+    utahraptor: ['status'],
+    carnotaurus: ['turns 1 and 2'],
+    parasaurolophus: ['weakens', 'heals', '10% hp', 'brace'],
+    troodon: ['defend', 'rest', 'status'],
+    baryonyx: ['brace', 'next'],
+    compsognathus: ['basic', 'halve']
+  };
+
+  it.each(SUPPORTED_SPECIES)('card summary for %s matches the authoritative SpeciesKits record', (id) => {
+    const kit = getSpeciesKit(id);
+    const [abilityLine, passiveLine] = compactKitLines(id);
+    const summary = `${abilityLine} ${passiveLine}`;
+    expect(abilityLine.startsWith(`${kit.ability.name} (${kit.ability.staminaCost} STA): `)).toBe(true);
+    expect(passiveLine.startsWith(`${kit.passive?.name}: `)).toBe(true);
+    // A missing summary entry must fail instead of silently showing a generic kit.
+    expect(summary).not.toContain('See combat for details');
+    for (const blurb of [kit.ability.cardBlurb, kit.passive?.cardBlurb ?? '']) {
+      const numbers = blurb.match(/\d+(?:\.\d+)?/g) ?? [];
+      for (const number of new Set(numbers)) expect(summary).toContain(number);
+    }
+    for (const condition of CARD_EFFECT_CONDITIONS[id] ?? []) expect(summary.toLowerCase()).toContain(condition);
+  });
+
+  it('keeps every supported species in the compact-summary table', () => {
+    // The generic kit fallback would be indistinguishable from a missing entry.
+    for (const id of SUPPORTED_SPECIES) {
+      expect(compactKitLines(id)[0]).not.toBe(compactKitLines('__not_a_species__')[0]);
+    }
   });
 
   it('preserves all four field-guide sections and their actual instructions', () => {
