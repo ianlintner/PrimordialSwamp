@@ -2136,6 +2136,20 @@ export class CombatScene extends Phaser.Scene {
    * game state the canvas buttons use. Every action calls the same handler as
    * the desktop button/keyboard — no duplicate decision pipeline.
    */
+  /**
+   * Compact landscape canvas chrome the HTML deck replaces: the '?' field
+   * guide pill is carried by the deck's guide action. Everything else the
+   * deck does not carry stays visible (its text is only suppressed while the
+   * deck is readable and owns the screen).
+   */
+  compactCanvasChrome(): Array<Phaser.GameObjects.GameObject | undefined> {
+    return [
+      (this.children.getByName(
+        "howtoButton",
+      ) as Phaser.GameObjects.GameObject | null) ?? undefined,
+    ];
+  }
+
   getPortraitBinding(): () => PortraitSceneBinding {
     return () => {
       const profile = this.bossProfile();
@@ -2164,6 +2178,10 @@ export class CombatScene extends Phaser.Scene {
         : [];
       return {
         scene: SCENE_KEYS.COMBAT,
+        // Compact landscape carries the full readout, status, ability note,
+        // log, guide and sound toggle; the portrait deck keeps its original
+        // action-only copy and must not suppress canvas text it omits.
+        readable: isCompactLandscape(),
         title: 'COMBAT',
         // Compact text mirror: keeps turn/intent/vitals readable by assistive
         // tech and by the earlier e2e probes; the structured rows below carry

@@ -191,6 +191,12 @@
      * on the right. Reserving only top/bottom left the deck's primary buttons
      * under the notch. portraitShell.ts sets data-ps-compact-deck only when
      * the viewport can give the canvas a usable width.
+     *
+     * Each box reserves an inset exactly once: #game-container is sized to the
+     * left column (between the left inset and the deck), and the deck sits
+     * inside the right inset with normal padding. The deck's mobile padding
+     * rule sets env(safe-area-inset-right) as its right padding, so the doc
+     * does not subtract it twice (a 44px inset left a 190px column).
      */
     body[data-ps-compact-deck='true'] #game-container {
       width: calc(
@@ -212,8 +218,7 @@
       width: var(--ps-deck-width, 300px);
       max-height: none !important;
       overflow-y: auto !important;
-      padding: 8px calc(10px + env(safe-area-inset-right, 0px))
-        calc(8px + env(safe-area-inset-bottom, 0px));
+      padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
       border-left: 2px solid #4a9d5f;
       background: #0d170f;
     }
@@ -225,77 +230,193 @@
       box-shadow: none;
       padding: 0;
     }
-    /* The side deck is short: keep actions reachable and copy scrollable. */
-    body[data-ps-compact-deck='true'] #portrait-panel .ps-portrait-content {
-      max-height: 96px !important;
+    /*
+     * Side deck layout. The deck is one scrollport fixed at the right edge
+     * and its card is a flex column, so every section is in normal flow and
+     * the order is set by `order`. Nothing is position:absolute, nothing is
+     * sticky: the portrait deck's pinned action rows and fixed-height scroll
+     * windows are reverted here, and the side deck scrolls as one column.
+     *
+     * Combat puts the four 44px actions directly after the title, so they are
+     * on screen when combat opens; the decision mirror, the readout (turn,
+     * intent, vitals, status badges, log) and the ability note follow in that
+     * order and are reached by scrolling the deck.
+     */
+    body[data-ps-compact-deck='true'] #portrait-panel .ps-portrait-card {
+      display: flex;
+      flex-direction: column;
     }
+    body[data-ps-compact-deck='true'] #portrait-panel .ps-portrait-card > * {
+      order: 0;
+      flex: 0 0 auto;
+      min-height: 0;
+    }
+    body[data-ps-compact-deck='true'] #portrait-panel .ps-portrait-actions {
+      position: static !important;
+      z-index: auto !important;
+      background: transparent;
+    }
+    body[data-ps-compact-deck='true'] #portrait-panel .ps-portrait-content {
+      max-height: none !important;
+      overflow-y: visible !important;
+      padding-bottom: 0 !important;
+    }
+    /* Combat section order: title, actions, decision, readout, note. */
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-title { order: 1; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-actions { order: 2; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-decision { order: 3; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-readout { order: 4; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-content { order: 5; }
+    /* Species and guide: the scrollable copy is the point of the screen, so it
+       comes before the action grid (title, copy, actions). */
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CharacterSelectScene']
+      .ps-portrait-title { order: 1; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CharacterSelectScene']
+      .ps-portrait-decision { order: 2; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CharacterSelectScene']
+      .ps-portrait-content { order: 3; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CharacterSelectScene']
+      .ps-portrait-actions { order: 4; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='HowToScene']
+      .ps-portrait-title { order: 1; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='HowToScene']
+      .ps-portrait-decision { order: 2; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='HowToScene']
+      .ps-portrait-content { order: 3; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='HowToScene']
+      .ps-portrait-actions { order: 4; }
+    /* Rest / rewards / map: title, readout/decision, actions, then any copy. */
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='RestScene']
+      .ps-portrait-title { order: 1; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='RestScene']
+      .ps-portrait-decision { order: 2; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='RestScene']
+      .ps-portrait-actions { order: 3; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='RestScene']
+      .ps-portrait-content { order: 4; }
+
     body[data-ps-compact-deck='true']
       #portrait-panel[data-bound-scene='CharacterSelectScene']
       .ps-portrait-actions {
+      /* grid (not the portrait flex column) so the species grid below works */
+      display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       grid-template-rows: repeat(3, minmax(44px, auto));
     }
     body[data-ps-compact-deck='true']
       #portrait-panel[data-bound-scene='CharacterSelectScene']
       .ps-portrait-content {
-      max-height: 72px !important;
+      /* Species copy lives in the side deck's own scroll, not a 72px window. */
+      max-height: none !important;
     }
     body[data-ps-compact-deck='true']
       #portrait-panel[data-bound-scene='CombatScene']
       .ps-portrait-actions {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    /* At 750x342 the deck is ~326px tall. Keep the four actions on screen
-       without scrolling: compact readout/log and the ability note scroll in
-       their own small window above the fixed action grid. */
-    body[data-ps-compact-deck='true']
-      #portrait-panel[data-bound-scene='CombatScene']
-      .ps-portrait-decision {
-      display: none;
-    }
-    body[data-ps-compact-deck='true']
-      #portrait-panel[data-bound-scene='CombatScene']
-      .ps-portrait-readout {
-      margin-bottom: 4px;
-      padding: 4px 0;
-    }
-    body[data-ps-compact-deck='true']
-      #portrait-panel[data-bound-scene='CombatScene']
-      .ps-portrait-log {
-      display: none;
-    }
-    body[data-ps-compact-deck='true']
-      #portrait-panel[data-bound-scene='CombatScene']
-      .ps-portrait-content {
-      /* The canvas ability tooltip is suppressed in compact landscape, so the
-         deck carries it here: a short scrollable window above the pinned
-         actions keeps cost, cooldown and the signature note readable. */
-      display: block !important;
-      max-height: 52px !important;
-      overflow-y: auto !important;
-      margin: 2px 0 4px;
-    }
-    /* Pin the action grid to the bottom of the short deck; at 342px tall
-       everything above it is secondary to the four decisions. */
-    body[data-ps-compact-deck='true']
-      #portrait-panel[data-bound-scene='CombatScene']
-      .ps-portrait-actions {
-      position: absolute;
-      bottom: 8px;
-      left: 10px;
-      right: 10px;
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      /* The portrait rules give combat buttons a 60px two-line height.
+         In the compact side deck the four actions are one 44px row each
+         (2x2 = 92px), so they fit on screen at 750x342 before the readout
+         and ability note below them. */
+      grid-auto-rows: auto;
       gap: 4px;
-      padding: 0;
-      background: #0d170f;
-      z-index: 2;
     }
     body[data-ps-compact-deck='true']
       #portrait-panel[data-bound-scene='CombatScene']
       .ps-portrait-actions button {
       min-height: 44px;
+      min-width: 0;
       padding: 4px 8px;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 6px;
+      text-align: left;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-actions button .ps-action-label {
+      font-size: 16px;
+      line-height: 1.1;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-actions button .ps-action-sub {
+      font-size: 12px;
+      line-height: 1.1;
+    }
+    /* Compact combat readout: the canvas HUD is suppressed, so the deck
+       carries the decision mirror, badges, vitals and the combat log here.
+       It is part of the normal flow and scrolls with the deck. */
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-readout {
+      display: block;
+      margin: 4px 0 0;
+      padding: 4px 0;
+      border-bottom: none;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-readout-row + .ps-portrait-readout-row {
+      margin-top: 4px;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-badge {
+      min-height: 20px;
+      min-width: 44px;
+      justify-content: center;
+      padding: 2px 8px;
+      font-size: 16px;
+      line-height: 1.2;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-vital-label {
+      font-size: 16px;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-log {
+      display: block;
+      margin: 3px 0;
+      font-size: 16px;
+      line-height: 1.3;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='CombatScene']
+      .ps-portrait-content {
+      /* The canvas ability tooltip is suppressed in compact landscape, so the
+         deck carries it: a short scrollable window keeps cost, cooldown and
+         the signature note readable. */
+      display: block !important;
+      max-height: 52px !important;
+      overflow-y: auto !important;
+      margin: 2px 0 4px;
+      padding: 4px 0;
     }
 
     .ps-portrait-card {
@@ -515,6 +636,18 @@
       max-height: 88px !important;
     }
 
+    /* Compact side deck: the map legend and traits are copy the canvas HUD
+       no longer shows, so they sit above the node buttons along with the
+       decision line; everything is in flow (the rules above revert). */
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='MapScene'] .ps-portrait-title { order: 1; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='MapScene'] .ps-portrait-decision { order: 2; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='MapScene'] .ps-portrait-content { order: 3; max-height: none !important; }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='MapScene'] .ps-portrait-actions { order: 4; }
+
     /* Long-form copy (the field guide) makes the card taller than the host.
        Pin the actions to the host's bottom edge so every 44px control stays
        visible and tappable while the guide text scrolls inside its own body. */
@@ -524,6 +657,10 @@
       z-index: 2;
       background: #18301c;
       padding: 4px 0 2px;
+    }
+    body[data-ps-compact-deck='true']
+      #portrait-panel[data-bound-scene='HowToScene'] .ps-portrait-actions {
+      padding: 4px 0;
     }
 
     /* Reserve room for the pinned footer so the final guide section can be

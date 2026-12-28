@@ -13,6 +13,16 @@ function providesBinding(scene: Phaser.Scene): scene is Phaser.Scene & BindingPr
   return typeof (scene as Partial<BindingProvider>).getPortraitBinding === 'function';
 }
 
+/**
+ * Optional scene hook: canvas objects whose action the HTML deck carries in
+ * compact landscape (canvas pills, hit-areas). Returned names are hidden while
+ * the deck replaces the scene and restored when it stops; their text is already
+ * covered by the text suppression.
+ */
+interface CanvasChromeScene {
+  compactCanvasChrome?(): Array<{ name?: string } | null | undefined>;
+}
+
 export type { PortraitSceneBinding } from './portraitPanel';
 
 /**
@@ -22,9 +32,18 @@ export type { PortraitSceneBinding } from './portraitPanel';
  */
 let activePanel: PortraitPanel | null = null;
 const portraitListeners = new Set<() => void>();
+/** Set by enablePortraitShell; lets a scene's refresh re-run suppression at once. */
+let activeGame: Phaser.Game | null = null;
 
 export function refreshPortraitBinding(): void {
   activePanel?.refresh();
+  // A scene that just drew new copy (the Rest Site's STUDY FOSSILS offer is
+  // the case that matters) calls this from the same handler. Suppression is
+  // otherwise enforced on the next POST_STEP, which lets the new tiny text
+  // paint for a frame or two before it is hidden. Re-run it now so the deck's
+  // copy is the only thing that ever reaches the screen.
+  if (activeGame && suppressCanvasText)
+    enforceCanvasTextSuppression(activeGame);
 }
 
 /**
@@ -50,18 +69,25 @@ export function onPortraitCompanionChange(listener: () => void): () => void {
  * the readable source of truth in this mode. Enforcement runs on every game
  * step so text created later (combat log, floating numbers) is covered too.
  *
- * Only a scene the deck actually replaces is suppressed: its deck binding is
- * the visible one, or it is a bound scene paused under a modal whose deck
- * binding the modal now owns (the field guide draws the paused map/combat
- * scene through a translucent backdrop). Scenes without a binding (Codex,
- * Settings, a Rest Scene before it binds) keep their canvas text: hiding it
- * would leave a blank, unplayable screen.
+ * A scene's text is suppressed only one at a time:
+ *  - while the deck is bound to the scene and visible (the deck is the copy
+ *    the player reads);
+ *  - the single frame a bound scene hands right over to the scene it starts
+ *    (scene.start, e.g. Map -> Combat), so the outgoing scene cannot flash a
+ *    frame of tiny copy before its CREATE runs;
+ *  - while a bound scene is paused under another active scene (the field
+ *    guide opened from Map/Combat, which the guide draws through a
+ *    translucent backdrop);
+ * and ONLY when the frontmost scene's copy the player is looking at is
+ * supplied by a readable (>= 12 CSS px) binding: every text the deck renders
+ * is at least 12px. An unbound scene on top (Codex, Settings, the modal trait
+ * offer on a Rest Site, a not-yet-bound Rest Site) keeps its canvas text:
+ * hiding it would leave a blank, unplayable screen.
  *
- * A scene may replace more than text: canvas controls whose actions its
- * binding carries (the sound pill, the '?' field-guide button, hit-areas) are
- * hidden through the scene's optional `hideCanvasChrome()` hook, called every
- * frame while suppressed and once on restore. Scenes whose binding does not
- * replicate a control simply leave it visible.
+ * Canvas chrome the deck replicates (sound pill, '?' guide button, hit-areas)
+ * is hidden through the scene's optional `compactCanvasChrome()` hook, which
+ * returns the objects to hide. Scenes whose binding does not replicate a
+ * control simply do not return it.
  */
 let suppressCanvasText = false;
 
@@ -105,15 +131,130 @@ function deckOwnsScene(scene: Phaser.Scene): boolean {
 }
 
 /**
- * True when this scene's canvas copy must yield to the deck: the deck owns
- * the scene, or the scene is bound and paused under a modal whose deck
- * binding is owned by the modal (the field guide).
+ * Whether a deck binding carries every player-visible piece of a screen at
+ * >= 12 CSS px. The deck sets `readable: false` when its copy falls back to
+ * tiny canvas text (a non-compact binding rendered in the side deck).
  */
-function deckReplacesScene(scene: Phaser.Scene): boolean {
+function deckIsReadable(scene: Phaser.Scene): boolean {
+  if (!providesBinding(scene)) return false;
+  try {
+    const binding = scene.getPortraitBinding();
+    const resolved = typeof binding === "function" ? binding() : binding;
+    return resolved.readable !== false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Bound scenes that just ran scene.start and are handing over to the scene
+ * they started. Cleared on the next game step, so the outgoing scene can
+ * never stay suppressed while it no longer owns the screen.
+ */
+const handingOverScenes = new Set<Phaser.Scene>();
+
+/** Scene-owned visibility for canvas chrome the deck replaces. */
+interface ChromeGuard {
+  original: (value: boolean) => unknown;
+  owned: boolean;
+}
+const hiddenChrome = new WeakMap<object, ChromeGuard>();
+
+interface ChromeObject {
+  name?: string;
+  visible?: boolean;
+  setVisible?: (value: boolean) => unknown;
+}
+
+function hideChrome(scene: Phaser.Scene): void {
+  const hook = scene as Phaser.Scene & CanvasChromeScene;
+  const objects = hook.compactCanvasChrome?.() ?? [];
+  for (const raw of objects) {
+    const object = raw as ChromeObject | null | undefined;
+    if (!object || typeof object.setVisible !== "function") continue;
+    if (!hiddenChrome.has(object)) {
+      const original = object.setVisible.bind(object);
+      hiddenChrome.set(object, { original, owned: object.visible !== false });
+      object.setVisible = (value: boolean) => {
+        const guard = hiddenChrome.get(object);
+        if (guard) guard.owned = value;
+        return original(suppressCanvasText ? false : value);
+      };
+    }
+    if (object.visible) hiddenChrome.get(object)!.original(false);
+  }
+}
+
+function restoreChrome(scene: Phaser.Scene): void {
+  const hook = scene as Phaser.Scene & CanvasChromeScene;
+  const objects = hook.compactCanvasChrome?.() ?? [];
+  for (const raw of objects) {
+    const object = raw as ChromeObject | null | undefined;
+    if (!object) continue;
+    const guard = hiddenChrome.get(object);
+    if (!guard) continue;
+    object.setVisible = guard.original as ChromeObject["setVisible"];
+    guard.original(guard.owned);
+    hiddenChrome.delete(object);
+  }
+}
+
+/**
+ * The scene whose copy the player is looking at right now: the frontmost
+ * visible scene (render order in Phaser is the scene list order), preferring
+ * an active scene over a paused one drawn underneath it. Null before the
+ * first scene has started.
+ */
+function frontScene(game: Phaser.Game): Phaser.Scene | null {
+  const list = game.scene.scenes;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].scene.isActive() && list[i].scene.isVisible()) return list[i];
+  }
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].scene.isVisible()) return list[i];
+  }
+  return null;
+}
+
+/**
+ * True when this scene's canvas copy must yield to the deck: the deck owns
+ * the scene; the scene is handing over to the scene it started this frame;
+ * or the scene is bound and paused under an active scene (the field guide).
+ * Only applies while a scene with readable deck copy is the frontmost scene.
+ */
+function deckReplacesScene(game: Phaser.Game, scene: Phaser.Scene): boolean {
   if (!providesBinding(scene) || !scene.scene.isVisible()) return false;
+  // The deck is the readable copy only while it is the bound, visible deck.
+  if (!activePanel?.isVisible()) return false;
+  // The scene that handed over to a scene the deck now owns yields until that
+  // scene's CREATE has run (scene.start + fade keeps the outgoing scene
+  // active for a few frames).
+  if (handingOverScenes.has(scene)) {
+    if (
+      game.scene.scenes.some(
+        (other) =>
+          other !== scene &&
+          other.scene.isActive() &&
+          other.scene.isVisible() &&
+          deckOwnsScene(other),
+      )
+    ) {
+      return true;
+    }
+  }
+  const front = frontScene(game);
+  // Before the first scene starts (or with every scene hidden) nothing is
+  // on screen that the deck replaces.
+  if (!front) return false;
   if (deckOwnsScene(scene)) return true;
-  const sys = (scene as Phaser.Scene & { sys?: { isPaused?: () => boolean } }).sys;
-  return !!sys?.isPaused?.() && !!activePanel?.boundScene;
+  // A bound scene paused under a modal whose deck copy is readable (the field
+  // guide, opened from Map/Combat) still paints through its backdrop; its
+  // tiny canvas copy must not show there.
+  if (front === scene || !front.scene.isActive() || !deckIsReadable(front))
+    return false;
+  const sys = (scene as Phaser.Scene & { sys?: { isPaused?: () => boolean } })
+    .sys;
+  return !!sys?.isPaused?.();
 }
 
 /** Optional scene hook, see `enablePortraitShell`. */
@@ -126,8 +267,11 @@ const chromeHiddenScenes = new Set<Phaser.Scene>();
 
 function enforceCanvasTextSuppression(game: Phaser.Game): void {
   if (!suppressCanvasText) return;
+  // Handover lasts a single game step: the started scene's CREATE has run by
+  // the time the next step fires.
+  handingOverScenes.clear();
   for (const scene of game.scene.scenes) {
-    if (!deckReplacesScene(scene)) continue;
+    if (!deckReplacesScene(game, scene)) continue;
     const walk = (objects: Phaser.GameObjects.GameObject[]): void => {
       for (const object of objects) {
         if (object instanceof Phaser.GameObjects.Text) {
@@ -146,10 +290,29 @@ function enforceCanvasTextSuppression(game: Phaser.Game): void {
       chromeHiddenScenes.add(scene);
       (scene as CompactChromeScene).hideCanvasChrome!();
     }
+    const chrome = scene as Phaser.Scene & CanvasChromeScene;
+    if (chrome.compactCanvasChrome) {
+      chromeHiddenScenes.add(scene);
+      hideChrome(scene);
+    }
+  }
+  // A scene that stopped being replaced (the game moved on) gets its own
+  // chrome back at once; that target may be an unbound screen the player
+  // now reads on the canvas.
+  for (const scene of [...chromeHiddenScenes]) {
+    if (scene.scene.isVisible() && deckReplacesScene(game, scene)) continue;
+    restoreChromeScene(scene);
+    chromeHiddenScenes.delete(scene);
   }
 }
 
+function restoreChromeScene(scene: Phaser.Scene): void {
+  (scene as CompactChromeScene).hideCanvasChrome?.();
+  restoreChrome(scene);
+}
+
 function restoreCanvasText(game: Phaser.Game): void {
+  handingOverScenes.clear();
   for (const scene of game.scene.scenes) {
     const walk = (objects: Phaser.GameObjects.GameObject[]): void => {
       for (const object of objects) {
@@ -163,9 +326,7 @@ function restoreCanvasText(game: Phaser.Game): void {
     walk(scene.children.list);
   }
   // The scene's own hideCanvasChrome sees isCompactLandscape() === false now.
-  for (const scene of chromeHiddenScenes) {
-    (scene as CompactChromeScene).hideCanvasChrome?.();
-  }
+  for (const scene of chromeHiddenScenes) restoreChromeScene(scene);
   chromeHiddenScenes.clear();
 }
 
@@ -193,6 +354,7 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
   if (!host) return null;
   const panel = new PortraitPanel(host);
   activePanel = panel;
+  activeGame = game;
   panel.visibilityChanged = () => {
     document.body.dataset.psCompactDeck = panel.isVisible() && isCompact() ? 'true' : 'false';
     notifyPortraitListeners();
@@ -230,7 +392,17 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
     if (!next) restoreCanvasText(game);
     else enforceCanvasTextSuppression(game);
   };
-  game.events.on(Phaser.Core.Events.POST_STEP, () => enforceCanvasTextSuppression(game));
+  game.events.on(Phaser.Core.Events.POST_STEP, () => {
+    enforceCanvasTextSuppression(game);
+    handingOverScenes.clear();
+  });
+  // POST_STEP runs before the frame is rendered, but a handler that draws new
+  // text during that same step (the Rest Site's STUDY FOSSILS offer, the
+  // navigation hint) would still be painted once. Suppress again right before
+  // the renderer draws, so no unreadable canvas copy reaches the screen.
+  game.events.on(Phaser.Core.Events.PRE_RENDER, () => {
+    enforceCanvasTextSuppression(game);
+  });
 
   const syncOrientation = (): void => {
     panel.setPortrait(media.matches);
@@ -252,6 +424,28 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
 
   game.events.once(Phaser.Core.Events.READY, () => {
     for (const scene of game.scene.scenes) {
+      // scene.start hands over to another scene without a visible gap: mark
+      // the outgoing bound scene so its canvas copy stays suppressed until
+      // the incoming scene's CREATE has run (never for a pause/launch, which
+      // the paused-parent rule already covers, and never for a stop).
+      const manager = scene.scene as Phaser.Scenes.ScenePlugin & {
+        start?: (...args: unknown[]) => unknown;
+      };
+      const originalStart = manager.start;
+      if (typeof originalStart === "function") {
+        manager.start = ((key?: string, ...rest: unknown[]) => {
+          if (
+            suppressCanvasText &&
+            providesBinding(scene) &&
+            scene.scene.isActive() &&
+            (typeof key !== "string" || key !== scene.scene.key) &&
+            key !== undefined
+          ) {
+            handingOverScenes.add(scene);
+          }
+          return originalStart.call(manager, key, ...rest);
+        }) as typeof manager.start;
+      }
       scene.events.on(Phaser.Scenes.Events.CREATE, () => {
         if (!scene.scene.isActive()) return;
         if (providesBinding(scene)) {

@@ -24,16 +24,16 @@ export class MenuScene extends Phaser.Scene {
    * reuses scene instances) never stack duplicate once-listeners. */
   private backdropShutdownHooked = false;
   /** Canvas chrome the HTML deck replaces while compact landscape is active. */
-  private deckReplacedChrome: Array<Phaser.GameObjects.GameObject & { setVisible: (v: boolean) => unknown }> = [];
+  private deckReplacedChrome: Phaser.GameObjects.GameObject[] = [];
 
   /**
    * Compact landscape: the HTML deck carries every command, so hide the canvas
    * button bodies too (their labels are suppressed with the other text). An
-   * unlabeled button rectangle is worse than none. Restored on exit.
+   * unlabeled button rectangle is worse than none. The shell hides and
+   * restores these around the suppression window.
    */
-  hideCanvasChrome(): void {
-    const hidden = isCompactLandscape();
-    for (const object of this.deckReplacedChrome) object.setVisible(!hidden);
+  compactCanvasChrome(): Phaser.GameObjects.GameObject[] {
+    return this.deckReplacedChrome;
   }
 
   constructor() {
@@ -46,11 +46,20 @@ export class MenuScene extends Phaser.Scene {
    * pointer events are synthesised — the command is the same one the canvas
    * button uses. Only this scene opts in; other scenes keep their own path.
    */
-  getPortraitBinding(): PortraitSceneBinding {
+  getPortraitBinding(): () => PortraitSceneBinding {
+    // A provider (not a static snapshot) so a mute toggle on the deck can
+    // re-render its own label without waiting for a scene change.
+    return () => this.buildPortraitBinding();
+  }
+
+  private buildPortraitBinding(): PortraitSceneBinding {
     const manager = GameStateManager.getInstance();
     const canResume = manager.canResumeRun();
     return {
       scene: SCENE_KEYS.MENU,
+      // Canvas-only extras (fun fact) stay visible in portrait; compact
+      // landscape carries every menu command plus the sound toggle itself.
+      readable: isCompactLandscape(),
       title: 'PRIMORDIAL SWAMP',
       decision: canResume
         ? 'A saved expedition is waiting. Starting a new run overwrites it.'
@@ -199,11 +208,8 @@ export class MenuScene extends Phaser.Scene {
     // the bottom fact bar at both desktop and phone viewport sizes.
     const muteButton = createMuteButton(this, 110, 40);
     // Canvas chrome the HTML deck replaces in compact landscape.
-    this.deckReplacedChrome = [
-      ...buttons,
-      muteButton
-    ] as Array<Phaser.GameObjects.GameObject & { setVisible: (v: boolean) => unknown }>;
-    
+    this.deckReplacedChrome = [...buttons, muteButton];
+
     // Fun fact at bottom
     this.displayRandomFact();
 

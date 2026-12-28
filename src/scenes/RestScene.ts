@@ -1,8 +1,15 @@
 import Phaser from 'phaser';
 import {
-  enableMenuNavigation, type MenuNavItem, type MenuNavigation
+  enableMenuNavigation,
+  type MenuNavItem,
+  type MenuNavigation,
 } from '../input/menuNavigation';
-import { GAME_CONFIG, REST_SITE, SCENE_KEYS, TYPOGRAPHY } from '../utils/Constants';
+import {
+  GAME_CONFIG,
+  REST_SITE,
+  SCENE_KEYS,
+  TYPOGRAPHY,
+} from '../utils/Constants';
 import { DinosaurType } from '../types/Dinosaur.types';
 import { GameStateManager } from '../managers/GameStateManager';
 import { getRunMaxStats } from '../utils/RunStats';
@@ -10,7 +17,10 @@ import { rollTraitOffer } from '../systems/TraitOffers';
 import { createTraitOfferUI, type TraitOfferUI } from '../utils/TraitOfferUI';
 import { Sfx } from '../audio/Sfx';
 import { fadeInScene, fadeToScene } from '../utils/transition';
-import { refreshPortraitBinding } from '../ui/portraitShell';
+import {
+  isCompactLandscape,
+  refreshPortraitBinding,
+} from '../ui/portraitShell';
 import type { PortraitSceneBinding } from '../ui/portraitPanel';
 import { getTrait } from '../systems/TraitEffects';
 
@@ -103,6 +113,11 @@ export class RestScene extends Phaser.Scene {
           }));
       return {
         scene: SCENE_KEYS.REST,
+        // The rest copy (option details, prices, the study offer) is only
+        // carried by the deck in compact landscape; the portrait deck keeps
+        // its original action-only binding, so it must not suppress the
+        // canvas copy it does not replace.
+        readable: isCompactLandscape(),
         title: studying ? 'STUDY FOSSILS' : 'REST SITE — CHOOSE ONE',
         decision: studying
           ? `Choose one trait, or skip and keep your ${balance} fossils.`

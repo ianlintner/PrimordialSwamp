@@ -98,6 +98,22 @@ export class MapScene extends Phaser.Scene {
     return Math.max(0, takenColumn(GameStateManager.getInstance().getCurrentRun()));
   }
 
+  /**
+   * Compact landscape canvas chrome the HTML deck replaces: the '?' guide pill
+   * and the sound pill both have deck actions. The map nodes, back button and
+   * HUD remain (node buttons are the map itself; the deck mirrors them).
+   */
+  compactCanvasChrome(): Array<Phaser.GameObjects.GameObject | undefined> {
+    return [
+      (this.children.getByName(
+        "howtoButton",
+      ) as Phaser.GameObjects.GameObject | null) ?? undefined,
+      (this.children.getByName(
+        "muteButton",
+      ) as Phaser.GameObjects.GameObject | null) ?? undefined,
+    ];
+  }
+
   /** Portrait panel reads the live map state and routes through selectNode. */
   getPortraitBinding(): () => PortraitSceneBinding {
     return portraitMapBinding(

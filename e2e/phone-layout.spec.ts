@@ -392,8 +392,18 @@ test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', asyn
  * stage at ~0.475 scale, leaving nearly every text object under 12 CSS px.
  * The compact-landscape shell docks the HTML companion panel beside a narrowed
  * canvas and suppresses Phaser text, so every line a player must read is
- * upright and >= 12 CSS px. This walks the whole decision path and fails on any
- * visible text below that floor, whether it comes from Phaser or the DOM.
+ * upright and >= 12 CSS px. This walks the whole decision path and fails on
+ * any player-visible text below that floor, whether from Phaser or the DOM:
+ *
+ *  - Phaser: fontSize x world scale (every ancestor container) x canvas scale,
+ *    for every visible scene — including a paused parent drawn under a modal;
+ *  - DOM: computed font size, whether the text is inside the viewport (after
+ *    scrolling it into view), not hard-clipped, and not occluded by another
+ *    element (elementFromPoint at the text's own centre must be the text's
+ *    element or a descendant/ancestor of it).
+ *
+ * Being on screen matters as much as size: every deck action in a scene must
+ * be reachable inside the viewport or a scrollable container.
  */
 const COMPACT_LANDSCAPE = { width: 750, height: 342 };
 const MIN_TEXT_CSS_PX = 12;
@@ -405,7 +415,7 @@ interface TinyText {
   cssPx: number;
 }
 
-/** Effective CSS px of every visible text object / DOM text node on screen. */
+/** Scroll every deck action into view, then measure all player-visible text. */
 async function visibleTextSizes(
   page: Page,
 ): Promise<{ tiny: TinyText[]; checked: number }> {
@@ -421,20 +431,27 @@ async function visibleTextSizes(
     const tiny: TinyText[] = [];
     let checked = 0;
 
-    const walk = (objects: any[], sceneKey: string, parentScaleY: number): void => {
+    const walk = (objects: any[], sceneKey: string, parentScaleX: number, parentScaleY: number): void => {
       for (const obj of objects ?? []) {
         if (!obj) continue;
         // World scale is the product of every ancestor's scale, not the text
         // object's local scale: a text inside a scaled container renders at the
         // product of both. Walking containers with their own scale is required
         // for the floor to be meaningful.
+        const worldScaleX = parentScaleX * (obj.scaleX ?? 1);
         const worldScaleY = parentScaleY * (obj.scaleY ?? 1);
         if (Array.isArray(obj.list) && obj.list.length)
-          walk(obj.list, sceneKey, worldScaleY);
+          walk(obj.list, sceneKey, worldScaleX, worldScaleY);
         if (obj.visible === false || obj.alpha === 0) continue;
         if (typeof obj.text !== "string" || !obj.text.trim()) continue;
+        // A text hidden by an invisible ancestor container is not on screen.
+        let hidden = false;
+        for (let p = obj.parentContainer; p; p = p.parentContainer) {
+          if (p.visible === false || p.alpha === 0) { hidden = true; break; }
+        }
+        if (hidden) continue;
         const fontSize = parseFloat(obj.style?.fontSize) || 16;
-        const cssPx = fontSize * worldScaleY * scale;
+        const cssPx = fontSize * Math.abs(worldScaleY) * scale;
         checked++;
         if (cssPx < 12) {
           tiny.push({
@@ -450,73 +467,173 @@ async function visibleTextSizes(
     // still painting through the translucent backdrop and must meet the floor.
     for (const scene of game.scene.scenes as any[]) {
       if (!scene.scene?.isVisible?.()) continue;
-      walk(scene.children?.list ?? [], scene.scene.key, 1);
+      walk(scene.children?.list ?? [], scene.scene.key, 1, 1);
     }
 
     // The HTML deck is the readable source of truth in compact landscape.
+    // Every piece of DOM text that a player can scroll to is checked:
+    //  - computed font size >= 12 CSS px;
+    //  - not display:none / visibility:hidden (or inside such an ancestor);
+    //  - not hard-clipped by a fixed-size hidden box;
+    //  - not covered by another element (elementsFromPoint at the line's
+    //    centre must reach the text's own element through no foreign box);
+    //  - reachable: the deck is the scrollport, so the candidate is probed
+    //    with the deck (and any inner scroll box) scrolled just far enough
+    //    to bring it in; a line the deck cannot bring in is offscreen.
     const panel = document.querySelector(
       '[data-testid="ps-portrait-panel"]',
     ) as HTMLElement | null;
-    if (panel && getComputedStyle(panel).display !== "none") {
+    const panelShown = !!panel && getComputedStyle(panel).display !== "none";
+    if (panel && panelShown) {
+      const candidates: Array<{ el: HTMLElement; text: string }> = [];
       for (const el of panel.querySelectorAll("*") as NodeListOf<HTMLElement>) {
+        // Text is measured on the element that directly holds the text node.
+        // A button whose label is split across sibling spans ("✓ DEINO") is
+        // measured on the spans: each span's own text must be readable, and
+        // a sibling span covering it is paint over the text.
         const own = Array.from(el.childNodes)
           .filter((node) => node.nodeType === Node.TEXT_NODE)
           .map((node) => node.textContent ?? "")
           .join("")
           .trim();
         if (!own) continue;
+        let hidden = false;
+        for (let node: HTMLElement | null = el; node && node !== panel; node = node.parentElement) {
+          const ns = getComputedStyle(node);
+          if (ns.display === "none" || ns.visibility === "hidden") { hidden = true; break; }
+        }
+        if (hidden) continue;
+        candidates.push({ el, text: own });
+      }
+
+      const scrollers = [panel, ...panel.querySelectorAll("*")].filter((n) =>
+        /(auto|scroll)/.test(getComputedStyle(n as HTMLElement).overflowY),
+      ) as HTMLElement[];
+      const savedScroll = scrollers.map((n) => n.scrollTop);
+
+      // The actual painted line boxes of a DOM text node: the range's client
+      // rects, which are the wrapped line geometry rather than the element box.
+      const lineRects = (el: HTMLElement): DOMRect[] => {
+        const out: DOMRect[] = [];
+        for (const node of Array.from(el.childNodes)) {
+          if (node.nodeType !== Node.TEXT_NODE || !(node.textContent ?? "").trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const r of Array.from(range.getClientRects())) {
+            if (r.width > 0 && r.height > 0) out.push(r);
+          }
+        }
+        if (!out.length) out.push(el.getBoundingClientRect());
+        return out;
+      };
+
+      for (const { el, text } of candidates) {
+        // Reveal: reset the scroll boxes, then scroll the deck so the
+        // element's top edge sits at the top of the deck, clamped to the
+        // deck's scroll limits. Inner scroll boxes get their own offset.
+        for (const n of scrollers) n.scrollTop = 0;
+        const pr0 = panel.getBoundingClientRect();
+        const er0 = el.getBoundingClientRect();
+        const maxScroll = Math.max(0, panel.scrollHeight - panel.clientHeight);
+        panel.scrollTop = Math.max(0, Math.min(maxScroll, panel.scrollTop + (er0.top - pr0.top) - 4));
+        for (let node: HTMLElement | null = el.parentElement; node && node !== panel; node = node.parentElement) {
+          const st = getComputedStyle(node);
+          if (!/(auto|scroll)/.test(st.overflowY)) continue;
+          const nr = node.getBoundingClientRect();
+          const er = el.getBoundingClientRect();
+          const innerMax = Math.max(0, node.scrollHeight - node.clientHeight);
+          if (er.top < nr.top) node.scrollTop = Math.max(0, node.scrollTop - (nr.top - er.top + 4));
+          else if (er.bottom > nr.bottom) node.scrollTop = Math.min(innerMax, node.scrollTop + (er.bottom - nr.bottom + 4));
+        }
+
         const style = getComputedStyle(el);
-        if (style.display === "none" || style.visibility === "hidden") continue;
-        // A section hidden by compact CSS makes all of its descendants
-        // invisible too; counting them would report unreadable copy as passing.
-        let hiddenAncestor = false;
-        for (let parent = el.parentElement; parent && parent !== panel; parent = parent.parentElement) {
-          const ps = getComputedStyle(parent);
-          if (ps.display === "none" || ps.visibility === "hidden") {
-            hiddenAncestor = true;
-            break;
-          }
-        }
-        if (hiddenAncestor) continue;
         const rect = el.getBoundingClientRect();
-        // Text outside the viewport, or clipped by an ancestor that cannot
-        // scroll, is not readable. Scrollable regions (the deck itself and its
-        // content/log windows) are reachable, so being scrolled out of them is
-        // fine — only hard clipping counts as a failure.
-        let hardClipped = false;
+        let clipped = rect.width === 0 || rect.height === 0;
         for (let parent = el.parentElement; parent && parent !== panel; parent = parent.parentElement) {
           const ps = getComputedStyle(parent);
-          const hiddenY = ps.overflowY === "hidden";
-          const hiddenX = ps.overflowX === "hidden";
-          if (!hiddenY && !hiddenX) continue;
-          // An overflow:hidden box that can still scroll on that axis is
-          // reachable; only a genuinely fixed clipping box disqualifies text.
-          if (hiddenY && parent.scrollHeight > parent.clientHeight + 1) continue;
-          if (hiddenX && parent.scrollWidth > parent.clientWidth + 1) continue;
           const pr = parent.getBoundingClientRect();
-          if (rect.bottom <= pr.top || rect.top >= pr.bottom ||
-              rect.right <= pr.left || rect.left >= pr.right) {
-            hardClipped = true;
-            break;
+          if ((ps.overflowY === "hidden" || ps.overflowY === "clip") && parent.scrollHeight <= parent.clientHeight + 1) {
+            if (rect.bottom <= pr.top || rect.top >= pr.bottom) clipped = true;
+          }
+          if ((ps.overflowX === "hidden" || ps.overflowX === "clip") && parent.scrollWidth <= parent.clientWidth + 1) {
+            if (rect.right <= pr.left || rect.left >= pr.right) clipped = true;
           }
         }
-        // The deck itself scrolls, so content below the fold is reachable and
-        // must not be reported as clipped. Only horizontal escape of the
-        // viewport, or a hard clipping ancestor, is unreadable.
-        const clipped =
-          rect.width === 0 || rect.height === 0 || hardClipped ||
-          rect.right <= 0 || rect.left >= window.innerWidth;
+
+        // Visible area = viewport ∩ the deck's scrollport ∩ every fixed
+        // clipping ancestor. Scroll boxes were scrolled above, so any line
+        // still outside is either cut by a fixed copy window or beyond what
+        // the deck can scroll to.
+        const lineVisible = lineRects(el);
+        let occluded = false;
+        let offscreen = false;
+        const deckRect = panel.getBoundingClientRect();
+        for (const line of lineVisible) {
+          let segs: DOMRect[] = [line];
+          const clipList: DOMRect[] = [
+            new DOMRect(0, 0, window.innerWidth, window.innerHeight),
+            new DOMRect(deckRect.left, deckRect.top, deckRect.width, deckRect.height),
+          ];
+          for (let parent = el.parentElement; parent && parent !== panel; parent = parent.parentElement) {
+            const ps = getComputedStyle(parent);
+            if ((ps.overflowY === "hidden" || ps.overflowY === "clip") && parent.scrollHeight <= parent.clientHeight + 1) {
+              clipList.push(parent.getBoundingClientRect());
+            }
+          }
+          for (const clip of clipList) {
+            const next: DOMRect[] = [];
+            for (const seg of segs) {
+              const top = Math.max(seg.top, clip.top);
+              const bottom = Math.min(seg.bottom, clip.bottom);
+              const left = Math.max(seg.left, clip.left);
+              const right = Math.min(seg.right, clip.right);
+              if (right > left + 0.5 && bottom > top + 0.5) next.push(new DOMRect(left, top, right - left, bottom - top));
+            }
+            segs = next;
+          }
+          if (!segs.length) { offscreen = true; continue; }
+          for (const seg of segs) {
+            // The element that owns the point on the line must be the text's
+            // own element, a descendant holding part of its text, or an
+            // ancestor it paints inside. Any other element on top (a sibling
+            // span/icon in the same button, a pinned bar, an overlay) means
+            // the text is painted over.
+            const x1 = seg.left + Math.min(seg.width * 0.1, 12);
+            const x2 = Math.min(seg.right, rect.right) - 6;
+            const xs = [x1 + (Math.max(x1, x2) - x1) / 2, x1, Math.max(x1, x2)];
+            const y = seg.top + Math.min(seg.height / 2, 8);
+            let hitOwn = false;
+            let foreign = false;
+            for (const cx of xs) {
+              if (cx < 0 || cx >= window.innerWidth || y < 0 || y >= window.innerHeight) continue;
+              const surface = document.elementFromPoint(cx, y);
+              if (!surface) continue;
+              // Climb from the hit element towards the root: the first
+              // ancestor-or-self that is el (or contains el) is the box the
+              // player is looking at. If that box IS el or an ancestor of el
+              // (not a sibling/overlay), the text is on top at this point.
+              let node: Element | null = surface;
+              while (node && !(node === el || node.contains(el))) node = node.parentElement;
+              if (node && (node === el || node.contains(el))) hitOwn = true;
+              else foreign = true;
+            }
+            if (!hitOwn || foreign) occluded = true;
+          }
+        }
+        // Horizontal escape of the viewport is never reachable by scrolling.
+        const escaped = rect.right <= 0 || rect.left >= window.innerWidth + 1;
         const cssPx = parseFloat(style.fontSize);
         checked++;
-        if (cssPx < 12 || clipped) {
+        if (cssPx < 12 || clipped || occluded || escaped || offscreen) {
           tiny.push({
             source: "dom",
             scene: panel.dataset.boundScene ?? "panel",
-            text: `${clipped ? "[CLIPPED] " : ""}${own.replace(/\s+/g, " ").slice(0, 60)}`,
+            text: `${clipped ? "[CLIPPED] " : ""}${occluded ? "[OCCLUDED] " : ""}${escaped || offscreen ? "[OFFSCREEN] " : ""}${text.replace(/\s+/g, " ").slice(0, 60)}`,
             cssPx: Math.round(cssPx * 10) / 10,
           });
         }
       }
+      scrollers.forEach((n, i) => { n.scrollTop = savedScroll[i]; });
     }
     return { tiny, checked };
   });
@@ -527,7 +644,7 @@ async function expectReadable(page: Page, where: string): Promise<void> {
   expect(checked, `${where}: readable text was measured`).toBeGreaterThan(0);
   expect(
     tiny,
-    `${where}: no visible text under ${MIN_TEXT_CSS_PX} CSS px (fontSize x world scale x canvas scale)`,
+    `${where}: no visible text under ${MIN_TEXT_CSS_PX} CSS px (fontSize x world scale x canvas scale), clipped, occluded or offscreen`,
   ).toEqual([]);
 }
 
@@ -1024,6 +1141,114 @@ test("compact landscape keeps a real Rest Site readable [phone]", async ({
   await panel.locator('[data-action="rest_rest"]').click();
   await waitForScene(page, "MapScene", 20_000);
   await expectReadable(page, "map after rest");
+});
+
+/**
+ * Regression: the SOUND toggle must repaint its label after a tap. At 923be2c
+ * the label was captured when the binding was built, so two taps flipped the
+ * persisted mute while the deck still read "SOUND: ON". The canvas pill is
+ * suppressed in compact landscape, so the deck label is the only state the
+ * player sees.
+ */
+test("compact landscape sound toggle repaints its label after each tap [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-sound");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await expectPanelBound(page, "MenuScene");
+
+  const sound = panel.locator('[data-action="sound"]');
+  await expect(sound).toBeVisible();
+  const readMuted = (): Promise<boolean> =>
+    page.evaluate(() =>
+      JSON.parse(localStorage.getItem("primordial_swamp_save_v1") ?? "{}")?.settings?.muted ?? false,
+    );
+  const before = await readMuted();
+  await expect(sound).toContainText(before ? /SOUND: OFF/i : /SOUND: ON/i);
+
+  await sound.click();
+  await expect(sound).toContainText(before ? /SOUND: ON/i : /SOUND: OFF/i);
+  expect(await readMuted(), "a tap flips the persisted mute").toBe(!before);
+
+  await sound.click();
+  await expect(sound).toContainText(before ? /SOUND: OFF/i : /SOUND: ON/i);
+  await expectReadable(page, "menu after sound toggles");
+});
+
+/**
+ * Regression: the Rest Site's separate STUDY FOSSILS trait offer must be
+ * readable and playable from the deck. The old test only reached the invalid
+ * redirect and never opened the offer.
+ */
+test("compact landscape study-fossils offer is readable and pickable [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-study");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await panel.locator('[data-action="start"]').click();
+  await waitForScene(page, "CharacterSelectScene");
+  await selectSpeciesFromDeck(page);
+  await panel.locator('[data-action="start"]').click();
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes, { timeout: 15_000 })
+    .toContain("HowToScene");
+  await panel.locator('[data-action="continue"]').click();
+  await waitForScene(page, "MapScene");
+
+  // Fund the saved run, reload and continue, so the Rest Site's spendable
+  // fossil balance covers STUDY FOSSILS (the scene reads GameStateManager).
+  await page.evaluate(() => {
+    const key = "primordial_swamp_save_v1";
+    const save = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (!save?.currentRun) throw new Error("no saved run to fund");
+    save.currentRun.fossilsCollected = 40;
+    save.currentRun.fossilsSpent = 0;
+    save.currentRun.pendingRestNodeId = undefined;
+    localStorage.setItem(key, JSON.stringify(save));
+  });
+  await page.reload();
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(700);
+  await expectPanelBound(page, "MenuScene");
+  await panel.locator('[data-action="continue"]').click();
+  await waitForScene(page, "MapScene", 20_000);
+  await expectPanelBound(page, "MapScene");
+  await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene("MapScene");
+    const node = scene.nodes?.[0]?.[0];
+    if (!node) throw new Error("no first map node");
+    node.type = "rest";
+    node.available = true;
+  });
+  await panel.locator('button[data-action^="node_"]').first().click();
+  await waitForScene(page, "RestScene");
+  await expectPanelBound(page, "RestScene");
+  await expectReadable(page, "rest site with study offer");
+
+  const study = panel.locator('[data-action="rest_study"]');
+  await expect(study).toBeVisible();
+  await expect(study).toBeEnabled();
+  await study.click();
+  await expect(panel.locator('[data-role="title"]')).toContainText(/STUDY FOSSILS/i);
+  // The study offer rebuilds the canvas navigation, which draws its keyboard
+  // hint text a tick later; wait for the next rendered frame so the audit
+  // measures what is on screen after suppression has run.
+  await page.waitForTimeout(120);
+  await expectReadable(page, "study trait offer");
+
+  const traits = panel.locator('button[data-action^="trait_"]');
+  await expect(traits.first()).toBeVisible();
+  await traits.first().click();
+  await expect(panel.locator('[data-action="continue"]')).toBeEnabled();
+  await panel.locator('[data-action="continue"]').click();
+  await waitForScene(page, "MapScene", 20_000);
+  await expectReadable(page, "map after study");
 });
 
 /**

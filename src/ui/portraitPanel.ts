@@ -56,6 +56,14 @@ export interface PortraitSceneBinding {
   selectedAction?: string;
   /** Optional live foreground accent, applied to the map title on every render. */
   accent?: string;
+  /**
+   * False when this binding does not carry all of the screen's player-visible
+   * copy at >= 12 CSS px (e.g. a binding built for the portrait deck while
+   * the compact-landscape side deck is what is showing). The shell then keeps
+   * the scene's canvas text visible instead of suppressing it behind a deck
+   * that does not replace it. Defaults to true.
+   */
+  readable?: boolean;
 }
 
 /** A scene supplies a fresh binding whenever the panel asks for one. */
@@ -247,6 +255,25 @@ export class PortraitPanel {
     return this.enabled && this.binding !== null && this.host.dataset.visible === 'true';
   }
 
+  /**
+   * A button's labelled state can change under a live deck (the mute toggle,
+   * a scene that updates state without calling refreshPortraitBinding). Every
+   * deck button runs through here: the bound action runs, and if the click is
+   * still live afterwards (the scene did not rebind or clear the panel) the
+   * provider is re-read so the label reflects the new state immediately.
+   */
+  private runAction(action: PortraitAction): void {
+    action.activate();
+    if (this.binding === null) return; // the scene shut the panel down
+    // Only a live provider needs a re-read: static bindings (menu, map, rest)
+    // carry no state the click changed. Re-rendering a static binding would
+    // detach the very button the player is tapping, so a second tap on the
+    // same control (rapid taps, held thumb) would be dropped.
+    if (!this.provider) return;
+    this.binding = this.provider();
+    this.render();
+  }
+
   /** Position below the live canvas; never moves or resizes the canvas itself. */
   positionBelowCanvas(canvas: HTMLCanvasElement | null): void {
     if (!this.portrait || this.compactLandscape) return;
@@ -400,7 +427,10 @@ export class PortraitPanel {
           this.blockedGestures.delete(action.id);
           return;
         }
-        action.activate();
+        // Single action path: re-reads the bound provider right after
+        // activate() so a label that changed (the sound toggle) is repainted
+        // immediately, on every deck button.
+        this.runAction(action);
       });
       this.buttons.push(button);
       this.actions.appendChild(button);
@@ -413,6 +443,7 @@ export class PortraitPanel {
 
     this.host.dataset.visible = 'true';
     this.host.dataset.boundScene = binding.scene;
+    this.host.dataset.readable = binding.readable === false ? 'false' : 'true';
     this.host.style.display = '';
     this.visibilityChanged?.();
   }
