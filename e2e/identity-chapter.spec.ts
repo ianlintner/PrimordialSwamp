@@ -32,15 +32,29 @@ const DESKTOP = { width: 1280, height: 720 };
 const PHONE = { width: 390, height: 844 };
 const BIOMES = ['Coastal Wetlands', 'Fern Prairies', 'Volcanic Highlands'] as const;
 
-/** The exact names PS-IDENTITY requires at epic close. */
-const CHAPTER_CAPTURES = [
+/**
+ * The exact names PS-IDENTITY requires at epic close, split by the project
+ * that owns them. The chromium project runs before the phone project, so a
+ * desktop test can never assert on the phone capture: the phone capture only
+ * exists after the phone project runs. Each project proves its own captures.
+ */
+const DESKTOP_CAPTURES = [
   'identity-01-select-kits-desktop.png',
   'identity-02-combat-species-ability-desktop.png',
   'identity-03-art-fern-prairies-desktop.png',
   'identity-04-boss-phase2-desktop.png',
   'identity-05-volcanic-map-desktop.png',
   'identity-06-volcanic-combat-desktop.png',
-  'identity-07-codex-citations-desktop.png',
+  'identity-07-codex-citations-desktop.png'
+] as const;
+
+/** The chromium test that emits captures 01-03 proves exactly those. */
+const DESKTOP_EARLY_CAPTURES = DESKTOP_CAPTURES.slice(0, 3);
+
+/** The chromium test that emits captures 04-07 proves exactly those. */
+const DESKTOP_LATE_CAPTURES = DESKTOP_CAPTURES.slice(3);
+
+const PHONE_CAPTURES = [
   'identity-08-portrait-kit-volcanic-phone.png'
 ] as const;
 
@@ -264,6 +278,9 @@ test('identity chapter: desktop kits, coastal ability combat and Fern Prairies a
   for (const draws of fern.draws) expect(draws).toBeGreaterThan(0);
   await shoot(page, 'identity-03-art-fern-prairies-desktop.png');
 
+  for (const name of DESKTOP_EARLY_CAPTURES) {
+    expect(existsSync(join(ARTIFACT_DIR, name)), `${name} was emitted`).toBe(true);
+  }
   expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
 });
 
@@ -402,13 +419,9 @@ test('identity chapter: desktop phase-2 boss, volcanic map/combat and sourced Co
   expect(source.style.color).toBe('#9fe0b0');
   await shoot(page, 'identity-07-codex-citations-desktop.png');
 
-  // --- Captures emitted by this half of the chapter exist.
-  for (const name of [
-    'identity-04-boss-phase2-desktop.png',
-    'identity-05-volcanic-map-desktop.png',
-    'identity-06-volcanic-combat-desktop.png',
-    'identity-07-codex-citations-desktop.png'
-  ]) {
+  // --- Only this project's own captures are asserted here; the phone
+  // project proves its own (chromium runs before the phone project).
+  for (const name of DESKTOP_LATE_CAPTURES) {
     expect(existsSync(join(ARTIFACT_DIR, name)), `${name} was emitted`).toBe(true);
   }
   expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
@@ -442,13 +455,12 @@ test('identity chapter [phone]: kit reading and volcanic portrait', async ({ pag
     message: 'portrait READING follows the selected species'
   }).toContain('Further reading: Arbour (2009) · Carpenter (2004)');
   await shoot(page, 'identity-08-portrait-kit-volcanic-phone.png');
-  expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
-});
-
-test('identity chapter: all eight named captures exist under the artifact dir', async () => {
-  for (const name of CHAPTER_CAPTURES) {
+  // The phone project owns the phone capture; assert it here, after it was
+  // written, rather than in the earlier chromium project.
+  for (const name of PHONE_CAPTURES) {
     expect(existsSync(join(ARTIFACT_DIR, name)), `${name} was emitted`).toBe(true);
   }
+  expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
 });
 
 test('identity chapter: every citation id referenced by the UI resolves', async () => {
