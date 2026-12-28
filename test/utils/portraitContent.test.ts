@@ -8,6 +8,36 @@ import { SUPPORTED_SPECIES } from '../../src/systems/Species';
 import { getSpeciesKit } from '../../src/systems/SpeciesKits';
 import { formatInspiration, getCitationsForSpecies } from '../../src/systems/Citations';
 
+/** Effect tokens derived from mechanical kit fields, independent of cardBlurb prose. */
+function mechanicalEffectTokens(kit: ReturnType<typeof getSpeciesKit>): string[] {
+  const ability = kit.ability;
+  const passive = kit.passive;
+  const tokens: string[] = [];
+  const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
+  for (const chance of [ability.bleedChance, ability.stunChance, ability.poisonChance, ability.weakenedChance]) {
+    if (chance) tokens.push(percent(chance));
+  }
+  if (ability.strikes) tokens.push(`${ability.strikes} hits`);
+  if (ability.staminaRefund) tokens.push(`+${ability.staminaRefund} STA`);
+  if (ability.healFraction) tokens.push(percent(ability.healFraction));
+  if (ability.healMaxHpFraction) tokens.push(percent(ability.healMaxHpFraction));
+  if (ability.ignoreEnemyGuard) tokens.push('guard');
+  if (ability.conditionalMultiplier) tokens.push(`${ability.conditionalMultiplier}x`);
+  if (passive?.defendStaminaBonus) tokens.push(`+${passive.defendStaminaBonus}`);
+  if (passive?.defendHeal) tokens.push(`${passive.defendHeal} HP`);
+  if (passive?.counterOnDefend) tokens.push('next');
+  if (passive?.thorns) tokens.push('reflect');
+  if (passive?.incomingDamage) tokens.push('halve');
+  if (passive?.incomingDamageMultiplier) {
+    // Pure functions: evaluate with a representative heavy-intent context.
+    const multiplier = passive.incomingDamageMultiplier({
+      intent: 'heavy', action: 'heavy', turn: 1, apexIntimidateUsed: false, counterReady: false
+    });
+    if (Number.isFinite(multiplier)) tokens.push(percent(1 - multiplier));
+  }
+  return tokens;
+}
+
 const dino = {
   id: 'deinonychus',
   name: 'Deinonychus',
@@ -92,7 +122,20 @@ describe('portrait reading content', () => {
       const numbers = blurb.match(/\d+(?:\.\d+)?/g) ?? [];
       for (const number of new Set(numbers)) expect(summary).toContain(number);
     }
+    expect(CARD_EFFECT_CONDITIONS[id], `missing condition contract for ${id}`).toBeDefined();
     for (const condition of CARD_EFFECT_CONDITIONS[id] ?? []) expect(summary.toLowerCase()).toContain(condition);
+    // Assert effect numbers from the mechanical fields, not just the prose —
+    // cardBlurb can be stale while healFraction/staminaRefund/etc. are live.
+    for (const token of mechanicalEffectTokens(kit)) expect(summary, `${id}: ${token}`).toContain(token);
+  });
+
+  it('does not read inherited keys as compact summaries', () => {
+    for (const key of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+      const lines = compactKitLines(key);
+      expect(lines[0]).toContain('A species strike.');
+      expect(lines[1]).toContain('See combat for details.');
+      expect(kitCardInspirationCopy(key, 'Inspiration: None')).toContain('See combat for details.');
+    }
   });
 
   it('keeps every supported species in the compact-summary table', () => {

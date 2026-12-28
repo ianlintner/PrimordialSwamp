@@ -10,28 +10,32 @@ const KIT_CARD_INNER_WIDTH = 268;
  * Card-sized *effect* summaries. Ability/passive names and STA costs come from
  * SpeciesKits at render time; only the prose is abbreviated here because the
  * full cardBlurb already wraps to four lines before the inspiration line.
- * Every condition of the source blurb stays in the summary (see the fidelity
- * test in test/utils/portraitContent.test.ts).
+ * Mechanical fields (chances, refunds, heals, guard bypass, counters, etc.)
+ * are covered by the fidelity test in test/utils/portraitContent.test.ts.
  */
 const KIT_EFFECT_SUMMARY: Record<string, readonly [string, string]> = {
-  deinonychus: ['Opens wounds.', '20% vs bleeding, not Brace'],
-  ankylosaurus: ['Stuns foes.', 'Brace reflects 10%.'],
-  pteranodon: ['Pierces armor.', 'T1 free +25%; Brace +5 STA'],
+  deinonychus: ['75% bleed.', '20% vs bleeding, not Brace'],
+  ankylosaurus: ['50% stun.', 'Brace reflects 10%.'],
+  pteranodon: ['+10 STA back.', 'T1 free +25%; Brace +5 STA'],
   tyrannosaurus: ['Tears guard.', 'first heavy/apex -25%'],
-  spinosaurus: ['Heals you.', '+15% wetlands; Brace heal 1 HP'],
-  pachycephalosaurus: ['Stuns foes.', 'heavy/apex -20%; Brace +5 STA'],
-  utahraptor: ['Bleeds.', '+3 ATK per enemy status'],
+  spinosaurus: ['15% heal.', '+15% wetlands; Brace heal 1 HP'],
+  pachycephalosaurus: ['75% stun.', 'heavy/apex -20%; Brace +5 STA'],
+  utahraptor: ['100% bleed.', '+3 ATK per enemy status'],
   carnotaurus: ['Shatters guard.', '+25% on turns 1 and 2'],
-  parasaurolophus: ['Weakens + heals 10% HP.', 'Brace +5 STA.'],
-  troodon: ['vs idle.', '+20% vs defend/rest/status'],
-  baryonyx: ['Bleeds.', 'Brace powers next hit +30%'],
-  compsognathus: ['Poisons foes.', '20% halve basic attack']
+  parasaurolophus: ['Weakens 100% + heals 10% HP.', 'Brace +5 STA.'],
+  troodon: ['2x idle.', '+20% vs defend/rest/status'],
+  baryonyx: ['50% bleed.', 'Brace next +30%'],
+  compsognathus: ['3 hits, 100% poison.', '20% halve basic attack']
 };
 
 /** Ability/passive names and costs always come from the authoritative kit. */
 export function compactKitLines(id: string): readonly [string, string] {
   const kit = getSpeciesKit(id);
-  const [abilityEffect, passiveEffect] = KIT_EFFECT_SUMMARY[id] ?? ['A species strike.', 'See combat for details.'];
+  // Plain-object lookup must ignore inherited keys (same guard as getSpeciesKit).
+  const summary = Object.prototype.hasOwnProperty.call(KIT_EFFECT_SUMMARY, id)
+    ? KIT_EFFECT_SUMMARY[id]
+    : undefined;
+  const [abilityEffect, passiveEffect] = summary ?? ['A species strike.', 'See combat for details.'];
   const passiveName = kit.passive?.name ?? 'None';
   return [
     `${kit.ability.name} (${kit.ability.staminaCost} STA): ${abilityEffect}`,
