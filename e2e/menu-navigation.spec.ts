@@ -83,9 +83,11 @@ async function startRunWithFossils(page: Page, fossils: number): Promise<void> {
   await page.waitForTimeout(700);
   await page.keyboard.press('Enter');
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(900);
+  // Wait for the shared navigation to be live instead of assuming a fixed
+  // fade duration (entry fadeIn can take >900ms under software WebGL).
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
   await page.keyboard.press('Enter'); // select first card
-  await focusItem(page, 'CharacterSelectScene', 'species-start', false);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await page.keyboard.press('Enter');
   // First-run field guide: dismiss it (Enter), then fund the saved run.
   await expect
@@ -243,9 +245,9 @@ test('modal guard: keyboard/gamepad under the field guide never moves the paused
   await page.waitForTimeout(700);
   await page.keyboard.press('Enter');
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(900);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
   await page.keyboard.press('Enter');
-  await focusItem(page, 'CharacterSelectScene', 'species-start', false);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await page.keyboard.press('Enter');
   await waitForScene(page, 'HowToScene');
   await page.waitForTimeout(500);
@@ -363,9 +365,9 @@ test('combat: gamepad A performs the focused action after reaching turn 1', asyn
   await page.waitForTimeout(800);
   await tapPad(page, 0); // START NEW RUN
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(900);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
   await tapPad(page, 0); // select first card
-  await focusItem(page, 'CharacterSelectScene', 'species-start', true);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await tapPad(page, 0); // START RUN
   // First-run field guide: dismiss with gamepad A, not a keyboard press.
   await waitForScene(page, 'HowToScene');
