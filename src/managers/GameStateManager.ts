@@ -6,6 +6,7 @@ import { normalizeBiome, DEFAULT_BIOME } from '../systems/Biomes';
 import { SUPPORTED_SPECIES } from '../systems/Species';
 import { getUnlockTracker } from '../systems/UnlockTracker';
 import dinosaursData from '../data/dinosaurs.json';
+import { nodeColumn, retirePastColumns, takenColumn } from '../utils/mapProgress';
 
 const STORAGE_KEY = 'primordial_swamp_save_v1';
 
@@ -153,6 +154,10 @@ export class GameStateManager {
         };
         if (state.currentRun) {
           state.currentRun.biome = normalizeBiome(state.currentRun.biome);
+          // Runs saved before the one-way rule can have open stops behind them.
+          const taken = takenColumn(state.currentRun);
+          state.currentRun.depth = taken + 1;
+          if (Array.isArray(state.currentRun.mapNodes)) retirePastColumns(state.currentRun.mapNodes, taken);
         }
         this.state = state;
         // Reconcile committed progress on load, silently and at most once.
@@ -387,10 +392,11 @@ export class GameStateManager {
     // Node ids are "<column>-<row>"; the column is the one-based depth shown
     // on the HUD, on Game Over and in the victory summary. Combat entry never
     // calls visitNode: only a committed visit advances permanent depth.
-    const column = Number.parseInt(nodeId.split('-')[0], 10);
-    if (Number.isInteger(column) && column >= 0) {
-      const depth = column + 1;
-      run.depth = Math.max(run.depth, depth);
+    const column = nodeColumn(nodeId);
+    if (column !== undefined) {
+      const taken = Math.max(column, takenColumn(run));
+      run.depth = taken + 1;
+      retirePastColumns(this.getMapNodes(), taken);
       this.state.metaProgress.statistics.deepestDepth = Math.max(
         this.state.metaProgress.statistics.deepestDepth ?? 0,
         run.depth
@@ -439,6 +445,11 @@ export class GameStateManager {
    * saves once so the two can never disagree after a reload.
    */
   public completeCombatNode(nodeId: string): void {
+    this.completeNode(nodeId);
+  }
+
+  /** The same for a fossil or event stop, which is done as soon as it is picked. */
+  public completeNode(nodeId: string): void {
     this.commitNode(nodeId);
     this.saveState();
   }

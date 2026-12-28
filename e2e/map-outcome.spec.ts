@@ -41,6 +41,20 @@ test('Left/Right walk the species cards and an event says what it did', async ({
     const map = (window as any).__psGame.scene.getScene('MapScene');
     map.nodes[0][0].type = 'event';
     map.playerHealth = 3; // the storm's 5 damage is clamped at 1 HP
+    // Time the message inside the page. On a slow machine the questions of
+    // this test take so long that they would miss it.
+    const seen = { label: '', size: 0, hp: 0, from: 0, readableMs: 0, gone: false };
+    (window as any).__psMessage = seen;
+    map.events.on('update', () => {
+      const text = map.children.list.find((o: any) => typeof o.text === 'string' && o.text.includes('sudden storm'));
+      if (!text) {
+        seen.gone = seen.label !== '';
+        return;
+      }
+      Object.assign(seen, { label: text.text, size: parseFloat(text.style.fontSize), hp: map.playerHealth });
+      seen.from ||= performance.now();
+      if (text.alpha === 1) seen.readableMs = performance.now() - seen.from;
+    });
     // Keep the original on the page: Playwright cannot send a function back.
     (window as any).__psRealRandom = Math.random;
     Math.random = () => 0.5; // the storm
@@ -52,26 +66,15 @@ test('Left/Right walk the species cards and an event says what it did', async ({
     // left in place breaks Phaser text initialization in the next scene.
     await page.evaluate(() => { Math.random = (window as any).__psRealRandom; });
   }
-  const banner = () =>
-    page.evaluate(() => {
-      const scene = (window as any).__psGame.scene.getScene('MapScene');
-      const text = scene.children.list.find(
-        (o: any) => typeof o.text === 'string' && o.text.includes('sudden storm')
-      );
-      return text
-        ? { label: text.text as string, alpha: text.alpha as number, size: parseFloat(text.style.fontSize), hp: scene.playerHealth as number }
-        : null;
-    });
-  await expect.poll(banner, { message: 'the event result is announced' }).not.toBeNull();
-  const announced = await banner();
-  expect(announced?.label, 'the banner reports the HP actually lost').toContain('Lose 2 HP.');
-  expect(announced?.hp, 'the storm clamps at 1 HP').toBe(1);
-  // Two seconds later it is still fully opaque, not mid-fade or gone.
-  await page.waitForTimeout(2000);
-  const held = await banner();
-  expect(held?.alpha, 'result is still readable after two seconds').toBe(1);
-  expect(held?.size).toBeGreaterThanOrEqual(26);
-  // It clears by itself afterwards.
-  await expect.poll(banner, { timeout: 10_000 }).toBeNull();
+  const message = () =>
+    page.evaluate(() => (window as any).__psMessage as
+      { label: string; size: number; hp: number; readableMs: number; gone: boolean });
+  await expect.poll(async () => (await message()).label, { message: 'the event result is announced' }).not.toBe('');
+  await expect.poll(async () => (await message()).gone, { message: 'it clears by itself', timeout: 30_000 }).toBe(true);
+  const shown = await message();
+  expect(shown.label, 'the banner reports the HP actually lost').toContain('Lose 2 HP.');
+  expect(shown.hp, 'the storm clamps at 1 HP').toBe(1);
+  expect(shown.size).toBeGreaterThanOrEqual(26);
+  expect(shown.readableMs, 'fully opaque for at least two seconds').toBeGreaterThanOrEqual(2000);
   expect((await gameSnapshot(page)).scenes).toContain('MapScene');
 });

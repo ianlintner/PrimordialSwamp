@@ -136,7 +136,20 @@ async function captureAll(page: Page, size: Size): Promise<void> {
   await shoot(page, 'Rewards', size);
 
   await goToScene(page, 'MapScene', { dinosaur: 'deinonychus' });
-  await clickWhere(page, 'first map node', (c) => c.scene === 'MapScene' && /^0-/.test(c.parentName));
+  // The rest capture mutated the persisted first stop to a rest node; restore
+  // a still-available stop to combat for this capture, as the rest capture
+  // does in reverse. Taking a fresh look at the live map also respects the
+  // one-way rule: only an unvisited, lit stop is chosen.
+  const combatNodeId = await page.evaluate(() => {
+    const scene = (window as any).__psGame.scene.getScene('MapScene');
+    const node = scene.nodes?.flat().find((n: any) => n.available && !n.visited);
+    if (!node) return null;
+    node.type = 'combat';
+    node.data = { enemy: 'random' };
+    return node.id as string;
+  });
+  expect(combatNodeId, 'an unvisited stop is still available for the combat capture').toBeTruthy();
+  await clickWhere(page, 'available map node', (c) => c.scene === 'MapScene' && c.parentName === combatNodeId);
   await waitForScene(page, 'CombatScene');
   await shoot(page, 'Combat', size);
 
