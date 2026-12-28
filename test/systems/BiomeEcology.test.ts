@@ -149,6 +149,7 @@ vi.mock('@/art/DinoArt', () => ({
 vi.mock('@/utils/transition', () => ({ fadeInScene: vi.fn(), fadeToScene: vi.fn() }));
 vi.mock('@/ui/portraitShell', () => ({
   refreshPortraitBinding: vi.fn(),
+  isCompactLandscape: vi.fn(() => false),
   isPortraitCompanionActive: vi.fn(() => false),
   onPortraitCompanionChange: vi.fn(() => vi.fn()),
 }));

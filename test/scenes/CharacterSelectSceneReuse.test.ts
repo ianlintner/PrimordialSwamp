@@ -29,7 +29,7 @@ vi.mock('../../src/utils/Constants', () => ({
   GAME_CONFIG: { WIDTH: 1280, HEIGHT: 720 }
 }));
 vi.mock('../../src/art/DinoArt', () => ({ drawSpecies: () => ({ setPosition: () => {} }) }));
-vi.mock('../../src/ui/portraitShell', () => ({ refreshPortraitBinding: vi.fn() }));
+vi.mock('../../src/ui/portraitShell', () => ({ refreshPortraitBinding: vi.fn(), isCompactLandscape: vi.fn(() => false) }));
 vi.mock('phaser', () => ({
   default: {
     Scene: class {},
