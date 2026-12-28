@@ -63,6 +63,8 @@ export type PortraitBindingProvider = () => PortraitSceneBinding;
 
 export class PortraitPanel {
   private portrait = false;
+  /** Compact phone landscape uses the same HTML deck docked beside the canvas. */
+  private compactLandscape = false;
   private binding: PortraitSceneBinding | null = null;
   private provider: PortraitBindingProvider | null = null;
   private readonly card: HTMLDivElement;
@@ -164,7 +166,22 @@ export class PortraitPanel {
   setPortrait(value: boolean): void {
     if (this.portrait === value) return;
     this.portrait = value;
-    if (!value) {
+    this.syncEnabled();
+  }
+
+  /** Driven by the compact-landscape media query (small phones held sideways). */
+  setCompactLandscape(value: boolean): void {
+    if (this.compactLandscape === value) return;
+    this.compactLandscape = value;
+    this.syncEnabled();
+  }
+
+  private get enabled(): boolean {
+    return this.portrait || this.compactLandscape;
+  }
+
+  private syncEnabled(): void {
+    if (!this.enabled) {
       this.clear();
       return;
     }
@@ -225,12 +242,12 @@ export class PortraitPanel {
 
   /** True while this panel is the visible, authoritative touch deck. */
   isVisible(): boolean {
-    return this.portrait && this.binding !== null && this.host.dataset.visible === 'true';
+    return this.enabled && this.binding !== null && this.host.dataset.visible === 'true';
   }
 
   /** Position below the live canvas; never moves or resizes the canvas itself. */
   positionBelowCanvas(canvas: HTMLCanvasElement | null): void {
-    if (!this.portrait) return;
+    if (!this.portrait || this.compactLandscape) return;
     const rect = canvas?.getBoundingClientRect();
     if (!rect || !rect.height) return;
     const panelTop = Math.ceil(rect.bottom + 8);
@@ -243,9 +260,18 @@ export class PortraitPanel {
     this.host.style.overscrollBehavior = 'contain';
   }
 
+  /** Compact landscape: CSS docks the panel; clear portrait's inline geometry. */
+  positionBesideCanvas(): void {
+    if (!this.compactLandscape) return;
+    this.host.style.top = '';
+    this.host.style.maxHeight = '';
+    this.host.style.overflowY = '';
+    this.host.style.overscrollBehavior = '';
+  }
+
   private render(): void {
     const binding = this.binding;
-    if (!this.portrait || !binding) {
+    if (!this.enabled || !binding) {
       this.host.dataset.visible = 'false';
       this.host.style.display = 'none';
       this.visibilityChanged?.();
@@ -360,14 +386,18 @@ export class PortraitPanel {
       });
       button.addEventListener('click', () => {
         // Only the currently bound scene's command may run, and the gesture
-        // that produced this click must not have begun while disabled. After a
-        // rebind or clear this button is detached and `binding` no longer exists.
-        if (this.binding !== binding || !action.enabled) return;
+        // that produced this click must not have begun while disabled. A live
+        // refresh replaces the binding object with a fresh snapshot, so
+        // identity is too strict here: match the scene and re-read the action.
+        const current = this.binding;
+        if (!current || current.scene !== binding.scene) return;
+        const live = current.actions.find((candidate) => candidate.id === action.id);
+        if (!live || !live.enabled) return;
         if (this.blockedGestures.has(action.id)) {
           this.blockedGestures.delete(action.id);
           return;
         }
-        action.activate();
+        live.activate();
       });
       this.buttons.push(button);
       this.actions.appendChild(button);

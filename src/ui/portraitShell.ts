@@ -44,6 +44,49 @@ export function onPortraitCompanionChange(listener: () => void): () => void {
   return () => portraitListeners.delete(listener);
 }
 
+/**
+ * Compact landscape hides Phaser text objects: at 750x342 the 1280x720 stage
+ * scales to ~0.475, so even a 24px title renders at 11px. The HTML deck is
+ * the readable source of truth in this mode. Enforcement runs on every game
+ * step so text created later (combat log, floating numbers) is covered too.
+ * Original visibility is restored when the mode is left.
+ */
+let suppressCanvasText = false;
+const hiddenText = new WeakMap<Phaser.GameObjects.Text, boolean>();
+
+function enforceCanvasTextSuppression(game: Phaser.Game): void {
+  if (!suppressCanvasText) return;
+  for (const scene of game.scene.getScenes(true)) {
+    const walk = (objects: Phaser.GameObjects.GameObject[]): void => {
+      for (const object of objects) {
+        if (object instanceof Phaser.GameObjects.Text && object.visible) {
+          if (!hiddenText.has(object)) hiddenText.set(object, true);
+          object.setVisible(false);
+        }
+        const children = (object as Phaser.GameObjects.Container).list;
+        if (Array.isArray(children)) walk(children);
+      }
+    };
+    walk(scene.children.list);
+  }
+}
+
+function restoreCanvasText(game: Phaser.Game): void {
+  for (const scene of game.scene.scenes) {
+    const walk = (objects: Phaser.GameObjects.GameObject[]): void => {
+      for (const object of objects) {
+        if (object instanceof Phaser.GameObjects.Text && hiddenText.has(object)) {
+          object.setVisible(true);
+          hiddenText.delete(object);
+        }
+        const children = (object as Phaser.GameObjects.Container).list;
+        if (Array.isArray(children)) walk(children);
+      }
+    };
+    walk(scene.children.list);
+  }
+}
+
 function notifyPortraitListeners(): void {
   for (const listener of portraitListeners) listener();
 }
@@ -62,16 +105,37 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
   panel.visibilityChanged = notifyPortraitListeners;
 
   const media = window.matchMedia('(orientation: portrait) and (max-width: 600px)');
+  // Small phones held sideways: the 1280x720 canvas scales to ~0.4, making
+  // every Phaser text object unreadable. The same HTML deck is docked beside
+  // the canvas and canvas text is suppressed while this mode is active.
+  const compactMedia = window.matchMedia(
+    '(orientation: landscape) and (max-width: 800px) and (max-height: 360px)'
+  );
+  const isCompact = (): boolean => compactMedia.matches && !media.matches;
+  const syncCanvasTextSuppression = (): void => {
+    const next = isCompact();
+    if (next === suppressCanvasText) return;
+    suppressCanvasText = next;
+    if (!next) restoreCanvasText(game);
+    else enforceCanvasTextSuppression(game);
+  };
+  game.events.on(Phaser.Core.Events.POST_STEP, () => enforceCanvasTextSuppression(game));
+
   const syncOrientation = (): void => {
     panel.setPortrait(media.matches);
+    panel.setCompactLandscape(isCompact());
     panel.positionBelowCanvas(game.canvas);
+    panel.positionBesideCanvas();
+    document.body.dataset.psCompactLandscape = isCompact() ? 'true' : 'false';
+    syncCanvasTextSuppression();
   };
 
   const bindActive = (): void => {
-    if (!media.matches) return;
+    if (!media.matches && !isCompact()) return;
     const active = game.scene.getScenes(true).find(providesBinding);
     if (active) panel.bind(active.getPortraitBinding());
     panel.positionBelowCanvas(game.canvas);
+    panel.positionBesideCanvas();
   };
 
   game.events.once(Phaser.Core.Events.READY, () => {
@@ -80,14 +144,18 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
         if (!scene.scene.isActive()) return;
         if (providesBinding(scene)) panel.bind(scene.getPortraitBinding());
         syncOrientation();
+        // CREATE fires after the scene built its text objects; suppress them
+        // now so they never paint at unreadable sizes on the first frame.
+        enforceCanvasTextSuppression(game);
       });
       // A paused scene resumes without another CREATE. Rebind the panel to the
       // scene that is actually active so a closed modal cannot leave stale
       // commands behind, and a reopened guide gets a fresh binding.
       scene.events.on(Phaser.Scenes.Events.RESUME, () => {
-        if (!media.matches || !scene.scene.isActive()) return;
+        if ((!media.matches && !isCompact()) || !scene.scene.isActive()) return;
         if (providesBinding(scene)) panel.bind(scene.getPortraitBinding());
         syncOrientation();
+        enforceCanvasTextSuppression(game);
       });
       scene.events.on(Phaser.Scenes.Events.SHUTDOWN, () => {
         if (panel.boundScene === scene.scene.key) {
@@ -102,13 +170,19 @@ export function enablePortraitShell(game: Phaser.Game): PortraitPanel | null {
 
   game.scale.on(Phaser.Scale.Events.RESIZE, () => {
     syncOrientation();
-    if (media.matches && !panel.boundScene) bindActive();
+    if ((media.matches || isCompact()) && !panel.boundScene) bindActive();
   });
 
+  const onModeChange = (): void => {
+    syncOrientation();
+    bindActive();
+  };
   if (typeof media.addEventListener === 'function') {
-    media.addEventListener('change', syncOrientation);
+    media.addEventListener('change', onModeChange);
+    compactMedia.addEventListener('change', onModeChange);
   } else {
-    media.addListener(syncOrientation);
+    media.addListener(onModeChange);
+    compactMedia.addListener(onModeChange);
   }
   window.addEventListener('resize', syncOrientation);
   window.addEventListener('orientationchange', syncOrientation);

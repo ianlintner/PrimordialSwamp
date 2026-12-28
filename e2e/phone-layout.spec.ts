@@ -374,3 +374,252 @@ test('landscape 844x390 is full-bleed, tap-sized and clipped-free [phone]', asyn
   await expect(await expectPrimaryTouchTargets(page, 'landscape Combat')).toBeGreaterThan(0);
   expect(formatOffenders(await layoutOffenders(page, ['CombatScene'])), 'Combat buttons inside canvas').toBe('');
 });
+
+/**
+ * PS-PHONE-READ: a phone held sideways at 750x342 used to draw the 1280x720
+ * stage at ~0.475 scale, leaving nearly every text object under 12 CSS px.
+ * The compact-landscape shell docks the HTML companion panel beside a narrowed
+ * canvas and suppresses Phaser text, so every line a player must read is
+ * upright and >= 12 CSS px. This walks the whole decision path and fails on any
+ * visible text below that floor, whether it comes from Phaser or the DOM.
+ */
+const COMPACT_LANDSCAPE = { width: 750, height: 342 };
+const MIN_TEXT_CSS_PX = 12;
+
+interface TinyText {
+  source: "phaser" | "dom";
+  scene: string;
+  text: string;
+  cssPx: number;
+}
+
+/** Effective CSS px of every visible text object / DOM text node on screen. */
+async function visibleTextSizes(
+  page: Page,
+): Promise<{ tiny: TinyText[]; checked: number }> {
+  return page.evaluate(() => {
+    const game = (window as any).__psGame;
+    const canvas = document.querySelector("canvas") as HTMLCanvasElement | null;
+    if (!game || !canvas) throw new Error("game/canvas unavailable");
+    const rect = canvas.getBoundingClientRect();
+    const scale = Math.min(
+      rect.width / game.scale.gameSize.width,
+      rect.height / game.scale.gameSize.height,
+    );
+    const tiny: TinyText[] = [];
+    let checked = 0;
+
+    const walk = (objects: any[], sceneKey: string): void => {
+      for (const obj of objects ?? []) {
+        if (!obj) continue;
+        if (Array.isArray(obj.list) && obj.list.length)
+          walk(obj.list, sceneKey);
+        if (obj.visible === false || obj.alpha === 0) continue;
+        if (typeof obj.text !== "string" || !obj.text.trim()) continue;
+        const fontSize = parseFloat(obj.style?.fontSize) || 16;
+        const cssPx = fontSize * (obj.scaleY ?? 1) * scale;
+        checked++;
+        if (cssPx < 12) {
+          tiny.push({
+            source: "phaser",
+            scene: sceneKey,
+            text: obj.text.replace(/\s+/g, " ").trim().slice(0, 60),
+            cssPx: Math.round(cssPx * 10) / 10,
+          });
+        }
+      }
+    };
+    for (const scene of game.scene.getScenes(true) as any[]) {
+      walk(scene.children?.list ?? [], scene.scene.key);
+    }
+
+    // The HTML deck is the readable source of truth in compact landscape.
+    const panel = document.querySelector(
+      '[data-testid="ps-portrait-panel"]',
+    ) as HTMLElement | null;
+    if (panel && getComputedStyle(panel).display !== "none") {
+      for (const el of panel.querySelectorAll("*") as NodeListOf<HTMLElement>) {
+        const own = Array.from(el.childNodes)
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.textContent ?? "")
+          .join("")
+          .trim();
+        if (!own) continue;
+        const cssPx = parseFloat(getComputedStyle(el).fontSize);
+        checked++;
+        if (cssPx < 12) {
+          tiny.push({
+            source: "dom",
+            scene: panel.dataset.boundScene ?? "panel",
+            text: own.replace(/\s+/g, " ").slice(0, 60),
+            cssPx: Math.round(cssPx * 10) / 10,
+          });
+        }
+      }
+    }
+    return { tiny, checked };
+  });
+}
+
+async function expectReadable(page: Page, where: string): Promise<void> {
+  const { tiny, checked } = await visibleTextSizes(page);
+  expect(checked, `${where}: readable text was measured`).toBeGreaterThan(0);
+  expect(
+    tiny,
+    `${where}: no visible text under ${MIN_TEXT_CSS_PX} CSS px (fontSize x world scale x canvas scale)`,
+  ).toEqual([]);
+}
+
+async function expectPanelBound(page: Page, scene: string): Promise<void> {
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+  await expect(panel, "compact landscape shows the HTML deck").toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () => (window as any).__psPortraitPanel?.boundScene ?? null,
+        ),
+      { message: `HTML deck is bound to ${scene}` },
+    )
+    .toBe(scene);
+}
+
+test("compact landscape 750x342 keeps every decision readable [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_LANDSCAPE);
+  await page.goto("/?seed=ps-phone-readable");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(900);
+
+  const panel = page.locator('[data-testid="ps-portrait-panel"]');
+
+  // Title: the deck carries the start command at 16+ CSS px.
+  await expectPanelBound(page, "MenuScene");
+  await expect(panel.locator('[data-action="start"]')).toBeVisible();
+  await expectReadable(page, "title");
+  await panel.locator('[data-action="start"]').click();
+
+  // Species: pick an unlocked starter, then start the run.
+  await waitForScene(page, "CharacterSelectScene");
+  // Scene entry fades the camera in; input is ignored until it finishes.
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            !(window as any).__psGame.scene.getScene("CharacterSelectScene")
+              .cameras.main.fadeEffect?.isRunning,
+        ),
+      { message: "species scene fade-in completed" },
+    )
+    .toBe(true);
+  await expectPanelBound(page, "CharacterSelectScene");
+  const species = panel.locator('button[data-action^="species_"]');
+  const speciesCount = await species.count();
+  let selected = false;
+  for (let i = 0; i < speciesCount; i++) {
+    if (await species.nth(i).isEnabled()) {
+      await species.nth(i).click();
+      selected = true;
+      break;
+    }
+  }
+  expect(selected, "an unlocked species is selectable from the HTML deck").toBe(
+    true,
+  );
+  await expectReadable(page, "species");
+  await expect
+    .poll(async () => panel.locator('[data-action="start"]').isEnabled(), {
+      timeout: 5_000,
+      message: "selecting a species enables START RUN",
+    })
+    .toBe(true);
+  // The species selection pulse is a tween, but Start also rejects clicks
+  // while a camera fade is in flight, so let the entry transition settle.
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            !(window as any).__psGame.scene.getScene("CharacterSelectScene")
+              .cameras.main.fadeEffect?.isRunning,
+        ),
+      { message: "species scene fade-in completed" },
+    )
+    .toBe(true);
+  await panel.locator('[data-action="start"]').click();
+
+  // Field guide: the first-run modal has its own readable binding.
+  await expect
+    .poll(async () => (await gameSnapshot(page)).scenes, { timeout: 15_000 })
+    .toContain("HowToScene");
+  await expectPanelBound(page, "HowToScene");
+  await expect(panel.locator('[data-role="content"]')).toContainText(
+    /GOAL|MAP|COMBAT/i,
+  );
+  await expectReadable(page, "guide");
+  await panel.locator('[data-action="continue"]').click();
+
+  // Map: routes and vitals come from the same live scene binding.
+  await waitForScene(page, "MapScene");
+  await expectPanelBound(page, "MapScene");
+  await expectReadable(page, "map");
+  await panel.locator('button[data-action^="node_"]').first().click();
+
+  // Combat: intent, vitals and all four actions stay readable.
+  await waitForScene(page, "CombatScene");
+  await expectPanelBound(page, "CombatScene");
+  await expect(panel.locator('[data-role="readout"]')).toContainText(
+    /ENEMY INTENT/i,
+  );
+  for (const id of ["attack", "defend", "ability", "flee"]) {
+    await expect(panel.locator(`[data-action="${id}"]`)).toBeVisible();
+  }
+  await expectReadable(page, "combat");
+
+  // Rewards: jump through the real scene entry with representative data, the
+  // same way the capture suite reaches it. The panel must rebind immediately.
+  await page.evaluate(() => {
+    const game = (window as any).__psGame;
+    const activeKeys = (game.scene.getScenes(true) as any[]).map(
+      (scene: any) => scene.scene.key,
+    );
+    for (const key of activeKeys) game.scene.stop(key);
+    game.scene.start("RewardsScene", {
+      dinosaur: "deinonychus",
+      nodeId: "0-0",
+      enemyName: "Coastal Raptor",
+      fossilsEarned: 12,
+      experienceGained: 8,
+      combatTurns: 4,
+    });
+  });
+  await waitForScene(page, "RewardsScene");
+  await expectPanelBound(page, "RewardsScene");
+  await expect(panel.locator('[data-action="continue"]')).toBeVisible();
+  await expectReadable(page, "rewards");
+
+  // Rotating back to a normal landscape restores the canvas text and clears
+  // the side deck, so desktop-sized phones keep the original full-stage UI.
+  await page.setViewportSize(LANDSCAPE);
+  await expect(
+    panel,
+    "side deck clears outside compact landscape",
+  ).toBeHidden();
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const scene = (window as any).__psGame.scene.getScene("RewardsScene");
+          return scene.children.list.some(
+            (o: any) =>
+              typeof o.text === "string" &&
+              o.text.trim() &&
+              o.visible !== false,
+          );
+        }),
+      { message: "canvas text is restored" },
+    )
+    .toBe(true);
+});
