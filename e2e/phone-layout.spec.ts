@@ -1111,3 +1111,33 @@ test("compact landscape saved-run menu keeps every command readable [phone]", as
   await expect(panel).toContainText(/overwrites/i);
   await expectReadable(page, "saved-run menu");
 });
+
+/**
+ * Regression: compact mode must never shrink the canvas to a sliver. At
+ * 320x300 the 300px deck would leave a 20x11px canvas; portraitShell gates
+ * compact mode on a usable canvas width so the full-stage layout stays.
+ */
+test("narrow landscape below the usable width keeps the full-stage canvas [phone]", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 300 });
+  await page.goto("/?seed=ps-phone-too-narrow");
+  await waitForScene(page, "MenuScene");
+  await page.waitForTimeout(600);
+
+  const state = await page.evaluate(() => {
+    const canvas = document.querySelector("canvas")!.getBoundingClientRect();
+    const panel = document.querySelector('[data-testid="ps-portrait-panel"]') as HTMLElement;
+    return {
+      compactDeck: document.body.dataset.psCompactDeck ?? "false",
+      panelDisplay: getComputedStyle(panel).display,
+      canvasWidth: Math.round(canvas.width),
+      canvasHeight: Math.round(canvas.height),
+    };
+  });
+  expect(state.compactDeck, "compact mode is disabled without a usable canvas width").toBe("false");
+  expect(state.panelDisplay, "the side deck is not shown").toBe("none");
+  // The full 1280x720 stage still fits the viewport width (320x180), not 20px.
+  expect(state.canvasWidth).toBeGreaterThanOrEqual(300);
+  expect(state.canvasHeight).toBeGreaterThanOrEqual(150);
+});
