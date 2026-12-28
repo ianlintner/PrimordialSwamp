@@ -111,7 +111,7 @@ export function howToPortraitContent(): PortraitContentSection[] {
     { heading: 'GOAL', text: 'Cross 5 depths and defeat the boss at depth 5.' },
     {
       heading: 'MAP',
-      text: 'Click a lit node to travel. Claws = combat, bone = fossil, scroll = event, horned skull = elite, campfire = rest, crown = boss. Only lit nodes can be entered.'
+      text: 'Click a lit node to travel. Claws = combat, bone = fossil, scroll = event, horned skull = elite, campfire = rest, crown = boss. Only lit nodes can be entered. Stops behind you close for good.'
     },
     {
       heading: 'COMBAT',

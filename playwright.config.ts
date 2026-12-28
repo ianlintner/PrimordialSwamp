@@ -48,6 +48,7 @@ export default defineConfig({
       testMatch: [
         '**/phone-layout.spec.ts',
         '**/look-captures.spec.ts',
+        '**/one-way-map.spec.ts',
         '**/portrait-panel.spec.ts',
         '**/portrait-encounter.spec.ts',
         '**/portrait-selection-help.spec.ts',

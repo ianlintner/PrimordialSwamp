@@ -129,8 +129,8 @@ test('one-shot unlock banner is exact, survives a reload and expires back to the
   expect(banners[0].text).toBe('Unlocked: Spinosaurus, Tyrannosaurus Rex, Utahraptor');
 
   // Let the real timer expire, then re-enter: no repeat and title restored.
-  await page.waitForTimeout(4500);
-  expect(await bannerObjects(page), 'banner expired').toEqual([]);
+  // It counts frame time, which falls behind the clock on a slow machine.
+  await expect.poll(() => bannerObjects(page), { message: 'banner expired', timeout: 30_000 }).toEqual([]);
   const title = await page.evaluate(() => {
     const scene = (window as any).__psGame.scene.getScene('CharacterSelectScene');
     return (scene?.children?.list ?? [])

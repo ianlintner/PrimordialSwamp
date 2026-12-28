@@ -95,7 +95,7 @@ export class HowToScene extends Phaser.Scene {
     section(250, 'MAP');
     line(275, 'Click a lit node to travel. Claws = combat, bone = fossil,');
     line(300, 'scroll = event, horned skull = elite, campfire = rest,');
-    line(325, 'crown = boss. Only lit nodes can be entered.');
+    line(325, 'crown = boss. Only lit nodes can be entered. Stops behind you close for good.');
 
     section(355, 'COMBAT');
     line(370, 'ATTACK costs 10 stamina. DEFEND restores 15 stamina and raises');

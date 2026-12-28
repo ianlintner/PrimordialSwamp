@@ -20,6 +20,7 @@ import { refreshPortraitBinding, type PortraitSceneBinding } from '../ui/portrai
 import { portraitMapBinding } from '../utils/portraitMapBinding';
 import { medicinalPlantsOutcome, nestOutcome, stormOutcome } from '../utils/mapEventOutcome';
 import { biomeName, biomeAccentColor, normalizeBiome } from '../systems/Biomes';
+import { nodeColumn, retirePastColumns, takenColumn } from '../utils/mapProgress';
 
 /** Long enough to read a one-line result such as "A sudden storm! Lose 2 HP." */
 const OUTCOME_HOLD_MS = 3500;
@@ -36,6 +37,9 @@ const LEGEND_H = 256;
 const TRAITS_TOP = LEGEND_TOP + LEGEND_H + 12;
 const TRAITS_H = GAME_CONFIG.HEIGHT - 16 - TRAITS_TOP;
 
+/** How strongly a stop is drawn when it is not open. Closed has to read as "no longer an option". */
+const STOP_ALPHA = { ahead: 0.82, visited: 0.6, closed: 0.3 };
+
 interface MapNodeUI {
   id: string;
   type: NodeType;
@@ -51,7 +55,6 @@ interface MapNodeUI {
 export class MapScene extends Phaser.Scene {
   private selectedDinosaur!: DinosaurType;
   private currentDepth: number = 0;
-  private currentColumn: number = 0;
   private nodes: MapNodeUI[][] = [];
   
   // State is now managed by GameStateManager, but we keep local copies for display
@@ -83,6 +86,14 @@ export class MapScene extends Phaser.Scene {
   private liveBiomeName(): string {
     const run = GameStateManager.getInstance().getCurrentRun();
     return biomeName(normalizeBiome(run?.biome));
+  }
+
+  /**
+   * Column of the furthest stop taken, 0 before the first. Read from the run:
+   * Phaser reuses this scene, so a field would carry over into the next run.
+   */
+  private get currentColumn(): number {
+    return Math.max(0, takenColumn(GameStateManager.getInstance().getCurrentRun()));
   }
 
   /** Portrait panel reads the live map state and routes through selectNode. */
@@ -627,8 +638,8 @@ export class MapScene extends Phaser.Scene {
         this.selectNode(node);
       });
     } else if (!node.visited) {
-      // Future nodes stay legible: 0.82 rather than the old near-invisible 0.5.
-      container.setAlpha(0.82);
+      // Future nodes stay legible, unlike the old near-invisible 0.5.
+      container.setAlpha(STOP_ALPHA.ahead);
     }
   }
 
@@ -707,7 +718,12 @@ export class MapScene extends Phaser.Scene {
           if (node.visited && target.visited) {
             base.lineStyle(3, 0x7fe0a0, 0.95);
             base.lineBetween(node.x, node.y, target.x, target.y);
-          } else if (node.id === currentNodeId && reachable.has(target.id)) {
+          } else if (
+            node.id === currentNodeId && reachable.has(target.id) &&
+            // A closed stop gets no bright path. Before the first stop is taken
+            // none of the next ones is open yet, and the paths show where it leads.
+            (target.available || !node.visited)
+          ) {
             lit.lineStyle(4, 0xb6ffca, 1);
             lit.lineBetween(node.x, node.y, target.x, target.y);
           } else {
@@ -869,7 +885,9 @@ export class MapScene extends Phaser.Scene {
   }
 
   private selectNode(node: MapNodeUI): void {
-    if (this.transitioning) return;
+    // Every input ends up here, also from a button or key that was bound before
+    // the stop closed.
+    if (this.transitioning || !node.available || node.visited) return;
     console.log('🎯 Selected node:', node.id, node.type);
     Sfx.getInstance().play('nodeSelect');
 
@@ -887,65 +905,94 @@ export class MapScene extends Phaser.Scene {
       node.type === NodeType.ELITE ||
       node.type === NodeType.BOSS ||
       node.type === NodeType.REST;
-    if (!isDeferred) {
-      // Mark as visited
+
+    // No way back: every other stop up to this column closes now.
+    retirePastColumns(this.nodes, nodeColumn(node.id) ?? -1, node.id);
+
+    const opened: MapNodeUI[] = [];
+    if (isDeferred) {
+      // Saved with only this stop open, so a reload comes back to the encounter.
+      this.saveMapState();
+    } else {
       node.visited = true;
       node.available = false;
 
-      // Disable interaction on the current node
-      const currentCircle = node.visual.getAt(0) as Phaser.GameObjects.Arc;
-      currentCircle.disableInteractive();
-      currentCircle.setFillStyle(0x1a1a1a); // Darken visited node
-
-      GameStateManager.getInstance().visitNode(node.id);
-
-      // Update current column
-      const [col] = node.id.split('-').map(Number);
-      this.currentColumn = col;
-
-      // Make next column available
-      if (col + 1 < this.nodes.length) {
-        // Only make connected nodes available
-        for (const connectionId of node.connections) {
-          const [nextCol, nextRow] = connectionId.split('-').map(Number);
-          const nextNode = this.nodes[nextCol][nextRow];
-          nextNode.available = true;
-          nextNode.visual.setAlpha(1);
-          this.addAvailableRing(nextNode.visual, nextNode);
-
-          // Make interactive
-          const circle = nextNode.visual.getAt(0) as Phaser.GameObjects.Arc;
-          circle.setInteractive({ useHandCursor: true });
-
-          circle.on('pointerover', () => {
-            circle.setFillStyle(0x3a3a3a);
-            circle.setScale(1.1);
-            this.showNodeTooltip(nextNode);
-          });
-
-          circle.on('pointerout', () => {
-            circle.setFillStyle(0x2a2a2a);
-            circle.setScale(1.0);
-            this.hideNodeTooltip();
-          });
-
-          circle.on('pointerdown', () => {
-            this.selectNode(nextNode);
-          });
-        }
+      // Only connected nodes in the next column open up.
+      for (const connectionId of node.connections) {
+        const nextNode = this.findNode(connectionId);
+        if (!nextNode || nextNode.available || nextNode.visited) continue;
+        nextNode.available = true;
+        opened.push(nextNode);
       }
 
-      // Persist the map before any scene change or reload.
-      this.saveMapState();
-      // Re-light the edges reachable from the node just visited.
-      this.drawConnections();
-      refreshPortraitBinding();
+      // One save for the visit and the stops it opens. With two, a reload in
+      // between finds a map with no way on.
+      GameStateManager.getInstance().completeNode(node.id);
     }
+
+    // Dark first, then light: only one ring pulses, and it has to be a new one.
+    for (const stop of this.nodes.flat()) {
+      if (stop.visited || this.isClosed(stop)) this.darkenStop(stop);
+    }
+    for (const stop of opened) this.lightStop(stop);
+
+    // Re-light the edges reachable from here and refresh the HUD.
+    this.drawConnections();
+    this.updateStatsPanel();
+    refreshPortraitBinding();
 
     // Handle node type
     this.handleNodeEncounter(node);
   }
   
+  /**
+   * Can never be entered again: a stop that is neither visited nor open, in
+   * the column to choose from now or in one before it. That includes stops
+   * the run was never offered.
+   */
+  private isClosed(stop: MapNodeUI): boolean {
+    if (stop.visited || stop.available) return false;
+    const open = this.nodes.flat().find((other) => other.available && !other.visited);
+    const frontier = nodeColumn(open?.id) ?? takenColumn(GameStateManager.getInstance().getCurrentRun());
+    return (nodeColumn(stop.id) ?? 0) <= frontier;
+  }
+
+  /** A stop that can no longer be entered: dim, without its ring, deaf to clicks. */
+  private darkenStop(node: MapNodeUI): void {
+    // Only one ring pulses. The next stop that opens takes the pulse over.
+    this.availablePulse?.remove();
+    this.availablePulse = undefined;
+    node.visual.getByName(`ring:${node.id}`)?.destroy();
+    node.visual.setAlpha(node.visited ? STOP_ALPHA.visited : STOP_ALPHA.closed);
+    const circle = node.visual.getAt(0) as Phaser.GameObjects.Arc;
+    circle.disableInteractive();
+    circle.setFillStyle(0x1a1a1a);
+  }
+
+  private lightStop(node: MapNodeUI): void {
+    node.visual.setAlpha(1);
+    this.addAvailableRing(node.visual, node);
+
+    const circle = node.visual.getAt(0) as Phaser.GameObjects.Arc;
+    circle.setInteractive({ useHandCursor: true });
+
+    circle.on('pointerover', () => {
+      circle.setFillStyle(0x3a3a3a);
+      circle.setScale(1.1);
+      this.showNodeTooltip(node);
+    });
+
+    circle.on('pointerout', () => {
+      circle.setFillStyle(0x2a2a2a);
+      circle.setScale(1.0);
+      this.hideNodeTooltip();
+    });
+
+    circle.on('pointerdown', () => {
+      this.selectNode(node);
+    });
+  }
+
   private saveMapState(): void {
     // Serialize and save current node states
     const serializableNodes = this.nodes.map(col => 
@@ -1179,12 +1226,6 @@ export class MapScene extends Phaser.Scene {
     
     this.drawConnections();
     
-    // Restore current column based on visited nodes
-    const run = GameStateManager.getInstance().getCurrentRun();
-    if (run && run.currentNodeId) {
-        const [col] = run.currentNodeId.split('-').map(Number);
-        this.currentColumn = col;
-    }
   }
   
   private createNodeVisualWithState(node: MapNodeUI): void {
@@ -1204,12 +1245,10 @@ export class MapScene extends Phaser.Scene {
 
     if (node.available && !node.visited) this.addAvailableRing(container, node);
 
-    // Set alpha based on availability (future nodes stay clearly legible).
-    if (node.visited) {
-      container.setAlpha(0.6);
-    } else if (!node.available) {
-      container.setAlpha(0.82);
-    }
+    // Future nodes stay clearly legible, closed ones do not.
+    if (node.visited) container.setAlpha(STOP_ALPHA.visited);
+    else if (this.isClosed(node)) container.setAlpha(STOP_ALPHA.closed);
+    else if (!node.available) container.setAlpha(STOP_ALPHA.ahead);
 
     // Make interactive if available and not visited
     if (node.available && !node.visited) {
