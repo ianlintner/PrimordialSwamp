@@ -64,6 +64,23 @@ function uiNode(id: string, type: NodeType, available: boolean, connections: str
   };
 }
 
+/** How strongly the stop is drawn after everything that happened to it. */
+function lastAlpha(stop: any): number {
+  return stop.visual.setAlpha.mock.lastCall?.[0] ?? 1;
+}
+
+/** Draw the saved map again, like a reload or the way back from a fight. */
+function redraw(scene: any): Record<string, number> {
+  scene.add.circle = () => ({ ...circle(), setStrokeStyle() { return this; }, setName() { return this; }, setAlpha() { return this; } });
+  scene.add.container = () => {
+    const box: any = { getByName: () => undefined, getAt: () => circle(), add: vi.fn(), setName: vi.fn(), setAlpha: vi.fn() };
+    box.setPosition = box.setDepth = () => box;
+    return box;
+  };
+  scene.loadMap(JSON.parse(JSON.stringify(GameStateManager.getInstance().getMapNodes())));
+  return Object.fromEntries(scene.nodes.flat().map((stop: any) => [stop.id, lastAlpha(stop)]));
+}
+
 function makeScene(): any {
   const scene: any = new MapScene();
   scene.transitioning = false;
@@ -110,7 +127,7 @@ describe('MapScene one-way stops', () => {
     expect(other.available).toBe(false);
     expect(other.hit.disableInteractive).toHaveBeenCalled();
     expect(other.ring.destroy).toHaveBeenCalled();
-    expect(other.visual.setAlpha).toHaveBeenCalledWith(0.6);
+    expect(lastAlpha(other)).toBeLessThan(lastAlpha(chosen));
     expect(scene.currentColumn).toBe(1);
 
     const after = scene.getPortraitBinding()();
@@ -184,7 +201,49 @@ describe('MapScene one-way stops', () => {
     // A stop in a later column that is still unvisited stays at future alpha
     // when a column behind it is taken.
     scene.selectNode(scene.nodes[1][0]);
-    expect(future.visual.setAlpha).not.toHaveBeenCalledWith(0.6);
+    expect(future.visual.setAlpha).not.toHaveBeenCalled();
     expect(future.hit.disableInteractive).not.toHaveBeenCalled();
+  });
+
+  /** Column 1 has a stop without a path to it, column 2 one that only the closed stop leads to. */
+  function branchingScene(type: NodeType): any {
+    const scene = makeScene();
+    scene.nodes = [
+      [{ ...uiNode('0-0', NodeType.RESOURCE, false, ['1-0', '1-1']), visited: true }],
+      [uiNode('1-0', type, true, ['2-0']), uiNode('1-1', type, true, ['2-0', '2-1']), uiNode('1-2', type, false, ['2-1'])],
+      [uiNode('2-0', NodeType.COMBAT, false, ['3-0']), uiNode('2-1', NodeType.COMBAT, false, ['3-0'])],
+      [uiNode('3-0', NodeType.BOSS, false)]
+    ];
+    GameStateManager.getInstance().setMapNodes(
+      scene.nodes.map((column: any[]) => column.map(({ visual, hit, ring, ...node }) => node))
+    );
+    return scene;
+  }
+
+  it('darkens stops that were never offered as well, and a redrawn map looks the same', () => {
+    const scene = branchingScene(NodeType.RESOURCE);
+    scene.selectNode(scene.nodes[1][0]);
+
+    const looks = Object.fromEntries(scene.nodes.flat().map((stop: any) => [stop.id, lastAlpha(stop)]));
+    const closed = looks['1-1'];
+    expect(looks['1-2'], 'never offered, now behind the run').toBe(closed);
+    expect(looks['2-1'], 'beside the open stop, without a path to it').toBe(closed);
+    expect(looks['2-0'], 'open').toBe(1);
+    expect(scene.nodes[3][0].visual.setAlpha, 'ahead: not touched').not.toHaveBeenCalled();
+
+    const redrawn = redraw(scene);
+    expect(redrawn).toMatchObject({ '1-1': closed, '1-2': closed, '2-1': closed, '2-0': 1, '1-0': looks['1-0'] });
+    expect(redrawn['3-0'], 'a closed stop is far darker than one ahead').toBeGreaterThan(2 * closed);
+    expect(looks['1-0'], 'a visited one as well').toBeGreaterThan(1.5 * closed);
+  });
+
+  it('shows the stops beside an undecided fight as closed after a reload', () => {
+    const scene = branchingScene(NodeType.COMBAT);
+    scene.selectNode(scene.nodes[1][0]);
+
+    const redrawn = redraw(scene);
+    expect(redrawn['1-0'], 'the fight is still open').toBe(1);
+    expect(redrawn['1-1']).toBe(redrawn['1-2']);
+    expect(redrawn['2-0'], 'what comes after the fight is still ahead').toBeGreaterThan(2 * redrawn['1-1']);
   });
 });

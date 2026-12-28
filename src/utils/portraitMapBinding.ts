@@ -59,9 +59,10 @@ export function portraitMapBinding(
         `Choose one of ${available.length} lit routes below.`,
       content: [{
         heading: 'MAP LEGEND',
-        text: 'Combat = fight · Fossil = gather · Event = surprise · ' +
+        // The rule comes first: on a phone the box shows three lines and scrolls.
+        text: 'Stops behind you close for good. ' +
+          'Combat = fight · Fossil = gather · Event = surprise · ' +
           'Elite = dangerous · Rest = recover · Boss = expedition finale. ' +
-          'Stops behind you close for good. ' +
           'Tap a route button to travel.'
       }],
       actions: [

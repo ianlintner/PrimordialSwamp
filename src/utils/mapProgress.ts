@@ -31,12 +31,11 @@ export function takenColumn(run?: { depth?: number; nodesVisited?: string[] } | 
 }
 
 /**
- * Close every stop up to and including `column` and return the ones that were
- * open. `keepId` stays open: a reload has to come back to an encounter that is
- * not decided yet.
+ * Close every stop up to and including `column`. `keepId` stays open: a reload
+ * has to come back to an encounter that is not decided yet.
  */
-export function retirePastColumns<T extends Stop>(nodes: T[][], column: number, keepId?: string): T[] {
-  const closed = nodes.slice(0, column + 1).flat().filter((stop) => stop?.available && stop.id !== keepId);
-  for (const stop of closed) stop.available = false;
-  return closed;
+export function retirePastColumns(nodes: Stop[][], column: number, keepId?: string): void {
+  for (const stop of nodes.slice(0, column + 1).flat()) {
+    if (stop && stop.id !== keepId) stop.available = false;
+  }
 }

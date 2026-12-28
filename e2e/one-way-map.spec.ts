@@ -83,6 +83,19 @@ async function hudDepth(page: Page): Promise<number> {
   });
 }
 
+/** Every stop that can never be entered again is drawn far darker than the ones ahead. */
+async function expectClosedStopsDark(page: Page): Promise<void> {
+  const looks = await page.evaluate(() => {
+    const nodes = (window as any).__psGame.scene.getScene('MapScene').nodes as any[][];
+    const frontier = nodes.findIndex((column) => column.some((n) => n.available && !n.visited));
+    const shown = (stops: any[]) => stops.filter((n) => !n.visited && !n.available).map((n) => n.visual.alpha as number);
+    return { closed: shown(nodes.slice(0, frontier + 1).flat()), ahead: shown(nodes.slice(frontier + 1).flat()) };
+  });
+  expect(looks.closed.length, 'some stops are closed').toBeGreaterThan(0);
+  expect(looks.ahead.length, 'some stops are still ahead').toBeGreaterThan(0);
+  expect(2 * Math.max(...looks.closed), 'closed stops are far darker than the ones ahead').toBeLessThan(Math.min(...looks.ahead));
+}
+
 async function backToMenu(page: Page): Promise<void> {
   await clickWhere(page, 'BACK TO MENU', (candidate) =>
     candidate.scene === 'MapScene' && candidate.label.includes('BACK TO MENU')
@@ -135,6 +148,8 @@ test('a taken column goes dark for good and depth never decreases [phone]', asyn
     }
   }
 
+  await expectClosedStopsDark(page);
+
   // A stale activation (a retained handler or an old keyboard index) of the
   // sibling is refused by the shared gate, and depth does not move.
   const refused = await page.evaluate(() => {
@@ -172,6 +187,7 @@ test('a taken column goes dark for good and depth never decreases [phone]', asyn
   expect(resumed.depth, 'depth never steps back after a reload').toBe(2);
   expect(resumed.savedDepth).toBe(2);
   expect(resumed.alreadyVisited).toEqual([offered[0]]);
+  await expectClosedStopsDark(page);
 });
 
 test('the unchosen stops leave the portrait list after a pick [phone]', async ({ page }) => {
