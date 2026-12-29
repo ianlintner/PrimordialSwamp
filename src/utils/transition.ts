@@ -11,13 +11,17 @@ interface FadeCamera {
   fadeOut(duration: number, red: number, green: number, blue: number): unknown;
   fadeIn(duration: number, red: number, green: number, blue: number): unknown;
   once(event: string, callback: () => void): unknown;
+  off?(event: string, callback: () => void): unknown;
 }
 
 /** Minimal scene surface the helper needs; Phaser.Scene satisfies it. */
 export interface FadeScene {
   cameras: { main: FadeCamera };
   scene: { start(key: string, data?: object): unknown };
-  events?: { once(event: string, callback: () => void): unknown };
+  events?: {
+    once(event: string, callback: () => void): unknown;
+    off?(event: string, callback: () => void): unknown;
+  };
 }
 
 /** Scenes with a fadeOut in flight; a second click must not start twice. */
@@ -41,8 +45,17 @@ export function fadeToScene(
   if (fading.has(scene)) return;
   fading.add(scene);
 
-  const start = (): void => {
+  const camera = scene.cameras.main;
+  let cancelled = false;
+  const onShutdown = (): void => {
+    cancelled = true;
     fading.delete(scene);
+    camera.off?.(FADE_OUT_COMPLETE, start);
+  };
+  const start = (): void => {
+    if (cancelled) return;
+    fading.delete(scene);
+    scene.events?.off?.('shutdown', onShutdown);
     scene.scene.start(key, data);
   };
 
@@ -51,12 +64,12 @@ export function fadeToScene(
     return;
   }
 
-  const camera = scene.cameras.main;
   camera.fadeOut(Math.min(duration, SCENE_FADE_MS), 0, 0, 0);
   camera.once(FADE_OUT_COMPLETE, start);
-  // If the scene shuts down before the fade completes, release the guard so a
-  // reused scene instance is never silently locked out of future transitions.
-  scene.events?.once('shutdown', () => fading.delete(scene));
+  // If the scene shuts down before the fade completes, cancel the pending
+  // start and detach the camera listener so a reused scene instance neither
+  // locks out future transitions nor fires a stale scene start later.
+  scene.events?.once('shutdown', onShutdown);
 }
 
 /**
