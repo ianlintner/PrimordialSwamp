@@ -43,27 +43,65 @@ async function installFakeGamepad(page: Page): Promise<void> {
 }
 
 /**
- * Hold a pad button just long enough for one update tick, then release it.
- * The shared helper auto-repeats a held direction every 220ms, so a hold that
- * silently stretches past that (Playwright round-trips add tens of ms each)
- * would step twice. Press and release are scheduled in the page with a short
- * timer instead of round-tripping between them, keeping the hold at ~60ms.
+ * Press and release one gamepad button inside the page. A plain timer can
+ * finish between two Phaser update ticks (or inside the shared helper's
+ * post-install arming window), so both the press and the release are
+ * synchronized with the scene's own `update` event: the button stays held
+ * until at least one update observes it pressed, then is released until an
+ * update observes it unpressed. The next `A` is therefore always a fresh
+ * rising edge. The shared helper auto-repeats a held direction every 220ms,
+ * so holding past that would step twice; synchronizing on updates keeps the
+ * hold at about one frame instead of round-tripping between press/release.
  */
 async function tapPad(page: Page, index: number): Promise<void> {
   await page.evaluate(
     ({ index }) =>
-      new Promise<void>((resolve) => {
-        const pad = (window as Window & { __psPad: { buttons: Array<{ pressed: boolean; value: number; touched: boolean }> } }).__psPad;
-        pad.buttons[index] = { pressed: true, value: 1, touched: true };
-        setTimeout(() => {
+      new Promise<void>((resolve, reject) => {
+        const pad = (window as Window & { __psPad: { buttons: Array<{ pressed: boolean; value: number; touched: boolean }>; timestamp?: number } }).__psPad;
+        // The tap belongs to whichever scene is currently stepping. A dormant
+        // scene's emitter never fires `update`, so synchronize on the first
+        // active scene.
+        const scene = (window as any).__psGame.scene.getScenes(true)
+          .find((candidate: any) => candidate?.events?.once);
+        const events = scene?.events;
+        if (!events?.once) {
+          reject(new Error('cannot synchronize a gamepad tap: no active scene update event'));
+          return;
+        }
+        const timeout = setTimeout(() => {
           pad.buttons[index] = { pressed: false, value: 0, touched: false };
-          resolve();
-        }, 60);
+          pad.timestamp = window.performance.now();
+          reject(new Error('gamepad tap was not observed by a scene update'));
+        }, 2000);
+        // Phaser's GamepadPlugin syncs the raw pad into its wrapper one
+        // frame late (and only when `timestamp` is fresh), so hold until
+        // the SECOND update after pressing: that is the first tick where
+        // menuNavigation can observe the pressed state as a rising edge.
+        pad.buttons[index] = { pressed: true, value: 1, touched: true };
+        pad.timestamp = window.performance.now();
+        events.once('update', () => {
+          events.once('update', () => {
+            // ...then release. The press may itself have transitioned the
+            // scene, which shuts its event emitter down before another
+            // UPDATE fires, so observe the release opportunistically and
+            // resolve either way.
+            pad.buttons[index] = { pressed: false, value: 0, touched: false };
+            pad.timestamp = window.performance.now();
+            let settled = false;
+            const settle = () => {
+              if (!settled) {
+                settled = true;
+                clearTimeout(timeout);
+                resolve();
+              }
+            };
+            events.once('update', settle);
+            setTimeout(settle, 150);
+          });
+        });
       }),
     { index }
   );
-  // Leave room for the release to be seen by an update tick before the next tap.
-  await page.waitForTimeout(140);
 }
 /** Read the live shared navigation's focused item id (debug introspection). */
 async function focusedId(page: Page): Promise<string | undefined> {

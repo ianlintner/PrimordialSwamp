@@ -103,10 +103,17 @@ async function tapPad(page: Page, index: number): Promise<void> {
 }
 
 /**
- * Wait until the scene has processed at least `count` more update ticks with
- * the pad fully neutral. Advances the shared helper's poll state past its
- * priming frame, so the next tap is a fresh rising edge regardless of how
- * slow the frame cadence is under software WebGL.
+ * Wait until the scene has processed at least `count` update ticks with the
+ * pad fully neutral, after the shared helper's 180 ms arming window. The
+ * helper records every button state (without activating) while
+ * `performance.now() - armedAt < 180` (src/input/menuNavigation.ts onUpdate)
+ * and only primes on the first update after that window, so counting frames
+ * blindly from helper entry can still land a tap inside the priming update
+ * and swallow it. This helper therefore waits 180 ms from its own entry
+ * (the scene's navigation was installed before the caller reached this wait,
+ * so that window is a conservative superset of the helper's) and only then
+ * counts neutral updates, advancing the helper past its priming frame so the
+ * next tap is a fresh rising edge regardless of frame cadence.
  */
 async function waitNeutralFrames(page: Page, sceneKey: string, count = 2): Promise<void> {
   await page.evaluate(
@@ -118,14 +125,22 @@ async function waitNeutralFrames(page: Page, sceneKey: string, count = 2): Promi
           reject(new Error(`cannot wait for neutral frames: no update event on ${sceneKey}`));
           return;
         }
+        const ARM_WINDOW_MS = 180;
+        const startedAt = window.performance.now();
         let seen = 0;
         const onUpdate = (): void => {
+          // Updates inside the arming window only record button state; do
+          // not count them toward the priming frame.
+          if (window.performance.now() - startedAt < ARM_WINDOW_MS) {
+            events.once('update', onUpdate);
+            return;
+          }
           seen += 1;
           if (seen >= count) resolve();
           else events.once('update', onUpdate);
         };
         events.once('update', onUpdate);
-        setTimeout(() => reject(new Error(`neutral frames not observed on ${sceneKey}`)), 2000);
+        setTimeout(() => reject(new Error(`neutral frames not observed on ${sceneKey}`)), 5000);
       }),
     { sceneKey, count }
   );
@@ -443,8 +458,9 @@ test('combat: gamepad A performs the focused action after reaching turn 1', asyn
   await tapPad(page, 0); // START NEW RUN
   await waitForScene(page, 'CharacterSelectScene');
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
-  // Wait past the helper's 180ms arm window and past its first (priming)
-  // update so the next A is a real rising edge, not a recorded state.
+  // waitNeutralFrames waits out the helper's 180 ms arm window and then
+  // counts post-window neutral updates, so the next A is a real rising edge
+  // (not a state recorded during arming or consumed by the priming frame).
   await waitNeutralFrames(page, 'CharacterSelectScene');
   await tapPad(page, 0); // select first card
   await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
