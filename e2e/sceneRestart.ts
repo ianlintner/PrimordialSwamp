@@ -196,7 +196,7 @@ export async function restartAtSceneWithDriver(
     const lastQuiesce = await callBounded('quiescing scenes', () => driver.quiesceOnce());
     if (options.onFirstQuiesce && !firstQuiesceSeen) {
       firstQuiesceSeen = true;
-      await options.onFirstQuiesce(lastQuiesce);
+      await callBounded('onFirstQuiesce hook', () => Promise.resolve(options.onFirstQuiesce!(lastQuiesce)));
     }
     if (lastQuiesce.liveKeys.length === 0 && lastQuiesce.pendingQueueLength === 0) {
       consecutiveQuiet += 1;

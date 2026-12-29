@@ -262,15 +262,19 @@ describe('restartAtSceneWithDriver', () => {
       // Simulate an unexpected co-active scene leaking right after start.
       harness.scenes.RewardsScene.status = STATUS.RUNNING;
     };
-    let clock = 0;
-    const driver = harness.createDriver(() => {
-      clock += 100;
-      return clock;
-    });
+    let settleReads = 0;
+    const driver = harness.createDriver();
+    driver.getActiveScenes = async () => {
+      settleReads += 1;
+      return harness.game.scene.getScenes(true).map((s) => s.scene.key);
+    };
 
     await expect(
-      restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 250 })
-    ).rejects.toThrow(/Timed out/);
+      restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 100 })
+    ).rejects.toThrow(/Timed out waiting for exclusive settle/);
+    expect(harness.scenes.MenuScene.startCalls.length, 'target scene was started before settle').toBe(1);
+    expect(settleReads, 'settle phase actually read active scenes').toBeGreaterThan(0);
+    expect(harness.scenes.RewardsScene.status, 'leaked co-active scene remained active').toBe(STATUS.RUNNING);
   });
 
   it('invokes onFirstQuiesce once with the queued RewardsScene start still pending', async () => {
@@ -380,14 +384,38 @@ describe('restartAtSceneWithDriver', () => {
     harness.game.scene.stop = () => {
       // Simulate a stuck scene that ignores stop().
     };
-    let clock = 0;
-    const driver = harness.createDriver(() => {
-      clock += 100;
-      return clock;
-    });
+    let quiesceCalls = 0;
+    let frameCalls = 0;
+    const driver = harness.createDriver();
+    const originalQuiesce = driver.quiesceOnce;
+    driver.quiesceOnce = async () => {
+      quiesceCalls += 1;
+      return originalQuiesce();
+    };
+    const originalNextFrame = driver.nextFrame;
+    driver.nextFrame = async (timeoutMs) => {
+      frameCalls += 1;
+      return originalNextFrame(timeoutMs);
+    };
 
     await expect(
-      restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 250 })
-    ).rejects.toThrow(/Timed out/);
+      restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 100 })
+    ).rejects.toThrow(/Timed out waiting for scenes to stop/);
+    expect(quiesceCalls, 'quiesce phase actually re-stopped the stuck scene').toBeGreaterThan(1);
+    expect(frameCalls, 'quiesce phase actually drained frames').toBeGreaterThan(0);
+    expect(harness.scenes.MenuScene.startCalls, 'target never started while a scene was stuck').toHaveLength(0);
+  });
+
+  it('bounds a stalled async onFirstQuiesce hook against the overall timeout', async () => {
+    const harness = makeFakePhaser(['MenuScene', 'CombatScene']);
+    harness.scenes.CombatScene.status = STATUS.RUNNING;
+    const started = Date.now();
+    await expect(
+      restartAtSceneWithDriver(harness.createDriver(), 'MenuScene', undefined, {
+        timeoutMs: 50,
+        onFirstQuiesce: () => new Promise<void>(() => {})
+      })
+    ).rejects.toThrow(/Timed out onFirstQuiesce hook/);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
