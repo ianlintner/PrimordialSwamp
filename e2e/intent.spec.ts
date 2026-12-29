@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { generateMapLayout } from '../src/utils/mapLayout';
-import { capture, clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
+import {
+  capture,
+  clickWhere,
+  dismissHowTo,
+  gameSnapshot,
+  restartAtScene,
+  waitForScene
+} from './helpers';
 
 const BOSS_SEED = 'ps-identity-apex-loop';
 const SAVE_KEY = 'primordial_swamp_save_v1';
@@ -71,15 +78,10 @@ test('apex boss: 50% crossing telegraphs an apex and bracing exposes the boss', 
   await page.goto(`/?seed=${BOSS_SEED}`);
   await waitForScene(page, 'MenuScene');
   await page.waitForTimeout(1300);
-  await page.evaluate(() => {
-    const game = (window as any).__psGame;
-    for (const scene of game.scene.getScenes(true) as any[]) scene.scene.stop();
-    game.scene.start('CombatScene', {
-      dinosaur: 'deinonychus', nodeType: 'boss', nodeId: '4-0',
-      traits: [], enemy: 'tyrannosaurus_boss', depth: 5,
-    });
+  await restartAtScene(page, 'CombatScene', {
+    dinosaur: 'deinonychus', nodeType: 'boss', nodeId: '4-0',
+    traits: [], enemy: 'tyrannosaurus_boss', depth: 5,
   });
-  await waitForScene(page, 'CombatScene');
   await page.waitForTimeout(300);
 
   // Genuine depth-5 boss. Soak it to just above 50% so a real player strike

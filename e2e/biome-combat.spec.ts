@@ -3,7 +3,14 @@ import { mkdirSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import { BiomeType, NodeType } from '../src/types/Encounter.types';
 import { generateMapLayout } from '../src/utils/mapLayout';
-import { capture, clickWhere, dismissHowTo, gameSnapshot, waitForScene } from './helpers';
+import {
+  capture,
+  clickWhere,
+  dismissHowTo,
+  gameSnapshot,
+  restartAtScene,
+  waitForScene
+} from './helpers';
 import { resolveArtifactDir } from './artifactDir';
 
 /**
@@ -135,24 +142,14 @@ async function startCombat(
   page: Page,
   data: { enemy?: string; nodeType?: NodeType; nodeId?: string }
 ): Promise<void> {
-  await page.evaluate((payload) => {
-    const game = (window as any).__psGame;
-    const full = {
-      dinosaur: 'deinonychus',
-      nodeType: 'combat',
-      nodeId: '0-0',
-      traits: [],
-      ...payload,
-    };
-    const current = game.scene.getScene('CombatScene');
-    if (current?.scene?.isActive()) {
-      current.scene.restart(full);
-      return;
-    }
-    for (const scene of game.scene.getScenes(true) as any[]) scene.scene.stop();
-    game.scene.start('CombatScene', full);
-  }, data);
-  await waitForScene(page, 'CombatScene');
+  const full = {
+    dinosaur: 'deinonychus',
+    nodeType: 'combat',
+    nodeId: '0-0',
+    traits: [],
+    ...data,
+  };
+  await restartAtScene(page, 'CombatScene', full);
   await page.waitForTimeout(250);
 }
 

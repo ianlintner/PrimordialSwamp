@@ -1,8 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { findBoundsOffenders, formatOffenders, type Offender } from './layoutBounds';
+import {
+  INACTIVE_SCENE_STATUSES,
+  restartAtSceneWithDriver,
+  type SceneRestartDriver,
+  type SceneRestartOptions
+} from './sceneRestart';
 
-export { findBoundsOffenders, formatOffenders, type Offender };
+export { findBoundsOffenders, formatOffenders, type Offender, type SceneRestartOptions };
 
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
@@ -85,6 +91,97 @@ export async function waitForScene(page: Page, key: string, timeout = 15_000): P
       message: `expected scene ${key} to become active`
     })
     .toContain(key);
+}
+
+/**
+ * Stop every live scene (running, paused, sleeping or mid-boot), cancel pending
+ * timers/tweens/fade-out listeners, drain Phaser's SceneManager queue across
+ * consecutive animation frames so queued late-booting scenes (e.g. RewardsScene
+ * after CombatScene.victory) are caught and stopped, then start `key` and
+ * verify active scenes settle to strictly `[key]`.
+ */
+export async function restartAtScene(
+  page: Page,
+  key: string,
+  data?: object,
+  options?: SceneRestartOptions
+): Promise<void> {
+  const inactiveStatuses: number[] = [...INACTIVE_SCENE_STATUSES];
+  const driver: SceneRestartDriver = {
+    quiesceOnce: () =>
+      page.evaluate((inactive) => {
+        const game = (window as any).__psGame;
+        if (!game) throw new Error('window.__psGame is not available');
+        if (game.isPaused && typeof game.resume === 'function') {
+          game.resume();
+        }
+        const registered: any[] = Array.isArray(game.scene?.scenes)
+          ? [...game.scene.scenes]
+          : [...(game.scene?.getScenes?.(false) ?? game.scene?.getScenes?.(true) ?? [])];
+        const liveKeys: string[] = [];
+        const stoppedKeys: string[] = [];
+        for (const scene of registered) {
+          if (!scene) continue;
+          const status = scene.sys?.settings?.status;
+          const isLive =
+            typeof status === 'number'
+              ? !inactive.includes(status)
+              : Boolean(
+                  scene.scene?.isActive?.() ||
+                    scene.scene?.isPaused?.() ||
+                    scene.scene?.isSleeping?.()
+                );
+          if (!isLive) continue;
+          const sceneKey = scene.scene?.key ?? scene.sys?.settings?.key;
+          if (!sceneKey) continue;
+          liveKeys.push(sceneKey);
+          scene.time?.removeAllEvents?.();
+          scene.tweens?.killAll?.();
+          scene.cameras?.main?.off?.('camerafadeoutcomplete');
+          game.scene.stop(sceneKey);
+          stoppedKeys.push(sceneKey);
+        }
+        const pendingQueueLength = Array.isArray(game.scene?._queue)
+          ? game.scene._queue.length
+          : 0;
+        const pendingQueueOps = Array.isArray(game.scene?._queue)
+          ? game.scene._queue.map((entry: any) => `${entry?.op ?? '?'}:${entry?.keyA ?? '?'}`)
+          : undefined;
+        return { liveKeys, stoppedKeys, pendingQueueLength, pendingQueueOps };
+      }, inactiveStatuses),
+    nextFrame: (timeoutMs) =>
+      page.evaluate(
+        (frameTimeoutMs) =>
+          new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error('nextFrame timed out waiting for requestAnimationFrame')),
+              frameTimeoutMs
+            );
+            requestAnimationFrame(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+          }),
+        Math.max(1, timeoutMs ?? 5_000)
+      ),
+    startScene: (sceneKey, sceneData) =>
+      page.evaluate(
+        ({ sceneKey, sceneData }) => {
+          const game = (window as any).__psGame;
+          if (!game) throw new Error('window.__psGame is not available');
+          game.scene.start(sceneKey, sceneData);
+        },
+        { sceneKey, sceneData }
+      ),
+    getActiveScenes: () =>
+      page.evaluate(() => {
+        const game = (window as any).__psGame;
+        if (!game) throw new Error('window.__psGame is not available');
+        return (game.scene.getScenes(true) as any[]).map((s) => s.scene.key as string);
+      })
+  };
+
+  await restartAtSceneWithDriver(driver, key, data, options);
 }
 
 /**

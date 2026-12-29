@@ -7,6 +7,7 @@ import {
   formatOffenders,
   gameSnapshot,
   layoutOffenders,
+  restartAtScene,
   tapWhere,
   waitForScene
 } from './helpers';
@@ -798,22 +799,14 @@ test("compact landscape 750x342 keeps every decision readable [phone]", async ({
 
   // Rewards: jump through the real scene entry with representative data, the
   // same way the capture suite reaches it. The panel must rebind immediately.
-  await page.evaluate(() => {
-    const game = (window as any).__psGame;
-    const activeKeys = (game.scene.getScenes(true) as any[]).map(
-      (scene: any) => scene.scene.key,
-    );
-    for (const key of activeKeys) game.scene.stop(key);
-    game.scene.start("RewardsScene", {
-      dinosaur: "deinonychus",
-      nodeId: "0-0",
-      enemyName: "Coastal Raptor",
-      fossilsEarned: 12,
-      experienceGained: 8,
-      combatTurns: 4,
-    });
+  await restartAtScene(page, "RewardsScene", {
+    dinosaur: "deinonychus",
+    nodeId: "0-0",
+    enemyName: "Coastal Raptor",
+    fossilsEarned: 12,
+    experienceGained: 8,
+    combatTurns: 4,
   });
-  await waitForScene(page, "RewardsScene");
   await expectPanelBound(page, "RewardsScene");
   await expect(panel.locator('[data-action="continue"]')).toBeVisible();
   await expectReadable(page, "rewards");
@@ -857,14 +850,10 @@ test("compact landscape keeps unbound scenes playable [phone]", async ({
   await page.waitForTimeout(900);
 
   for (const sceneKey of ["CodexScene", "SettingsScene"]) {
-    await page.evaluate((key: string) => {
-      const game = (window as any).__psGame;
-      for (const active of game.scene.getScenes(true) as any[]) {
-        game.scene.stop(active.scene.key);
-      }
-      game.scene.start(key, { dinosaur: "deinonychus", returnScene: "MenuScene" });
-    }, sceneKey);
-    await waitForScene(page, sceneKey);
+    await restartAtScene(page, sceneKey, {
+      dinosaur: "deinonychus",
+      returnScene: "MenuScene",
+    });
     await page.waitForTimeout(500);
 
     const state = await page.evaluate(() => {
@@ -918,16 +907,15 @@ test("compact landscape rebinds after a redirecting scene [phone]", async ({
   await waitForScene(page, "MenuScene");
   await page.waitForTimeout(900);
 
-  await page.evaluate(() => {
-    const game = (window as any).__psGame;
-    for (const active of game.scene.getScenes(true) as any[]) {
-      game.scene.stop(active.scene.key);
-    }
-    game.scene.start("RestScene", {
+  await restartAtScene(
+    page,
+    "RestScene",
+    {
       dinosaur: "deinonychus",
       returnScene: "MenuScene",
-    });
-  });
+    },
+    { waitForExclusive: false },
+  );
   // A fresh run opens the field guide first; an existing run goes to the map.
   await expect
     .poll(
