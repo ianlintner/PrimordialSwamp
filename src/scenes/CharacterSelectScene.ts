@@ -76,6 +76,8 @@ export class CharacterSelectScene extends Phaser.Scene {
   private selectedBiome: typeof SHIPPED_BIOMES[number] = SHIPPED_BIOMES[0];
   private dinosaurCards: Map<DinosaurType, Phaser.GameObjects.Container> = new Map();
   private starting = false;
+  /** Explicit outgoing transition flag; an entry fadeIn is not a departure. */
+  private leaving = false;
   private currentPage = 0;
   private unlockedIds = new Set<string>();
   private unlockBanner = '';
@@ -156,10 +158,21 @@ export class CharacterSelectScene extends Phaser.Scene {
     };
   }
 
+  /**
+   * Only an outgoing fade may freeze interaction. Phaser's fadeIn also sets
+   * fadeEffect.isRunning (with direction === false), so checking isRunning
+   * alone silently swallows input for the whole 300ms entry fade — much longer
+   * on slow software-WebGL devices. `direction === undefined` is kept for
+   * legacy stubs that model an outgoing fade without a direction.
+   */
+  private isFadingOut(): boolean {
+    const fade = this.cameras.main.fadeEffect;
+    return this.leaving || this.starting || Boolean(fade?.isRunning && fade.direction !== false);
+  }
+
   /** Cycle through the shipped expedition biomes without clearing the species. */
   toggleBiome(): void {
-    if (this.starting) return;
-    if (this.cameras.main.fadeEffect?.isRunning) return;
+    if (this.isFadingOut()) return;
     const index = SHIPPED_BIOMES.indexOf(this.selectedBiome);
     this.selectedBiome = SHIPPED_BIOMES[(index + 1) % SHIPPED_BIOMES.length];
     this.refreshBiomeToggle();
@@ -177,7 +190,8 @@ export class CharacterSelectScene extends Phaser.Scene {
   }
 
   private backToMenu(): void {
-    if (this.cameras.main.fadeEffect?.isRunning) return;
+    if (this.isFadingOut()) return;
+    this.leaving = true;
     this.cameras.main.fadeOut(300);
     this.cameras.main.once('camerafadeoutcomplete', () => {
       this.scene.start(SCENE_KEYS.MENU);
@@ -190,6 +204,7 @@ export class CharacterSelectScene extends Phaser.Scene {
     // Fade in
     this.cameras.main.fadeIn(300);
     this.starting = false;
+    this.leaving = false;
     // Phaser reuses scene instances. A previous selection must not leak into
     // the rebuilt canvas or the portrait companion panel.
     this.selectedDinosaur = null;
@@ -471,8 +486,7 @@ export class CharacterSelectScene extends Phaser.Scene {
 
   /** Non-wrapping page change: clears the stale selection but keeps the biome. */
   private changePage(delta: number): void {
-    if (this.starting) return;
-    if (this.cameras.main.fadeEffect?.isRunning) return;
+    if (this.isFadingOut()) return;
     const target = this.currentPage + delta;
     if (target < 0 || target >= this.pageCount) return;
     this.currentPage = target;
@@ -756,8 +770,7 @@ export class CharacterSelectScene extends Phaser.Scene {
   private selectDinosaur(dinosaur: DinosaurType): void {
     // Once the run is starting the saved species and the scene-start payload
     // are fixed; a late tap must not change either during the fade.
-    if (this.starting) return;
-    if (this.cameras.main.fadeEffect?.isRunning) return;
+    if (this.isFadingOut()) return;
     // The same eligibility check is used by click, portrait action and Start.
     const dino = ALL_SPECIES.find((candidate) => candidate.id === dinosaur);
     if (!dino || !this.isSelectable(dino)) return;
@@ -868,8 +881,8 @@ export class CharacterSelectScene extends Phaser.Scene {
   private startRun(): void {
     // Back already guards against a fade in progress; Start must do the same
     // so the two cannot both fire a scene start off one transition.
-    if (this.cameras.main.fadeEffect?.isRunning) return;
-    if (!this.selectedDinosaur || this.starting) return;
+    if (this.isFadingOut()) return;
+    if (!this.selectedDinosaur) return;
     const dino = ALL_SPECIES.find((candidate) => candidate.id === this.selectedDinosaur);
     if (!dino || !this.isSelectable(dino)) return;
     this.starting = true;

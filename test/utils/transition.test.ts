@@ -6,6 +6,8 @@ function makeScene(): FadeScene & {
   fadeOut: ReturnType<typeof vi.fn>;
   fadeIn: ReturnType<typeof vi.fn>;
   once: ReturnType<typeof vi.fn>;
+  cameraOff: ReturnType<typeof vi.fn>;
+  eventsOff: ReturnType<typeof vi.fn>;
   start: ReturnType<typeof vi.fn>;
   eventsOnce: ReturnType<typeof vi.fn>;
   completeFade: () => void;
@@ -23,14 +25,22 @@ function makeScene(): FadeScene & {
   eventsOnce.mockImplementation((_event: string, cb: () => void) => {
     onShutdown = cb;
   });
+  const cameraOff = vi.fn((_event: string, _cb: () => void) => {
+    onComplete = undefined;
+  });
+  const eventsOff = vi.fn((_event: string, _cb: () => void) => {
+    onShutdown = undefined;
+  });
   const start = vi.fn();
   return {
-    cameras: { main: { fadeOut, fadeIn, once } },
+    cameras: { main: { fadeOut, fadeIn, once, off: cameraOff } },
     scene: { start },
-    events: { once: eventsOnce },
+    events: { once: eventsOnce, off: eventsOff },
     fadeOut,
     fadeIn,
     once,
+    cameraOff,
+    eventsOff,
     start,
     eventsOnce,
     completeFade: () => onComplete?.(),
@@ -116,6 +126,27 @@ describe('fadeToScene', () => {
     scene.completeFade();
     expect(scene.start).toHaveBeenCalledTimes(1);
     expect(scene.start).toHaveBeenCalledWith('MenuScene', undefined);
+  });
+
+  it('does not fire a stale start after shutdown mid-fade', () => {
+    const scene = makeScene();
+    fadeToScene(scene, 'RewardsScene');
+    scene.shutdown();
+    expect(scene.cameraOff).toHaveBeenCalledWith('camerafadeoutcomplete', expect.any(Function));
+    // Even a late fade-complete event must not start the stale destination.
+    scene.completeFade();
+    expect(scene.start).not.toHaveBeenCalled();
+  });
+
+  it('detaches the shutdown listener when the fade completes normally', () => {
+    const scene = makeScene();
+    fadeToScene(scene, 'MapScene');
+    scene.completeFade();
+    expect(scene.eventsOff).toHaveBeenCalledWith('shutdown', expect.any(Function));
+    expect(scene.start).toHaveBeenCalledTimes(1);
+    // A shutdown after completion must not cancel or re-fire anything.
+    scene.shutdown();
+    expect(scene.start).toHaveBeenCalledTimes(1);
   });
 
   it('clamps long durations to the shared fade budget', () => {

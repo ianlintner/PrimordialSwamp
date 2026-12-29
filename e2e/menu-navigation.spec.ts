@@ -42,21 +42,108 @@ async function installFakeGamepad(page: Page): Promise<void> {
   });
 }
 
-/** Press and release one gamepad button inside the page for ~60ms (one tick). */
+/**
+ * Press and release one gamepad button inside the page. A plain timer can
+ * finish between two Phaser update ticks (or inside the shared helper's
+ * post-install arming window), so both the press and the release are
+ * synchronized with the scene's own `update` event: the button stays held
+ * until at least one update observes it pressed, then is released until an
+ * update observes it unpressed. The next `A` is therefore always a fresh
+ * rising edge.
+ */
 async function tapPad(page: Page, index: number): Promise<void> {
   await page.evaluate(
     ({ index }) =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
         const pad = (window as any).__psPad;
-        pad.buttons[index] = { pressed: true, value: 1, touched: true };
-        setTimeout(() => {
+        // The tap belongs to whichever scene is currently stepping (Menu,
+        // Settings, Rest, Map, Combat...). A dormant scene's emitter never
+        // fires `update`, so synchronize on the first active scene.
+        const scene = (window as any).__psGame.scene.getScenes(true)
+          .find((candidate: any) => candidate?.events?.once);
+        const events = scene?.events;
+        if (!events?.once) {
+          reject(new Error('cannot synchronize a gamepad tap: no active scene update event'));
+          return;
+        }
+        const timeout = setTimeout(() => {
           pad.buttons[index] = { pressed: false, value: 0, touched: false };
-          resolve();
-        }, 60);
+          pad.timestamp = window.performance.now();
+          reject(new Error('gamepad tap was not observed by a scene update'));
+        }, 2000);
+        // Phaser's GamepadPlugin syncs the raw pad into its wrapper one
+        // frame late (and only when `timestamp` is fresh), so hold until
+        // the SECOND update after pressing: that is the first tick where
+        // menuNavigation can observe the pressed state as a rising edge.
+        pad.buttons[index] = { pressed: true, value: 1, touched: true };
+        pad.timestamp = window.performance.now();
+        events.once('update', () => {
+          events.once('update', () => {
+            // ...then release. The press may itself have transitioned the
+            // scene, which shuts its event emitter down before another
+            // UPDATE fires, so observe the release opportunistically and
+            // resolve either way.
+            pad.buttons[index] = { pressed: false, value: 0, touched: false };
+            pad.timestamp = window.performance.now();
+            let settled = false;
+            const settle = () => {
+              if (!settled) {
+                settled = true;
+                clearTimeout(timeout);
+                resolve();
+              }
+            };
+            events.once('update', settle);
+            setTimeout(settle, 150);
+          });
+        });
       }),
     { index }
   );
-  await page.waitForTimeout(140);
+}
+
+/**
+ * Wait until the scene has processed at least `count` update ticks with the
+ * pad fully neutral, after the shared helper's 180 ms arming window. The
+ * helper records every button state (without activating) while
+ * `performance.now() - armedAt < 180` (src/input/menuNavigation.ts onUpdate)
+ * and only primes on the first update after that window, so counting frames
+ * blindly from helper entry can still land a tap inside the priming update
+ * and swallow it. This helper therefore waits 180 ms from its own entry
+ * (the scene's navigation was installed before the caller reached this wait,
+ * so that window is a conservative superset of the helper's) and only then
+ * counts neutral updates, advancing the helper past its priming frame so the
+ * next tap is a fresh rising edge regardless of frame cadence.
+ */
+async function waitNeutralFrames(page: Page, sceneKey: string, count = 2): Promise<void> {
+  await page.evaluate(
+    ({ sceneKey, count }) =>
+      new Promise<void>((resolve, reject) => {
+        const scene = (window as any).__psGame.scene.getScene(sceneKey);
+        const events = scene?.events;
+        if (!events?.once) {
+          reject(new Error(`cannot wait for neutral frames: no update event on ${sceneKey}`));
+          return;
+        }
+        const ARM_WINDOW_MS = 180;
+        const startedAt = window.performance.now();
+        let seen = 0;
+        const onUpdate = (): void => {
+          // Updates inside the arming window only record button state; do
+          // not count them toward the priming frame.
+          if (window.performance.now() - startedAt < ARM_WINDOW_MS) {
+            events.once('update', onUpdate);
+            return;
+          }
+          seen += 1;
+          if (seen >= count) resolve();
+          else events.once('update', onUpdate);
+        };
+        events.once('update', onUpdate);
+        setTimeout(() => reject(new Error(`neutral frames not observed on ${sceneKey}`)), 5000);
+      }),
+    { sceneKey, count }
+  );
 }
 
 async function focusedId(page: Page, sceneKey: string): Promise<string | undefined> {
@@ -83,9 +170,14 @@ async function startRunWithFossils(page: Page, fossils: number): Promise<void> {
   await page.waitForTimeout(700);
   await page.keyboard.press('Enter');
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(900);
+  // Wait for the shared navigation to be live instead of assuming a fixed
+  // fade duration (entry fadeIn can take >900ms under software WebGL).
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
+  // menuNavigation ignores confirm for 180ms after install; let that window
+  // pass before the first gamepad/keyboard activate so it is never swallowed.
+  await page.waitForTimeout(250);
   await page.keyboard.press('Enter'); // select first card
-  await focusItem(page, 'CharacterSelectScene', 'species-start', false);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await page.keyboard.press('Enter');
   // First-run field guide: dismiss it (Enter), then fund the saved run.
   await expect
@@ -243,9 +335,10 @@ test('modal guard: keyboard/gamepad under the field guide never moves the paused
   await page.waitForTimeout(700);
   await page.keyboard.press('Enter');
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(900);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
+  await page.waitForTimeout(250); // menuNavigation's 180ms confirm arm window
   await page.keyboard.press('Enter');
-  await focusItem(page, 'CharacterSelectScene', 'species-start', false);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await page.keyboard.press('Enter');
   await waitForScene(page, 'HowToScene');
   await page.waitForTimeout(500);
@@ -361,11 +454,16 @@ test('combat: gamepad A performs the focused action after reaching turn 1', asyn
   await page.goto(`/?seed=${SEED}`);
   await waitForScene(page, 'MenuScene');
   await page.waitForTimeout(800);
+  await waitNeutralFrames(page, 'MenuScene');
   await tapPad(page, 0); // START NEW RUN
   await waitForScene(page, 'CharacterSelectScene');
-  await page.waitForTimeout(900);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBeTruthy();
+  // waitNeutralFrames waits out the helper's 180 ms arm window and then
+  // counts post-window neutral updates, so the next A is a real rising edge
+  // (not a state recorded during arming or consumed by the priming frame).
+  await waitNeutralFrames(page, 'CharacterSelectScene');
   await tapPad(page, 0); // select first card
-  await focusItem(page, 'CharacterSelectScene', 'species-start', true);
+  await expect.poll(() => focusedId(page, 'CharacterSelectScene')).toBe('species-start');
   await tapPad(page, 0); // START RUN
   // First-run field guide: dismiss with gamepad A, not a keyboard press.
   await waitForScene(page, 'HowToScene');

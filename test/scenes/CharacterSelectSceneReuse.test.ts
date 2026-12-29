@@ -101,12 +101,15 @@ function withMeta(unlocked: string[], queue: string[] = []): void {
 function makeScene(): any {
   const scene: any = new CharacterSelectScene();
   let fadeRunning = false;
+  let fadeDirection: boolean | undefined;
   const fadeHandlers: Record<string, Function[]> = {};
   scene.cameras = { main: {
-    fadeIn: vi.fn(),
-    fadeOut: vi.fn(() => { fadeRunning = true; }),
+    fadeIn: vi.fn(() => { fadeRunning = true; fadeDirection = false; }),
+    fadeOut: vi.fn(() => { fadeRunning = true; fadeDirection = true; }),
     once: vi.fn((event: string, handler: Function) => { (fadeHandlers[event] ??= []).push(handler); }),
-    get fadeEffect() { return { get isRunning() { return fadeRunning; } }; }
+    get fadeEffect() {
+      return { get isRunning() { return fadeRunning; }, get direction() { return fadeDirection; } };
+    }
   } };
   scene.input = { keyboard: { on: vi.fn() } };
   const killed: any[] = [];
@@ -150,6 +153,7 @@ function makeScene(): any {
   scene.fireShutdown = () => (eventHandlers.shutdown ?? []).forEach((fn) => fn());
   scene.finishFade = () => {
     fadeRunning = false;
+    fadeDirection = undefined;
     (fadeHandlers['camerafadeoutcomplete'] ?? []).forEach((fn) => fn());
   };
   return scene;
@@ -201,6 +205,127 @@ describe('CharacterSelectScene reused-instance safety', () => {
     expect(scene.getPortraitBinding()().selectedAction, 'species locked while starting').toBe(saved);
     scene.finishFade();
     expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: starters[0].id });
+  });
+
+  it('accepts every action while the entry fadeIn is still running', () => {
+    withMeta(eligibleIds);
+    const scene = makeScene();
+    scene.create();
+    // Real Phaser fadeIn sets isRunning with direction === false. The stub's
+    // create() call already left that state in place: no finishFade() here.
+    expect(scene.cameras.main.fadeEffect.isRunning, 'entry fade is live').toBe(true);
+    expect(scene.cameras.main.fadeEffect.direction, 'entry fade direction').toBe(false);
+
+    pickSpecies(scene, starters[0].id);
+    expect(scene.getPortraitBinding()().selectedAction, 'species picked mid-entry-fade').toBeTruthy();
+    expect(startAction(scene).enabled, 'Start live mid-entry-fade').toBe(true);
+
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    expect(scene.getPortraitBinding()().decision, 'biome toggled mid-entry-fade').toContain('Fern Prairies');
+
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    expect(scene.getPortraitBinding()().decision, 'paged mid-entry-fade').toContain('Page 2/5');
+
+    // Paging clears the selection, so return to page 1 and pick again.
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_prev')!.activate();
+    pickSpecies(scene, starters[1].id);
+    startAction(scene).activate();
+    expect(scene.scene.start, 'run started mid-entry-fade').not.toHaveBeenCalled();
+    scene.finishFade();
+    expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: starters[1].id });
+  });
+
+  it('locks all five actions once Back starts an outgoing fadeOut', () => {
+    startNewRun.mockClear();
+    withMeta(eligibleIds);
+    const scene = makeScene();
+    scene.create();
+    scene.finishFade();
+
+    // Start initially enabled: a live selection and a non-default biome, so
+    // every handler below would visibly change state if the guard leaked.
+    pickSpecies(scene, starters[0].id);
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    expect(startAction(scene).enabled).toBe(true);
+    expect(scene.getPortraitBinding()().decision).toContain('Fern Prairies');
+
+    const fadeOutCalls = scene.cameras.main.fadeOut.mock.calls.length;
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'back')!.activate();
+    expect(scene.cameras.main.fadeEffect.isRunning).toBe(true);
+    expect(scene.cameras.main.fadeEffect.direction).toBe(true);
+
+    // Every handler must refuse while the exit fade runs.
+    pickSpecies(scene, starters[1].id);
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    startAction(scene).activate();
+    // A second Back must not queue a second transition either.
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'back')!.activate();
+
+    const after = scene.getPortraitBinding()();
+    expect(after.selectedAction, 'live selection locked during fadeOut').toBe(`species_${starters[0].id}`);
+    expect(after.decision, 'live biome locked during fadeOut').toContain('Fern Prairies');
+    expect(after.decision, 'live page locked during fadeOut').toContain('Page 1/5');
+    expect(startNewRun, 'Start must not save during a Back fade').not.toHaveBeenCalled();
+    expect(scene.scene.start, 'no destination before the fade completes').not.toHaveBeenCalled();
+    expect(scene.cameras.main.fadeOut.mock.calls.length, 'exactly one exit fade queued').toBe(fadeOutCalls + 1);
+    scene.finishFade();
+    expect(scene.scene.start).toHaveBeenCalledTimes(1);
+    expect(scene.scene.start).toHaveBeenCalledWith('MenuScene');
+  });
+
+  it('locks all five actions once Start starts an outgoing fadeOut', () => {
+    startNewRun.mockClear();
+    withMeta(eligibleIds);
+    const scene = makeScene();
+    scene.create();
+    scene.finishFade();
+    pickSpecies(scene, starters[0].id);
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    expect(startAction(scene).enabled).toBe(true);
+    startAction(scene).activate();
+
+    expect(scene.cameras.main.fadeEffect.isRunning, 'start fade is live').toBe(true);
+    expect(scene.cameras.main.fadeEffect.direction).toBe(true);
+
+    // Every handler must refuse while the start fade runs; assert live
+    // selection/biome/page, not just the captured payload.
+    pickSpecies(scene, starters[1].id);
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'biome_toggle')!.activate();
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'page_next')!.activate();
+    startAction(scene).activate();
+    scene.getPortraitBinding()().actions.find((a: any) => a.id === 'back')!.activate();
+
+    const after = scene.getPortraitBinding()();
+    expect(after.selectedAction, 'live selection locked during start fade').toBe(`species_${starters[0].id}`);
+    expect(after.decision, 'live biome locked during start fade').toContain('Fern Prairies');
+    expect(after.decision, 'live page locked during start fade').toContain('Page 1/5');
+    expect(startNewRun, 'exactly one saved run').toHaveBeenCalledTimes(1);
+    expect(startNewRun.mock.calls[0][0]).toBe(starters[0].id);
+    expect(startNewRun.mock.calls[0][2]).toBe('fern_prairies');
+    expect(scene.cameras.main.fadeOut).toHaveBeenCalledTimes(1);
+    expect(scene.scene.start, 'no destination before the fade completes').not.toHaveBeenCalled();
+    scene.finishFade();
+    expect(scene.scene.start).toHaveBeenCalledTimes(1);
+    expect(scene.scene.start).toHaveBeenCalledWith('MapScene', { dinosaur: starters[0].id });
+  });
+
+  it('treats a directionless running fade stub as outgoing', () => {
+    withMeta(starters.map((d) => d.id));
+    const scene = makeScene();
+    scene.create();
+    scene.finishFade();
+    // Legacy stubs expose isRunning without a direction field.
+    let legacyRunning = true;
+    Object.defineProperty(scene.cameras.main, 'fadeEffect', {
+      configurable: true,
+      get: () => ({ get isRunning() { return legacyRunning; } })
+    });
+    pickSpecies(scene, starters[0].id);
+    expect(scene.getPortraitBinding()().selectedAction, 'legacy stub still blocks').toBeUndefined();
+    legacyRunning = false;
+    pickSpecies(scene, starters[0].id);
+    expect(scene.getPortraitBinding()().selectedAction, 'actions resume after stub fade').toBeTruthy();
   });
 
   it('creates starter cards before any new interactive control and keeps Coastal preselected', () => {
