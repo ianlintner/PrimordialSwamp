@@ -1,0 +1,191 @@
+/**
+ * Pure Phaser scene quiesce-and-restart coordination.
+ *
+ * Kept free of Playwright and Phaser imports so Vitest can unit-test every
+ * scene-queue race (test/e2e/sceneRestart.test.ts) and e2e/helpers.ts can
+ * drive the live browser game with the exact same state machine.
+ */
+
+/**
+ * Phaser 3 Scene status constants that represent an inactive scene:
+ * 0 = PENDING, 8 = SHUTDOWN, 9 = DESTROYED.
+ * Every other status (INIT, START, LOADING, CREATING, RUNNING, PAUSED,
+ * SLEEPING) means the scene is live or mid-transition and must be stopped.
+ */
+export const INACTIVE_SCENE_STATUSES = [0, 8, 9] as const;
+
+export interface QuiesceScene {
+  scene: {
+    key: string;
+    isActive?: () => boolean;
+    isPaused?: () => boolean;
+    isSleeping?: () => boolean;
+    stop?: (key?: string) => unknown;
+  };
+  sys?: {
+    settings?: {
+      key?: string;
+      status?: number;
+    };
+  };
+  time?: {
+    removeAllEvents?: () => unknown;
+  };
+  tweens?: {
+    killAll?: () => unknown;
+  };
+  cameras?: {
+    main?: {
+      off?: (event: string) => unknown;
+    };
+  };
+}
+
+export interface QuiesceGame {
+  isPaused?: boolean;
+  resume?: () => unknown;
+  scene: {
+    scenes?: QuiesceScene[];
+    _queue?: unknown[];
+    getScenes?: (isActive?: boolean) => QuiesceScene[];
+    stop: (key: string) => unknown;
+    start: (key: string, data?: object) => unknown;
+  };
+}
+
+export interface QuiesceResult {
+  liveKeys: string[];
+  stoppedKeys: string[];
+  pendingQueueLength: number;
+}
+
+export interface SceneRestartDriver {
+  quiesceOnce: () => Promise<QuiesceResult>;
+  nextFrame: () => Promise<void>;
+  startScene: (key: string, data?: object) => Promise<void>;
+  getActiveScenes: () => Promise<string[]>;
+  now?: () => number;
+}
+
+export interface SceneRestartOptions {
+  /** Consecutive quiet animation frames required before starting the target. Default: 2. */
+  quietFrames?: number;
+  /** Consecutive animation frames where active scenes equal strictly `[key]`. Default: 2. */
+  settleFrames?: number;
+  /**
+   * When true (default), assert active scenes settle to strictly `[key]`.
+   * Pass false when starting a scene that redirects immediately on create
+   * (such as RestScene redirecting to MapScene/HowToScene).
+   */
+  waitForExclusive?: boolean;
+  /** Overall timeout in milliseconds. Default: 15_000. */
+  timeoutMs?: number;
+}
+
+export function isSceneLive(scene: QuiesceScene): boolean {
+  const status = scene.sys?.settings?.status;
+  if (typeof status === 'number') {
+    return !(INACTIVE_SCENE_STATUSES as readonly number[]).includes(status);
+  }
+  return Boolean(
+    scene.scene?.isActive?.() ||
+      scene.scene?.isPaused?.() ||
+      scene.scene?.isSleeping?.()
+  );
+}
+
+/**
+ * Perform one quiesce pass against a Phaser-like game instance:
+ * - Resume the game loop if paused so scene shutdown queues can drain.
+ * - Clear timers, tweens and fade-out completion listeners on every live
+ *   scene (running, paused, sleeping or mid-boot) and stop it.
+ * - Report which keys were live/stopped plus any queued SceneManager ops.
+ */
+export function quiesceGameOnce(game: QuiesceGame): QuiesceResult {
+  if (game.isPaused) {
+    game.resume?.();
+  }
+
+  const registered = Array.isArray(game.scene.scenes)
+    ? [...game.scene.scenes]
+    : [...(game.scene.getScenes?.(false) ?? game.scene.getScenes?.(true) ?? [])];
+
+  const liveKeys: string[] = [];
+  const stoppedKeys: string[] = [];
+
+  for (const scene of registered) {
+    if (!scene || !isSceneLive(scene)) continue;
+    const key = scene.scene?.key ?? scene.sys?.settings?.key;
+    if (!key) continue;
+    liveKeys.push(key);
+    scene.time?.removeAllEvents?.();
+    scene.tweens?.killAll?.();
+    scene.cameras?.main?.off?.('camerafadeoutcomplete');
+    game.scene.stop(key);
+    stoppedKeys.push(key);
+  }
+
+  const pendingQueueLength = Array.isArray(game.scene._queue) ? game.scene._queue.length : 0;
+  return { liveKeys, stoppedKeys, pendingQueueLength };
+}
+
+/**
+ * Stop every live scene, drain animation frames until no queued or late-booting
+ * scene wakes across `quietFrames` consecutive frames, start `key`, and
+ * (unless `waitForExclusive` is false) verify strictly `[key]` stays active.
+ */
+export async function restartAtSceneWithDriver(
+  driver: SceneRestartDriver,
+  key: string,
+  data?: object,
+  options: SceneRestartOptions = {}
+): Promise<void> {
+  const quietFrames = options.quietFrames ?? 2;
+  const settleFrames = options.settleFrames ?? 2;
+  const waitForExclusive = options.waitForExclusive ?? true;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const now = driver.now ?? (() => Date.now());
+  const deadline = now() + timeoutMs;
+
+  let consecutiveQuiet = 0;
+  let lastQuiesce: QuiesceResult = { liveKeys: [], stoppedKeys: [], pendingQueueLength: 0 };
+
+  while (consecutiveQuiet < quietFrames) {
+    lastQuiesce = await driver.quiesceOnce();
+    if (lastQuiesce.liveKeys.length === 0 && lastQuiesce.pendingQueueLength === 0) {
+      consecutiveQuiet += 1;
+      if (consecutiveQuiet >= quietFrames) break;
+    } else {
+      consecutiveQuiet = 0;
+    }
+    if (now() > deadline) {
+      throw new Error(
+        `Timed out waiting for scenes to stop before starting ${key}: ` +
+          `live=[${lastQuiesce.liveKeys.join(', ')}] queued=${lastQuiesce.pendingQueueLength}`
+      );
+    }
+    await driver.nextFrame();
+  }
+
+  await driver.startScene(key, data);
+  if (!waitForExclusive) return;
+
+  let consecutiveExclusive = 0;
+  let lastActive: string[] = [];
+
+  while (consecutiveExclusive < settleFrames) {
+    lastActive = await driver.getActiveScenes();
+    if (lastActive.length === 1 && lastActive[0] === key) {
+      consecutiveExclusive += 1;
+      if (consecutiveExclusive >= settleFrames) return;
+    } else {
+      consecutiveExclusive = 0;
+    }
+    if (now() > deadline) {
+      throw new Error(
+        `Expected exclusively [${key}] to be active after restart, got [${lastActive.join(', ')}]`
+      );
+    }
+    await driver.nextFrame();
+  }
+}

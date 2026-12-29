@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { existsSync, mkdirSync } from 'node:fs';
-import { clickWhere, dismissHowTo, waitForScene, capture as captureHelper } from './helpers';
+import {
+  clickWhere,
+  dismissHowTo,
+  restartAtScene,
+  waitForScene,
+  capture as captureHelper
+} from './helpers';
 
 /**
  * PS-LOOK 5/5 visual gate: nine scenes at three viewports, 27 named PNGs.
@@ -55,15 +61,7 @@ async function shoot(page: Page, scene: SceneName, size: Size): Promise<void> {
 
 /** Start a scene directly with the same data the real transitions pass. */
 async function goToScene(page: Page, key: string, data?: Record<string, unknown>): Promise<void> {
-  await page.evaluate(
-    ({ key, data }) => {
-      const game = (window as any).__psGame;
-      for (const scene of game.scene.getScenes(true) as any[]) scene.scene.stop();
-      game.scene.start(key, data);
-    },
-    { key, data }
-  );
-  await waitForScene(page, key);
+  await restartAtScene(page, key, data);
 }
 
 async function reachMap(page: Page, size: Size): Promise<void> {

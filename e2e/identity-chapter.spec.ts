@@ -8,7 +8,9 @@ import {
   clickWhere,
   dismissHowTo,
   gameSnapshot,
+  restartAtScene,
   tapWhere,
+  waitAndClickWhere,
   waitForScene
 } from './helpers';
 
@@ -204,21 +206,12 @@ async function openCodex(page: Page, phone: boolean): Promise<void> {
 }
 
 /**
- * Stop whatever is active and start a scene from a clean tick.
- *
- * Phaser reuses scene instances: calling scene.stop() and scene.start() for
- * the SAME scene in one tick leaves it inactive (its queued shutdown wins).
- * Stopping first, waiting a frame, then starting is the reliable recipe.
+ * Stop every live scene, drain any queued/late-booting transitions (such as
+ * CombatScene.victory()'s delayed fade into RewardsScene), and start `key`
+ * exclusively.
  */
 async function restartAt(page: Page, key: string, data?: object): Promise<void> {
-  await page.evaluate(() => {
-    const game = (window as any).__psGame;
-    for (const scene of game.scene.getScenes(true) as any[]) scene.scene.stop();
-  });
-  await page.waitForTimeout(250);
-  await page.evaluate(({ key, data }) => {
-    (window as any).__psGame.scene.start(key, data);
-  }, { key, data });
+  await restartAtScene(page, key, data);
 }
 
 test('identity chapter: desktop kits, coastal ability combat and Fern Prairies art', async ({ page }) => {
@@ -520,6 +513,84 @@ test('identity chapter [phone]: kit reading and volcanic portrait', async ({ pag
       !existsSync(join(ARTIFACT_DIR, name)));
     expect(missing, 'all eight named chapter captures exist').toEqual([]);
   }
+  expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('identity chapter: restartAt after CombatScene victory never leaks RewardsScene over MenuScene', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openGame(page, DESKTOP);
+
+  const combatPayload = {
+    dinosaur: 'deinonychus', nodeType: 'combat', nodeId: '0-0',
+    traits: [], enemy: 'compsognathus_pack', depth: 1
+  };
+
+  // 1. Immediate restart while CombatScene.victory()'s 1500ms delayedCall is pending.
+  await restartAt(page, 'CombatScene', combatPayload);
+  await expect.poll(async () => page.evaluate(() =>
+    (window as any).__psGame.scene.getScene('CombatScene')?.playerCanAct === true
+  )).toBe(true);
+  await page.evaluate(() => {
+    const s = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    s.enemy.hp = 1;
+  });
+  await waitAndClickWhere(page, 'ATTACK', (c) => c.scene === 'CombatScene' && c.parentName === 'btn_attack');
+  await expect.poll(async () => page.evaluate(() =>
+    (window as any).__psGame.scene.getScene('CombatScene')?.enemy?.hp ?? -1
+  )).toBe(0);
+  await restartAt(page, 'MenuScene');
+  // Wait past the original 1500ms delayedCall + 200ms fadeOut window to prove it was cancelled.
+  await page.waitForTimeout(2000);
+  expect((await gameSnapshot(page)).scenes, 'no late RewardsScene after cancelled victory timer')
+    .toEqual(['MenuScene']);
+
+  // 2. Overlap race: let CombatScene.victory() reach its fadeOut / RewardsScene
+  //    transition, then call restartAt('MenuScene').
+  await restartAt(page, 'CombatScene', combatPayload);
+  await expect.poll(async () => page.evaluate(() =>
+    (window as any).__psGame.scene.getScene('CombatScene')?.playerCanAct === true
+  )).toBe(true);
+  await page.evaluate(() => {
+    const s = (window as any).__psGame.scene.getScene('CombatScene') as any;
+    s.enemy.hp = 1;
+  });
+  await waitAndClickWhere(page, 'ATTACK', (c) => c.scene === 'CombatScene' && c.parentName === 'btn_attack');
+  await expect.poll(async () => page.evaluate(() => {
+    const game = (window as any).__psGame;
+    const combat = game.scene.getScene('CombatScene') as any;
+    const active = (game.scene.getScenes(true) as any[]).map((s) => s.scene.key);
+    const fadeOutRunning = Boolean(
+      combat?.cameras?.main?.fadeEffect?.isRunning &&
+      combat?.cameras?.main?.fadeEffect?.direction === true
+    );
+    return fadeOutRunning || active.includes('RewardsScene');
+  }), { timeout: 10_000, message: 'victory timer triggered fadeOut or RewardsScene' }).toBe(true);
+  await restartAt(page, 'MenuScene');
+  await page.waitForTimeout(600);
+  expect((await gameSnapshot(page)).scenes, 'strictly MenuScene after victory fade/rewards overlap')
+    .toEqual(['MenuScene']);
+
+  // 3. Exact queued-start race: queue start('RewardsScene') from inside Phaser's
+  //    SceneManager.update() (isProcessing === true) right before restartAt('MenuScene'),
+  //    then verify MenuScene is unobstructed and START NEW RUN reaches CharacterSelectScene.
+  await restartAt(page, 'CombatScene', combatPayload);
+  await page.evaluate(() => {
+    const game = (window as any).__psGame;
+    const combat = game.scene.getScene('CombatScene') as any;
+    combat.events.once('update', () => {
+      combat.scene.start('RewardsScene', {
+        dinosaur: 'deinonychus', nodeId: '0-0', enemyName: 'Compsognathus Pack',
+        fossilsEarned: 5, experienceGained: 10, combatTurns: 1
+      });
+    });
+  });
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await restartAt(page, 'MenuScene');
+  await page.waitForTimeout(900);
+  expect((await gameSnapshot(page)).scenes, 'strictly MenuScene after queued RewardsScene start')
+    .toEqual(['MenuScene']);
+  await startNewRun(page, false);
+  expect((await gameSnapshot(page)).scenes).toEqual(['CharacterSelectScene']);
   expect(errors, `no browser errors: ${errors.join(' | ')}`).toEqual([]);
 });
 
