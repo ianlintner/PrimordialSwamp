@@ -262,18 +262,30 @@ describe('restartAtSceneWithDriver', () => {
       // Simulate an unexpected co-active scene leaking right after start.
       harness.scenes.RewardsScene.status = STATUS.RUNNING;
     };
+    // Deterministic fake clock: the deadline advances only on simulated frames,
+    // so the settle phase genuinely runs multiple reads/frames before rejecting.
+    // A wall-clock spin here could trip the deadline on the first read and pass
+    // without exercising the settle loop (review Round 2).
+    let clock = 0;
     let settleReads = 0;
-    const driver = harness.createDriver();
+    let settleFrames = 0;
+    const driver = harness.createDriver(() => clock);
     driver.getActiveScenes = async () => {
       settleReads += 1;
       return harness.game.scene.getScenes(true).map((s) => s.scene.key);
+    };
+    driver.nextFrame = async () => {
+      settleFrames += 1;
+      clock += 10;
+      harness.stepFrame();
     };
 
     await expect(
       restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 100 })
     ).rejects.toThrow(/Timed out waiting for exclusive settle/);
     expect(harness.scenes.MenuScene.startCalls.length, 'target scene was started before settle').toBe(1);
-    expect(settleReads, 'settle phase actually read active scenes').toBeGreaterThan(0);
+    expect(settleReads, 'settle phase actually read active scenes').toBeGreaterThan(1);
+    expect(settleFrames, 'settle phase actually drained frames').toBeGreaterThan(0);
     expect(harness.scenes.RewardsScene.status, 'leaked co-active scene remained active').toBe(STATUS.RUNNING);
   });
 
@@ -384,23 +396,27 @@ describe('restartAtSceneWithDriver', () => {
     harness.game.scene.stop = () => {
       // Simulate a stuck scene that ignores stop().
     };
+    // Deterministic fake clock: only simulated frames advance time, so the
+    // quiesce loop performs several stop passes and frame drains before the
+    // deadline trips. Whichever deadline check fires then is fixed, not timing.
+    let clock = 0;
     let quiesceCalls = 0;
     let frameCalls = 0;
-    const driver = harness.createDriver();
+    const driver = harness.createDriver(() => clock);
     const originalQuiesce = driver.quiesceOnce;
     driver.quiesceOnce = async () => {
       quiesceCalls += 1;
       return originalQuiesce();
     };
-    const originalNextFrame = driver.nextFrame;
-    driver.nextFrame = async (timeoutMs) => {
+    driver.nextFrame = async () => {
       frameCalls += 1;
-      return originalNextFrame(timeoutMs);
+      clock += 10;
+      harness.stepFrame();
     };
 
     await expect(
       restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 100 })
-    ).rejects.toThrow(/Timed out waiting for scenes to stop/);
+    ).rejects.toThrow(/Timed out quiescing scenes before starting MenuScene \(timeoutMs=100\)/);
     expect(quiesceCalls, 'quiesce phase actually re-stopped the stuck scene').toBeGreaterThan(1);
     expect(frameCalls, 'quiesce phase actually drained frames').toBeGreaterThan(0);
     expect(harness.scenes.MenuScene.startCalls, 'target never started while a scene was stuck').toHaveLength(0);
