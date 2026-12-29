@@ -299,6 +299,50 @@ describe('restartAtSceneWithDriver', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
+  it('awaits an async onFirstQuiesce before draining frames', async () => {
+    const harness = makeFakePhaser(['MenuScene', 'CombatScene', 'RewardsScene']);
+    harness.scenes.CombatScene.status = STATUS.RUNNING;
+    harness.queue.push({ op: 'start', keyA: 'RewardsScene' });
+    let hookCompleted = false;
+    await restartAtSceneWithDriver(harness.createDriver(), 'MenuScene', undefined, {
+      onFirstQuiesce: async (result) => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        hookCompleted = true;
+        expect(result.pendingQueueOps).toContain('start:RewardsScene');
+      }
+    });
+    expect(hookCompleted).toBe(true);
+    expect(harness.game.scene.getScenes(true).map((s) => s.scene.key)).toEqual(['MenuScene']);
+  });
+
+  it('bounds a stalled quiesceOnce against the overall timeout', async () => {
+    const harness = makeFakePhaser(['MenuScene', 'CombatScene']);
+    harness.scenes.CombatScene.status = STATUS.RUNNING;
+    const driver = harness.createDriver();
+    driver.quiesceOnce = () => new Promise<never>(() => {}); // never resolves
+    const started = Date.now();
+    await expect(
+      restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 50 })
+    ).rejects.toThrow(/Timed out quiescing scenes/);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('bounds a stalled startScene and getActiveScenes against the overall timeout', async () => {
+    const harness = makeFakePhaser(['MenuScene', 'CombatScene']);
+    harness.scenes.CombatScene.status = STATUS.RUNNING;
+    const stalledStart = harness.createDriver();
+    stalledStart.startScene = () => new Promise<never>(() => {});
+    await expect(
+      restartAtSceneWithDriver(stalledStart, 'MenuScene', undefined, { timeoutMs: 50 })
+    ).rejects.toThrow(/Timed out starting target scene/);
+
+    const stalledSettle = harness.createDriver();
+    stalledSettle.getActiveScenes = () => new Promise<never>(() => {});
+    await expect(
+      restartAtSceneWithDriver(stalledSettle, 'MenuScene', undefined, { timeoutMs: 50 })
+    ).rejects.toThrow(/Timed out waiting for exclusive settle/);
+  });
+
   it('supports waitForExclusive: false for scenes that redirect on boot', async () => {
     const harness = makeFakePhaser(['MenuScene', 'RestScene', 'MapScene']);
     harness.scenes.MenuScene.status = STATUS.RUNNING;

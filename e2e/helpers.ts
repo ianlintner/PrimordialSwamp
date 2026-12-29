@@ -149,19 +149,20 @@ export async function restartAtScene(
           : undefined;
         return { liveKeys, stoppedKeys, pendingQueueLength, pendingQueueOps };
       }, inactiveStatuses),
-    nextFrame: () =>
+    nextFrame: (timeoutMs) =>
       page.evaluate(
-        () =>
+        (frameTimeoutMs) =>
           new Promise<void>((resolve, reject) => {
             const timer = setTimeout(
               () => reject(new Error('nextFrame timed out waiting for requestAnimationFrame')),
-              5_000
+              frameTimeoutMs
             );
             requestAnimationFrame(() => {
               clearTimeout(timer);
               resolve();
             });
-          })
+          }),
+        Math.max(1, timeoutMs ?? 5_000)
       ),
     startScene: (sceneKey, sceneData) =>
       page.evaluate(
