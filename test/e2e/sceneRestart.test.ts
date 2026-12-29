@@ -270,7 +270,33 @@ describe('restartAtSceneWithDriver', () => {
 
     await expect(
       restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 250 })
-    ).rejects.toThrow(/MenuScene.*RewardsScene/);
+    ).rejects.toThrow(/Timed out/);
+  });
+
+  it('invokes onFirstQuiesce once with the queued RewardsScene start still pending', async () => {
+    const harness = makeFakePhaser(['MenuScene', 'CombatScene', 'RewardsScene']);
+    harness.scenes.CombatScene.status = STATUS.RUNNING;
+    harness.queue.push({ op: 'start', keyA: 'RewardsScene' });
+    const seen: Array<{ pendingQueueOps?: string[]; liveKeys: string[] }> = [];
+    await restartAtSceneWithDriver(harness.createDriver(), 'MenuScene', undefined, {
+      onFirstQuiesce: (result) => seen.push(result)
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].pendingQueueOps).toContain('start:RewardsScene');
+    expect(seen[0].liveKeys).toContain('CombatScene');
+    expect(harness.game.scene.getScenes(true).map((s) => s.scene.key)).toEqual(['MenuScene']);
+  });
+
+  it('bounds a stalled nextFrame against the overall timeout', async () => {
+    const harness = makeFakePhaser(['MenuScene', 'CombatScene']);
+    harness.scenes.CombatScene.status = STATUS.RUNNING;
+    const driver = harness.createDriver();
+    driver.nextFrame = () => new Promise<void>(() => {}); // never resolves
+    const started = Date.now();
+    await expect(
+      restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 50 })
+    ).rejects.toThrow(/Timed out waiting for a frame/);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it('supports waitForExclusive: false for scenes that redirect on boot', async () => {
@@ -318,6 +344,6 @@ describe('restartAtSceneWithDriver', () => {
 
     await expect(
       restartAtSceneWithDriver(driver, 'MenuScene', undefined, { timeoutMs: 250 })
-    ).rejects.toThrow(/CombatScene/);
+    ).rejects.toThrow(/Timed out/);
   });
 });

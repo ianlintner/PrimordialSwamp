@@ -57,6 +57,8 @@ export interface QuiesceResult {
   liveKeys: string[];
   stoppedKeys: string[];
   pendingQueueLength: number;
+  /** Pending SceneManager ops as `start:<key>` / `stop:<key>`, when _queue is visible. */
+  pendingQueueOps?: string[];
 }
 
 export interface SceneRestartDriver {
@@ -78,8 +80,14 @@ export interface SceneRestartOptions {
    * (such as RestScene redirecting to MapScene/HowToScene).
    */
   waitForExclusive?: boolean;
-  /** Overall timeout in milliseconds. Default: 15_000. */
   timeoutMs?: number;
+  /**
+   * Invoked once, with the first quiesce pass's result, before any frame
+   * drain can boot a queued scene. Tests use it to prove the restart was
+   * entered while the intended hazard (queued start / pending timer) was
+   * still present, not after it had already drained.
+   */
+  onFirstQuiesce?: (result: QuiesceResult) => void;
 }
 
 export function isSceneLive(scene: QuiesceScene): boolean {
@@ -126,7 +134,10 @@ export function quiesceGameOnce(game: QuiesceGame): QuiesceResult {
   }
 
   const pendingQueueLength = Array.isArray(game.scene._queue) ? game.scene._queue.length : 0;
-  return { liveKeys, stoppedKeys, pendingQueueLength };
+  const pendingQueueOps = Array.isArray(game.scene._queue)
+    ? game.scene._queue.map((entry: any) => `${entry?.op ?? '?'}:${entry?.keyA ?? '?'}`)
+    : undefined;
+  return { liveKeys, stoppedKeys, pendingQueueLength, pendingQueueOps };
 }
 
 /**
@@ -146,27 +157,55 @@ export async function restartAtSceneWithDriver(
   const timeoutMs = options.timeoutMs ?? 15_000;
   const now = driver.now ?? (() => Date.now());
   const deadline = now() + timeoutMs;
+  const assertNotExpired = (label: string): void => {
+    if (now() > deadline) {
+      throw new Error(`Timed out ${label} before starting ${key} (timeoutMs=${timeoutMs})`);
+    }
+  };
+  // Race frame waits against a real timer so a stalled animation frame
+  // cannot hold the restart past the overall deadline. The deadline check
+  // above runs before every awaited driver call as well.
+  const nextFrameBounded = async (): Promise<void> => {
+    assertNotExpired('waiting for a frame');
+    const remaining = Math.max(0, deadline - now());
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        driver.nextFrame(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Timed out waiting for a frame before starting ${key} (timeoutMs=${timeoutMs})`)),
+            remaining
+          );
+        })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    assertNotExpired('after a frame');
+  };
 
   let consecutiveQuiet = 0;
-  let lastQuiesce: QuiesceResult = { liveKeys: [], stoppedKeys: [], pendingQueueLength: 0 };
+  let firstQuiesceSeen = false;
 
   while (consecutiveQuiet < quietFrames) {
-    lastQuiesce = await driver.quiesceOnce();
+    assertNotExpired('quiescing scenes');
+    const lastQuiesce = await driver.quiesceOnce();
+    if (options.onFirstQuiesce && !firstQuiesceSeen) {
+      firstQuiesceSeen = true;
+      options.onFirstQuiesce(lastQuiesce);
+    }
     if (lastQuiesce.liveKeys.length === 0 && lastQuiesce.pendingQueueLength === 0) {
       consecutiveQuiet += 1;
       if (consecutiveQuiet >= quietFrames) break;
     } else {
       consecutiveQuiet = 0;
     }
-    if (now() > deadline) {
-      throw new Error(
-        `Timed out waiting for scenes to stop before starting ${key}: ` +
-          `live=[${lastQuiesce.liveKeys.join(', ')}] queued=${lastQuiesce.pendingQueueLength}`
-      );
-    }
-    await driver.nextFrame();
+    assertNotExpired('waiting for scenes to stop');
+    await nextFrameBounded();
   }
 
+  assertNotExpired('starting target scene');
   await driver.startScene(key, data);
   if (!waitForExclusive) return;
 
@@ -174,6 +213,7 @@ export async function restartAtSceneWithDriver(
   let lastActive: string[] = [];
 
   while (consecutiveExclusive < settleFrames) {
+    assertNotExpired('waiting for exclusive settle');
     lastActive = await driver.getActiveScenes();
     if (lastActive.length === 1 && lastActive[0] === key) {
       consecutiveExclusive += 1;
@@ -181,11 +221,10 @@ export async function restartAtSceneWithDriver(
     } else {
       consecutiveExclusive = 0;
     }
-    if (now() > deadline) {
-      throw new Error(
-        `Expected exclusively [${key}] to be active after restart, got [${lastActive.join(', ')}]`
-      );
-    }
-    await driver.nextFrame();
+    assertNotExpired('waiting for exclusive settle');
+    await nextFrameBounded();
   }
+  throw new Error(
+    `Expected exclusively [${key}] to be active after restart, got [${lastActive.join(', ')}]`
+  );
 }

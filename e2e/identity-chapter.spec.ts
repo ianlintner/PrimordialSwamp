@@ -526,6 +526,9 @@ test('identity chapter: restartAt after CombatScene victory never leaks RewardsS
   };
 
   // 1. Immediate restart while CombatScene.victory()'s 1500ms delayedCall is pending.
+  // The first quiesce pass must observe CombatScene still live (timer not yet
+  // fired) — if the timer had already fired, CombatScene would be fading or
+  // RewardsScene queued instead.
   await restartAt(page, 'CombatScene', combatPayload);
   await expect.poll(async () => page.evaluate(() =>
     (window as any).__psGame.scene.getScene('CombatScene')?.playerCanAct === true
@@ -534,18 +537,29 @@ test('identity chapter: restartAt after CombatScene victory never leaks RewardsS
     const s = (window as any).__psGame.scene.getScene('CombatScene') as any;
     s.enemy.hp = 1;
   });
+  const killAt = Date.now();
   await waitAndClickWhere(page, 'ATTACK', (c) => c.scene === 'CombatScene' && c.parentName === 'btn_attack');
   await expect.poll(async () => page.evaluate(() =>
     (window as any).__psGame.scene.getScene('CombatScene')?.enemy?.hp ?? -1
   )).toBe(0);
-  await restartAt(page, 'MenuScene');
+  await restartAtScene(page, 'MenuScene', undefined, {
+    onFirstQuiesce: (first) => {
+      expect(first.liveKeys, 'first quiesce sees CombatScene live, victory timer still pending').toContain('CombatScene');
+      expect(first.liveKeys, 'RewardsScene not live on first quiesce').not.toContain('RewardsScene');
+      expect(first.pendingQueueOps ?? [], 'no RewardsScene start queued on first quiesce').not.toContain('start:RewardsScene');
+      expect(Date.now() - killAt, 'restart entered inside the 1500ms victory window').toBeLessThan(1500);
+    }
+  });
   // Wait past the original 1500ms delayedCall + 200ms fadeOut window to prove it was cancelled.
   await page.waitForTimeout(2000);
   expect((await gameSnapshot(page)).scenes, 'no late RewardsScene after cancelled victory timer')
     .toEqual(['MenuScene']);
 
-  // 2. Overlap race: let CombatScene.victory() reach its fadeOut / RewardsScene
-  //    transition, then call restartAt('MenuScene').
+  // 2. Overlap race: wait until victory()'s fadeToScene has queued
+  // start('RewardsScene'), pause the loop in the same evaluate so the queue
+  // cannot drain before restartAtScene's first quiesce pass, then restart.
+  // The first quiesce pass must observe the queued start — not a scene that
+  // already booted (which the old stop-active helper would also have stopped).
   await restartAt(page, 'CombatScene', combatPayload);
   await expect.poll(async () => page.evaluate(() =>
     (window as any).__psGame.scene.getScene('CombatScene')?.playerCanAct === true
@@ -557,22 +571,23 @@ test('identity chapter: restartAt after CombatScene victory never leaks RewardsS
   await waitAndClickWhere(page, 'ATTACK', (c) => c.scene === 'CombatScene' && c.parentName === 'btn_attack');
   await expect.poll(async () => page.evaluate(() => {
     const game = (window as any).__psGame;
-    const combat = game.scene.getScene('CombatScene') as any;
-    const active = (game.scene.getScenes(true) as any[]).map((s) => s.scene.key);
-    const fadeOutRunning = Boolean(
-      combat?.cameras?.main?.fadeEffect?.isRunning &&
-      combat?.cameras?.main?.fadeEffect?.direction === true
-    );
-    return fadeOutRunning || active.includes('RewardsScene');
-  }), { timeout: 10_000, message: 'victory timer triggered fadeOut or RewardsScene' }).toBe(true);
-  await restartAt(page, 'MenuScene');
+    const queued = (game.scene._queue ?? []).some((op: any) => op?.op === 'start' && op?.keyA === 'RewardsScene');
+    if (queued && typeof game.pause === 'function') game.pause();
+    return queued;
+  }), { timeout: 10_000, intervals: [5], message: 'victory transition queued start:RewardsScene' }).toBe(true);
+  await restartAtScene(page, 'MenuScene', undefined, {
+    onFirstQuiesce: (first) => {
+      expect(first.pendingQueueOps ?? [], 'first quiesce observes queued RewardsScene start').toContain('start:RewardsScene');
+    }
+  });
   await page.waitForTimeout(600);
   expect((await gameSnapshot(page)).scenes, 'strictly MenuScene after victory fade/rewards overlap')
     .toEqual(['MenuScene']);
 
   // 3. Exact queued-start race: queue start('RewardsScene') from inside Phaser's
-  //    SceneManager.update() (isProcessing === true) right before restartAt('MenuScene'),
-  //    then verify MenuScene is unobstructed and START NEW RUN reaches CharacterSelectScene.
+  //    SceneManager.update() (isProcessing === true), pause the loop the moment
+  //    the queue entry appears so it cannot drain, then restart. First quiesce
+  //    must observe the pending start, proving the drain caught a queued scene.
   await restartAt(page, 'CombatScene', combatPayload);
   await page.evaluate(() => {
     const game = (window as any).__psGame;
@@ -584,8 +599,18 @@ test('identity chapter: restartAt after CombatScene victory never leaks RewardsS
       });
     });
   });
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  await restartAt(page, 'MenuScene');
+  await expect.poll(async () => page.evaluate(() => {
+    const game = (window as any).__psGame;
+    const queued = (game.scene._queue ?? []).some((op: any) => op?.op === 'start' && op?.keyA === 'RewardsScene');
+    if (queued && typeof game.pause === 'function') game.pause();
+    return queued;
+  }), { timeout: 10_000, intervals: [5], message: 'queued RewardsScene start observed before restart' }).toBe(true);
+  await restartAtScene(page, 'MenuScene', undefined, {
+    onFirstQuiesce: (first) => {
+      expect(first.pendingQueueOps ?? [], 'first quiesce observes queued RewardsScene start').toContain('start:RewardsScene');
+      expect(first.liveKeys, 'RewardsScene not yet booted on first quiesce').not.toContain('RewardsScene');
+    }
+  });
   await page.waitForTimeout(900);
   expect((await gameSnapshot(page)).scenes, 'strictly MenuScene after queued RewardsScene start')
     .toEqual(['MenuScene']);

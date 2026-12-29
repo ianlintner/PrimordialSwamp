@@ -144,13 +144,23 @@ export async function restartAtScene(
         const pendingQueueLength = Array.isArray(game.scene?._queue)
           ? game.scene._queue.length
           : 0;
-        return { liveKeys, stoppedKeys, pendingQueueLength };
+        const pendingQueueOps = Array.isArray(game.scene?._queue)
+          ? game.scene._queue.map((entry: any) => `${entry?.op ?? '?'}:${entry?.keyA ?? '?'}`)
+          : undefined;
+        return { liveKeys, stoppedKeys, pendingQueueLength, pendingQueueOps };
       }, inactiveStatuses),
     nextFrame: () =>
       page.evaluate(
         () =>
-          new Promise<void>((resolve) => {
-            requestAnimationFrame(() => resolve());
+          new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error('nextFrame timed out waiting for requestAnimationFrame')),
+              5_000
+            );
+            requestAnimationFrame(() => {
+              clearTimeout(timer);
+              resolve();
+            });
           })
       ),
     startScene: (sceneKey, sceneData) =>
